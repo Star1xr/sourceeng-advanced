@@ -1365,6 +1365,16 @@ static void MergedSwitch_f( const CCommand &args )
 	// game_sounds_manifest differs per game: restart the sound script systems of the game DLLs
 	Cbuf_AddText( "merged_reload_cl\nmerged_reload_sv\n" );
 
+	// the schemes (fonts) come from the mounted game too: reload them and let the menus re-apply them.
+	// The GameUI one has to run first, it re-reads the schemes for everybody.
+	Cbuf_AddText( "merged_gameui_refresh\n" );
+	if ( g_pCVar && g_pCVar->FindCommand( "merged_gamepadui_refresh" ) )
+		Cbuf_AddText( "merged_gamepadui_refresh\n" );
+
+	// HUD: weapon icon fonts, hud layout and animations of the selected game (ep2 adds its own)
+	if ( g_pCVar && g_pCVar->FindCommand( "hud_reloadscheme" ) )
+		Cbuf_AddText( "hud_reloadscheme\n" );
+
 	ConMsg( "merged_switch: now %s\n", pName );
 }
 static ConCommand merged_switch( "merged_switch", MergedSwitch_f, "Switch between merged HL2 / episodic / ep2 content without restarting.", FCVAR_DONTRECORD );

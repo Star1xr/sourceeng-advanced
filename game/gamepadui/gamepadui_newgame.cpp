@@ -253,6 +253,20 @@ static void ResolveChapterToken( char *pOut, int nOutSize, const char *pGameDir,
 	Q_snprintf( pOut, nOutSize, "#%s_Chapter%s_Title", pGameDir, pChapterID );
 }
 
+// merged episodes: COM_GetModDirectory() caches the directory the process started in, so after
+// merged_switch it would keep returning the first game. Use the game merged_switch selected.
+static const char *GetChapterGameDir()
+{
+	ConVarRef merged( "merged_games", true );
+	if ( merged.IsValid() && merged.GetBool() )
+	{
+		ConVarRef current( "merged_current", true );
+		if ( current.IsValid() && current.GetString()[0] )
+			return current.GetString();
+	}
+	return COM_GetModDirectory();
+}
+
 static int GetUnlockedChapters()
 {
     ConVarRef var( "sv_unlockedchapters" );
@@ -289,7 +303,7 @@ GamepadUINewGamePanel::GamepadUINewGamePanel( vgui::Panel *pParent, const char* 
         {
             *ext = 0;
         }
-        const char* pGameDir = COM_GetModDirectory();
+        const char* pGameDir = GetChapterGameDir();
 
         char chapterName[64];
         ResolveChapterToken( chapterName, sizeof( chapterName ), pGameDir, chapterID );

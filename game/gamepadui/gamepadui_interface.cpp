@@ -3,6 +3,10 @@
 #include "gamepadui_mainmenu.h"
 
 #include "vgui/ILocalize.h"
+#include "vgui/ISurface.h"
+#include "vgui/IScheme.h"
+#include "vgui_controls/Controls.h"
+#include "vgui_controls/Panel.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -216,4 +220,13 @@ vgui::VPANEL GamepadUI::GetMainMenuVPanel() const
 GamepadUIMainMenu* GamepadUI::GetMainMenu() const
 {
     return static_cast<GamepadUIMainMenu*>( GetMainMenuPanel() );
+}
+
+// merged episodes: queued by merged_switch right after merged_gameui_refresh, which re-reads the schemes
+// and rebuilds the fonts. The panels still hold the old HFonts until they re-apply their scheme.
+CON_COMMAND( merged_gamepadui_refresh, "" )
+{
+    vgui::Panel *pBase = GamepadUI::GetInstance().GetBasePanel();
+    if ( pBase )
+        pBase->InvalidateLayout( false, true );
 }

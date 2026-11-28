@@ -17,6 +17,8 @@
 #include "vgui/ILocalize.h"
 #include "vgui/IPanel.h"
 #include "vgui/ISurface.h"
+#include "vgui/IScheme.h"
+#include "vgui_controls/Controls.h"
 #include "vgui/ISystem.h"
 #include "vgui/IVGui.h"
 #include "filesystem.h"
@@ -118,6 +120,21 @@ static vgui::DHANDLE<vgui::PropertyDialog> g_hOptionsDialog;
 CBasePanel *BasePanel()
 {
 	return g_pBasePanel;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: merged episodes: after merged_switch the mounted game (and so ClientScheme.res / fonts)
+//			has changed. Re-read the schemes, throw away the font glyph cache and make every panel
+//			pick up the new HFonts. Same sequence as ctrl+shift+alt+R in vgui_controls/Frame.cpp,
+//			plus the font cache reset. Queued by merged_switch.
+//-----------------------------------------------------------------------------
+CON_COMMAND( merged_gameui_refresh, "" )
+{
+	vgui::scheme()->ReloadSchemes();
+	vgui::surface()->ResetFontCaches();
+
+	if ( g_pBasePanel )
+		g_pBasePanel->InvalidateLayout( false, true );
 }
 
 //-----------------------------------------------------------------------------
