@@ -1377,6 +1377,10 @@ static void MergedSwitch_f( const CCommand &args )
 	if ( g_pCVar && g_pCVar->FindCommand( "merged_hud_refresh" ) )
 		Cbuf_AddText( "merged_hud_refresh\n" );
 
+	// the fonts were rebuilt: put the GamepadUI ones back exactly as they were defined at startup
+	if ( g_pCVar && g_pCVar->FindCommand( "merged_gamepadui_refresh" ) )
+		Cbuf_AddText( "merged_gamepadui_refresh\n" );
+
 	ConMsg( "merged_switch: now %s\n", pName );
 }
 static ConCommand merged_switch( "merged_switch", MergedSwitch_f, "Switch between merged HL2 / episodic / ep2 content without restarting.", FCVAR_DONTRECORD );

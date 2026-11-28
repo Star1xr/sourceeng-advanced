@@ -222,10 +222,14 @@ GamepadUIMainMenu* GamepadUI::GetMainMenu() const
     return static_cast<GamepadUIMainMenu*>( GetMainMenuPanel() );
 }
 
-// merged episodes: queued by merged_switch right after merged_gameui_refresh, which re-reads the schemes
-// and rebuilds the fonts. The panels still hold the old HFonts until they re-apply their scheme.
+// merged episodes: queued by merged_switch after merged_hud_refresh. The HUD refresh throws away every font
+// (ResetFontCaches) and rebuilds them from the schemes; the GamepadUI schemes are read from their files
+// again here so their fonts (menu text, Half-Life logo) are defined exactly like at startup.
 CON_COMMAND( merged_gamepadui_refresh, "" )
 {
+    vgui::scheme()->ReloadSchemeFile( GAMEPADUI_RESOURCE_FOLDER "schememainmenu.res" );
+    vgui::scheme()->ReloadSchemeFile( GAMEPADUI_RESOURCE_FOLDER "schemepanel.res" );
+
     vgui::Panel *pBase = GamepadUI::GetInstance().GetBasePanel();
     if ( pBase )
         pBase->InvalidateLayout( false, true );
