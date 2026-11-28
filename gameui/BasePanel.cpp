@@ -1536,8 +1536,6 @@ void CBasePanel::CreateGameMenu()
 		if ( m_pGameMenuData )
 			m_pGameMenuData->deleteThis();
 		m_pGameMenuData = datafile;
-		m_nMergedPage = 0;
-		RebuildMergedPage();
 	}
 	else
 	{
@@ -1602,6 +1600,7 @@ void CBasePanel::UpdateGameMenus()
 	{
 		m_nMergedPage = 1;
 		RebuildMergedPage();
+		m_pGameMenu->InvalidateLayout( true, true );
 	}
 
 	// iterate all the menu items
@@ -1625,10 +1624,17 @@ CGameMenu *CBasePanel::RecursiveLoadGameMenu(KeyValues *datafile)
 {
 	CGameMenu *menu = new CGameMenu(this, datafile->GetName());
 
+	// Items have to exist before SETUP_PANEL applies the scheme to the menu, exactly like the stock menu
 	if ( !m_bMerged )
+	{
 		FillGameMenu( menu, datafile, false );
+	}
 	else
+	{
 		menu->SetSeparatorGap( vgui::scheme()->GetProportionalScaledValue( 10 ) );
+		m_nMergedPage = 0;
+		FillMergedChooser( menu );
+	}
 
 	return menu;
 }
@@ -1717,7 +1723,8 @@ void CBasePanel::SetMergedPage( int page )
 
 	m_nMergedPage = page;
 	RebuildMergedPage();
-	m_pGameMenu->InvalidateLayout( true );
+	// new items need the scheme (fonts, colors) applied again
+	m_pGameMenu->InvalidateLayout( true, true );
 	ArmFirstMenuItem();
 }
 
