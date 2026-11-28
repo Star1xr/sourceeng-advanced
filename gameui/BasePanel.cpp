@@ -784,6 +784,39 @@ static CBackgroundMenuButton* CreateMenuButton( CBasePanel *parent, const char *
 	return pButton;
 }
 
+// Merged episodes: title / title2 of a game, read from its own gameinfo.txt
+static bool Merged_ReadTitles( const char *pGame, wchar_t *pTitle, int nTitleSize, wchar_t *pTitle2, int nTitle2Size )
+{
+	char szDir[MAX_PATH], szInfo[MAX_PATH];
+	Q_strncpy( szDir, engine->GetGameDirectory(), sizeof( szDir ) );
+	Q_StripTrailingSlash( szDir );
+	Q_StripLastDir( szDir, sizeof( szDir ) );
+	Q_snprintf( szInfo, sizeof( szInfo ), "%s%s%c%s", szDir, pGame, CORRECT_PATH_SEPARATOR, "gameinfo.txt" );
+	Q_FixSlashes( szInfo );
+
+	KeyValues *kv = new KeyValues( "GameInfo" );
+	bool bOk = kv->LoadFromFile( g_pFullFileSystem, szInfo, NULL );
+	if ( bOk )
+	{
+		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title", "" ), pTitle, nTitleSize * sizeof( wchar_t ) );
+		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title2", "" ), pTitle2, nTitle2Size * sizeof( wchar_t ) );
+	}
+	kv->deleteThis();
+	return bOk;
+}
+
+static void CBasePanel_SetMergedTitles( CUtlVector< CBackgroundMenuButton * > &buttons, const char *pGame )
+{
+	wchar_t wszTitle[128], wszTitle2[128];
+	if ( buttons.Count() >= 2 && Merged_ReadTitles( pGame, wszTitle, 128, wszTitle2, 128 ) )
+	{
+		buttons[0]->SetText( wszTitle );
+		buttons[1]->SetText( wszTitle2 );
+		buttons[0]->InvalidateLayout();
+		buttons[1]->InvalidateLayout();
+	}
+}
+
 bool g_bIsCreatingNewGameMenuForPreFetching = false;
 
 //-----------------------------------------------------------------------------
@@ -2152,10 +2185,12 @@ void CBasePanel::RunMenuCommand(const char *command)
 		char szCmd[96];
 		Q_snprintf( szCmd, sizeof( szCmd ), "merged_switch %s\n", command + 11 );
 		engine->ClientCmd_Unrestricted( szCmd );
+		CBasePanel_SetMergedTitles( m_pGameMenuButtons, command + 11 );
 		SetMergedPage( 1 );
 	}
 	else if ( m_bMerged && !Q_stricmp( command, "MergedBack" ) )
 	{
+		CBasePanel_SetMergedTitles( m_pGameMenuButtons, "hl2" );
 		SetMergedPage( 0 );
 	}
 	else if ( !Q_stricmp( command, "OpenGameMenu" ) )

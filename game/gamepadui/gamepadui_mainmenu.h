@@ -58,6 +58,7 @@ private:
     GamepadUIConsoleIcon *m_pConsoleIcon = NULL;
 
     // merged episodes
+    void LoadLogoText( const char *pGame );
     bool m_bMerged = false;
     bool m_bMergedChooser = false;
 

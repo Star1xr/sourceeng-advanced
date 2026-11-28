@@ -40,6 +40,25 @@ GamepadUIMainMenu::GamepadUIMainMenu( vgui::Panel* pParent )
     SetFooterButtons( FooterButtons::Select, FooterButtons::Select );
 }
 
+// Logo text (title / title2) of the given game, from its own gameinfo.txt
+void GamepadUIMainMenu::LoadLogoText( const char *pGame )
+{
+    char szDir[MAX_PATH], szInfo[MAX_PATH];
+    V_strncpy( szDir, GamepadUI::GetInstance().GetEngineClient()->GetGameDirectory(), sizeof( szDir ) );
+    V_StripTrailingSlash( szDir );
+    V_StripLastDir( szDir, sizeof( szDir ) );
+    V_snprintf( szInfo, sizeof( szInfo ), "%s%s%c%s", szDir, pGame, CORRECT_PATH_SEPARATOR, "gameinfo.txt" );
+    V_FixSlashes( szInfo );
+
+    KeyValues* pModData = new KeyValues( "ModData" );
+    if ( pModData->LoadFromFile( g_pFullFileSystem, szInfo, NULL ) )
+    {
+        m_LogoText[ 0 ] = pModData->GetString( "gamepadui_title", pModData->GetString( "title" ) );
+        m_LogoText[ 1 ] = pModData->GetString( "gamepadui_title2", pModData->GetString( "title2" ) );
+    }
+    pModData->deleteThis();
+}
+
 void GamepadUIMainMenu::UpdateGradients()
 {
     const float flTime = GamepadUI::GetInstance().GetTime();
@@ -292,11 +311,13 @@ void GamepadUIMainMenu::OnCommand( char const* pCommand )
         char szCmd[96];
         V_snprintf( szCmd, sizeof( szCmd ), "merged_switch %s", &pCommand[ 7 ] );
         GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( szCmd );
+        LoadLogoText( &pCommand[ 7 ] );
         m_bMergedChooser = false;
         OnMenuStateChanged();
     }
     else if ( m_bMerged && !V_strcmp( pCommand, "mergedback" ) )
     {
+        LoadLogoText( "hl2" );
         m_bMergedChooser = true;
         OnMenuStateChanged();
     }
