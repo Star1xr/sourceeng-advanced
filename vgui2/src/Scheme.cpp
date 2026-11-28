@@ -42,6 +42,9 @@ class CScheme : public IScheme
 public:
 	CScheme();
 
+	// re-read scheme data (fonts keep their handles, so cached HFonts in panels stay valid)
+	void ReloadFromKeys( KeyValues *pKeys );
+
 	// gets a string from the default settings section
 	virtual const char *GetResourceString(const char *stringName);
 
@@ -778,9 +781,14 @@ void CScheme::LoadFonts()
 			// create the base font
 			bool proportionalFont = static_cast<bool>( i );
 			const char *fontName = GetMungedFontName( kv->GetName(), tag, proportionalFont ); // first time it adds a normal font, and then a proportional one
+			int j = m_FontAliases.Find( fontName );
+			if ( j != m_FontAliases.InvalidIndex() )
+			{
+				// reload: keep the existing handle so panels holding it stay valid
+				continue;
+			}
 			HFont font = g_pSurface->CreateFont();
-
-			int j = m_FontAliases.Insert( fontName );
+			j = m_FontAliases.Insert( fontName );
 			m_FontAliases[j]._trueFontName = kv->GetName();
 			m_FontAliases[j]._font = font;
 			m_FontAliases[j].m_bProportional = proportionalFont;
@@ -1060,12 +1068,51 @@ void CSchemeManager::ReloadSchemes()
 {
 	int count = m_Schemes.Count();
 	Shutdown( false );
-	
-	// reload the scheme
+
+	// really re-read the scheme files (they may differ now, e.g. after the mounted game changed)
 	for (int i = 1; i < count; i++)
 	{
-		LoadSchemeFromFile(m_Schemes[i]->GetFileName(), m_Schemes[i]->GetName());
+		CScheme *pScheme = static_cast< CScheme * >( m_Schemes[i] );
+
+		KeyValues *data = new KeyValues("Scheme");
+		data->UsesEscapeSequences( true );
+
+		bool result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), "GAME" );
+		if ( !result )
+			result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), NULL );
+		if ( !result )
+		{
+			data->deleteThis();
+			continue;
+		}
+
+		if ( IsPC() )
+		{
+			ConVarRef cl_hud_minmode( "cl_hud_minmode", true );
+			if ( cl_hud_minmode.IsValid() && cl_hud_minmode.GetBool() )
+				data->ProcessResolutionKeys( "_minmode" );
+		}
+		if ( g_pIVgui->GetVRMode() )
+			data->ProcessResolutionKeys( "_vrmode" );
+
+		pScheme->ReloadFromKeys( data );
 	}
+}
+
+void CScheme::ReloadFromKeys( KeyValues *pKeys )
+{
+	char szFile[ sizeof( fileName ) ];
+	char szTag[ sizeof( tag ) ];
+	Q_strncpy( szFile, fileName, sizeof( szFile ) );
+	Q_strncpy( szTag, tag, sizeof( szTag ) );
+
+	if ( m_pData )
+		m_pData->deleteThis();
+	m_pData = NULL;
+	m_pkvBaseSettings = NULL;
+	m_pkvColors = NULL;
+
+	LoadFromFile( m_SizingPanel, szFile, szTag, pKeys );
 }
 
 //-----------------------------------------------------------------------------
