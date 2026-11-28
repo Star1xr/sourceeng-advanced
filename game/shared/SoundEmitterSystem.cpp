@@ -1044,7 +1044,7 @@ CON_COMMAND_F( merged_reload_sv, "Reload sound scripts after merged_switch (serv
 	// fonts / HUD layout come from the game's ClientScheme.res, which differs per episode
 	vgui::scheme()->ReloadSchemes();
 	if ( GetClientModeNormal() )
-		GetClientModeNormal()->ReloadScheme();
+		static_cast< ClientModeShared * >( GetClientModeNormal() )->ReloadScheme();
 #endif
 #if !defined( CLIENT_DLL )
 	g_SoundEmitterSystem.LevelInitPreEntity();
