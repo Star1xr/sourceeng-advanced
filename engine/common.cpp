@@ -1375,6 +1375,11 @@ static void MergedSwitch_f( const CCommand &args )
 	if ( g_pCVar && g_pCVar->FindCommand( "hud_reloadscheme" ) )
 		Cbuf_AddText( "hud_reloadscheme\n" );
 
+	// HUD fonts, hud layout and animations follow the selected game (ep2 adds its own weapon fonts);
+	// the menus keep the Half-Life 2 look
+	if ( g_pCVar && g_pCVar->FindCommand( "merged_hud_refresh" ) )
+		Cbuf_AddText( "merged_hud_refresh\n" );
+
 	ConMsg( "merged_switch: now %s\n", pName );
 }
 static ConCommand merged_switch( "merged_switch", MergedSwitch_f, "Switch between merged HL2 / episodic / ep2 content without restarting.", FCVAR_DONTRECORD );
