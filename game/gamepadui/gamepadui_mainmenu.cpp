@@ -393,5 +393,12 @@ float GamepadUIMainMenu::GetCurrentButtonOffset()
 
 float GamepadUIMainMenu::GetCurrentLogoOffset()
 {
-    return GetCurrentMenuState() == GamepadUIMenuStates::InGame ? m_flLogoOffsetYInGame : m_flLogoOffsetYMenu;
+    const GamepadUIMenuState state = GetCurrentMenuState();
+    if ( state == GamepadUIMenuStates::Chooser )
+    {
+        // The game list is the longest page: lift the logo above it. It drops back to its
+        // normal place on a game's own menu.
+        return m_flLogoOffsetYMenu + vgui::scheme()->GetProportionalScaledValue( 40 );
+    }
+    return state == GamepadUIMenuStates::InGame ? m_flLogoOffsetYInGame : m_flLogoOffsetYMenu;
 }

@@ -677,8 +677,10 @@ public:
 
 		if ( !isInGame )
 		{
-			// Sort them into their original order
-			for ( int j = 0; j < GetChildCount() - 2; j++ )
+			// Sort them into their original order.
+			// (Counts the items, not the child panels: the separator panels of the merged
+			// game list are children too and used to push the ids past the last item.)
+			for ( int j = 0; j < GetItemCount() - 1; j++ )
 			{
 				MoveMenuItem( j, j + 1 );
 			}
@@ -686,9 +688,9 @@ public:
 		else
 		{
 			// Sort them into their in game order
-			for ( int i = 0; i < GetChildCount(); i++ )
+			for ( int i = 0; i < GetItemCount(); i++ )
 			{
-				for ( int j = i; j < GetChildCount() - 2; j++ )
+				for ( int j = i; j < GetItemCount() - 1; j++ )
 				{
 					int iID1 = GetMenuID( j );
 					int iID2 = GetMenuID( j + 1 );
@@ -1528,6 +1530,7 @@ void CBasePanel::CreateGameMenu()
 		// start invisible
 		SETUP_PANEL( m_pGameMenu );
 		m_pGameMenu->SetAlpha( 0 );
+		Msg( "GameUI: game menu has %d items (merged=%d)\n", m_pGameMenu->GetItemCount(), (int)m_bMerged );
 	}
 
 	if ( m_bMerged )
