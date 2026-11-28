@@ -1368,18 +1368,10 @@ static void MergedSwitch_f( const CCommand &args )
 	// The menus (VGUI and GamepadUI) keep the Half-Life 2 fonts: their schemes are not re-read.
 	// Only the HUD follows the selected game (below).
 
-	// HUD: weapon icon fonts, hud layout and animations of the selected game (ep2 adds its own)
-	if ( g_pCVar && g_pCVar->FindCommand( "hud_reloadscheme" ) )
-		Cbuf_AddText( "hud_reloadscheme\n" );
-
 	// HUD fonts, hud layout and animations follow the selected game (ep2 adds its own weapon fonts);
 	// the menus keep the Half-Life 2 look
 	if ( g_pCVar && g_pCVar->FindCommand( "merged_hud_refresh" ) )
 		Cbuf_AddText( "merged_hud_refresh\n" );
-
-	// the fonts were rebuilt: put the GamepadUI ones back exactly as they were defined at startup
-	if ( g_pCVar && g_pCVar->FindCommand( "merged_gamepadui_refresh" ) )
-		Cbuf_AddText( "merged_gamepadui_refresh\n" );
 
 	ConMsg( "merged_switch: now %s\n", pName );
 }

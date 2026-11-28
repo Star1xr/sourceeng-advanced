@@ -235,6 +235,7 @@ public:
 
 	virtual void BeginSkinCompositionPainting() OVERRIDE;
 	virtual void EndSkinCompositionPainting() OVERRIDE;
+	virtual void ClearFontGlyphTextures() OVERRIDE;
 
 	// Disable clipping during rendering
 	virtual void DisableClipping( bool bDisable ) OVERRIDE;

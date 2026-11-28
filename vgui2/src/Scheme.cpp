@@ -38,6 +38,23 @@ using namespace vgui;
 //-----------------------------------------------------------------------------
 // Purpose: Implementation of global scheme interface
 //-----------------------------------------------------------------------------
+// Fonts the menus use (merged episodes): never redefined when a single scheme file is re-read for the HUD.
+static const char *s_pMenuFonts[] =
+{
+	"ClientTitleFont", "BetaFont", "TitleFont", "MainMenuFont", "MenuLarge",
+	"MenuTitle", "ChapterTitle", "GameUIButtons"
+};
+
+static bool IsMenuFontName( const char *pName )
+{
+	for ( int i = 0; i < ARRAYSIZE( s_pMenuFonts ); i++ )
+	{
+		if ( !Q_stricmp( s_pMenuFonts[i], pName ) )
+			return true;
+	}
+	return false;
+}
+
 class CScheme : public IScheme
 {
 public:
@@ -46,6 +63,8 @@ public:
 	// re-read scheme data (fonts keep their handles, so cached HFonts in panels stay valid)
 	void ReloadFromKeys( KeyValues *pKeys );
 	KeyValues *GetRawData() const { return m_pData; }
+	void SetProtectMenuFonts( bool b ) { m_bProtectMenuFonts = b; }
+	bool m_bProtectMenuFonts = false;
 
 	// gets a string from the default settings section
 	virtual const char *GetResourceString(const char *stringName);
@@ -826,6 +845,10 @@ void CScheme::ReloadFontGlyphs()
 	KeyValues *fonts = m_pData->FindKey("Fonts", true);
 	FOR_EACH_DICT_FAST( m_FontAliases, i )
 	{
+		// merged episodes: menu fonts keep the glyph sets they already have
+		if ( m_bProtectMenuFonts && IsMenuFontName( m_FontAliases[i]._trueFontName.String() ) )
+			continue;
+
 		KeyValues *kv = fonts->FindKey( m_FontAliases[i]._trueFontName.String(), true );
 	
 		// walk through creating adding the first matching glyph set to the font
@@ -1136,11 +1159,6 @@ bool CSchemeManager::ReloadSchemeFile( const char *fileName )
 	// Fonts the menus use keep the definition they had (Half-Life 2's): copy them from the data the
 	// scheme is running on into the freshly read data. Everything else (HUD fonts, weapon icons...)
 	// comes from the mounted game.
-	static const char *s_pMenuFonts[] =
-	{
-		"ClientTitleFont", "BetaFont", "TitleFont", "MainMenuFont", "MenuLarge",
-		"MenuTitle", "ChapterTitle", "GameUIButtons"
-	};
 	KeyValues *pOldFonts = pScheme->GetRawData() ? pScheme->GetRawData()->FindKey( "Fonts" ) : NULL;
 	if ( pOldFonts )
 	{
@@ -1209,7 +1227,9 @@ bool CSchemeManager::ReloadSchemeFile( const char *fileName )
 	}
 
 	pScheme->Shutdown( false );
+	pScheme->SetProtectMenuFonts( true );
 	pScheme->ReloadFromKeys( data );
+	pScheme->SetProtectMenuFonts( false );
 	return true;
 }
 

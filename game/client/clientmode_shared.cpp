@@ -9,6 +9,8 @@
 
 
 #include "cbase.h"
+#include "VGuiMatSurface/IMatSystemSurface.h"
+#include "cdll_client_int.h"
 #include "clientmode_shared.h"
 #include "iinput.h"
 #include "view_shared.h"
@@ -153,8 +155,10 @@ CON_COMMAND( hud_reloadscheme, "Reloads hud layout and animation scripts." )
 CON_COMMAND( merged_hud_refresh, "" )
 {
 	vgui::scheme()->ReloadSchemeFile( "resource/ClientScheme.res" );
-	// the glyph cache is keyed by font handle, which stays the same, so it has to be thrown away
-	vgui::surface()->ResetFontCaches();
+	// only the glyph textures are dropped (keyed by font handle); fonts themselves are not rebuilt, so the
+	// menus keep their look and nothing re-enters the vgui frame
+	if ( g_pMatSystemSurface )
+		g_pMatSystemSurface->ClearFontGlyphTextures();
 
 	ClientModeShared *mode = ( ClientModeShared * )GetClientModeNormal();
 	if ( mode )

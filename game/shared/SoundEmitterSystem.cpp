@@ -1040,12 +1040,6 @@ CON_COMMAND_F( merged_reload_sv, "Reload sound scripts after merged_switch (serv
 {
 	g_SoundEmitterSystem.Shutdown();
 	g_SoundEmitterSystem.Init();
-#if defined( CLIENT_DLL )
-	// fonts / HUD layout come from the game's ClientScheme.res, which differs per episode
-	vgui::scheme()->ReloadSchemes();
-	if ( GetClientModeNormal() )
-		static_cast< ClientModeShared * >( GetClientModeNormal() )->ReloadScheme();
-#endif
 #if !defined( CLIENT_DLL )
 	g_SoundEmitterSystem.LevelInitPreEntity();
 	ClearModelSoundsCache();

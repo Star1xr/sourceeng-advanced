@@ -115,6 +115,10 @@ public:
 	// begin and end skin composition painting
 	virtual void BeginSkinCompositionPainting() = 0;
 	virtual void EndSkinCompositionPainting() = 0;
+
+	// Forgets the rasterized glyph textures only (fonts and their definitions stay). Cheap; used when a few
+	// font handles were redefined and everything else has to stay exactly as it is.
+	virtual void ClearFontGlyphTextures() = 0;
 };
 
 

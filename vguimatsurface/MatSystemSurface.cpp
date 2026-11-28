@@ -3448,6 +3448,12 @@ void CMatSystemSurface::BeginSkinCompositionPainting()
 //-----------------------------------------------------------------------------
 // end drawing when finish skin composition
 //-----------------------------------------------------------------------------
+void CMatSystemSurface::ClearFontGlyphTextures()
+{
+	g_FontTextureCache.Clear();
+	m_iBoundTexture = -1;
+}
+
 void CMatSystemSurface::EndSkinCompositionPainting()
 {
 	g_bInDrawing = false;
