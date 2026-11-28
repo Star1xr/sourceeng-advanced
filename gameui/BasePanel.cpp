@@ -340,6 +340,8 @@ public:
 		BaseClass::ApplySchemeSettings(pScheme);
 
 		int height = atoi(pScheme->GetResourceString("MainMenu.MenuItemHeight"));
+		// a notch smaller (the merged game list is longer than the stock menu)
+		height = height * 88 / 100;
 		if( IsProportional() )
 			height = scheme()->GetProportionalScaledValue( height );
 
@@ -1872,7 +1874,11 @@ void CBasePanel::PerformLayout()
 		m_pGameMenu->GetPos( posx, posy );
 		m_iGameMenuPos.x = posx;
 	}
-	m_pGameMenu->SetPos(m_iGameMenuPos.x, idealMenuY);
+	// the items sit a little lower than the stock position; the logo and titles above stay where they are
+	int nMenuY = idealMenuY + scheme()->GetProportionalScaledValue( 12 );
+	if ( nMenuY + menuTall + m_iGameMenuInset > tall )
+		nMenuY = MAX( idealMenuY, tall - menuTall - m_iGameMenuInset );
+	m_pGameMenu->SetPos(m_iGameMenuPos.x, nMenuY);
 
 	UpdateGameMenus();
 }
