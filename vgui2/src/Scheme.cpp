@@ -44,6 +44,7 @@ public:
 
 	// re-read scheme data (fonts keep their handles, so cached HFonts in panels stay valid)
 	void ReloadFromKeys( KeyValues *pKeys );
+	KeyValues *GetRawData() const { return m_pData; }
 
 	// gets a string from the default settings section
 	virtual const char *GetResourceString(const char *stringName);
@@ -1130,6 +1131,30 @@ bool CSchemeManager::ReloadSchemeFile( const char *fileName )
 	}
 	if ( g_pIVgui->GetVRMode() )
 		data->ProcessResolutionKeys( "_vrmode" );
+
+	// Fonts the menus use keep the definition they had (Half-Life 2's): copy them from the data the
+	// scheme is running on into the freshly read data. Everything else (HUD fonts, weapon icons...)
+	// comes from the mounted game.
+	static const char *s_pMenuFonts[] =
+	{
+		"ClientTitleFont", "BetaFont", "TitleFont", "MainMenuFont", "MenuLarge",
+		"MenuTitle", "ChapterTitle", "GameUIButtons"
+	};
+	KeyValues *pOldFonts = pScheme->GetRawData() ? pScheme->GetRawData()->FindKey( "Fonts" ) : NULL;
+	if ( pOldFonts )
+	{
+		KeyValues *pNewFonts = data->FindKey( "Fonts", true );
+		for ( int i = 0; i < ARRAYSIZE( s_pMenuFonts ); i++ )
+		{
+			KeyValues *pOld = pOldFonts->FindKey( s_pMenuFonts[i] );
+			if ( !pOld )
+				continue;
+			KeyValues *pNew = pNewFonts->FindKey( s_pMenuFonts[i] );
+			if ( pNew )
+				pNewFonts->RemoveSubKey( pNew ), pNew->deleteThis();
+			pNewFonts->AddSubKey( pOld->MakeCopy() );
+		}
+	}
 
 	pScheme->Shutdown( false );
 	pScheme->ReloadFromKeys( data );

@@ -1365,11 +1365,8 @@ static void MergedSwitch_f( const CCommand &args )
 	// game_sounds_manifest differs per game: restart the sound script systems of the game DLLs
 	Cbuf_AddText( "merged_reload_cl\nmerged_reload_sv\n" );
 
-	// the schemes (fonts) come from the mounted game too: reload them and let the menus re-apply them.
-	// The GameUI one has to run first, it re-reads the schemes for everybody.
-	Cbuf_AddText( "merged_gameui_refresh\n" );
-	if ( g_pCVar && g_pCVar->FindCommand( "merged_gamepadui_refresh" ) )
-		Cbuf_AddText( "merged_gamepadui_refresh\n" );
+	// The menus (VGUI and GamepadUI) keep the Half-Life 2 fonts: their schemes are not re-read.
+	// Only the HUD follows the selected game (below).
 
 	// HUD: weapon icon fonts, hud layout and animations of the selected game (ep2 adds its own)
 	if ( g_pCVar && g_pCVar->FindCommand( "hud_reloadscheme" ) )
