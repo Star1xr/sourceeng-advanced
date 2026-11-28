@@ -1150,6 +1150,17 @@ void Merged_LoadLocalization()
 	MergedAddTokenFileText( szPath, (const char *)pData );
 }
 
+// One spelling per mount, so that gameinfo locations can be compared with GetSearchPath():
+// directories are reported with a trailing slash, and "x_dir.vpk" is mounted and reported as "x.vpk".
+static void MergedNormalizePath( char *pPath )
+{
+	V_FixSlashes( pPath );
+	V_StripTrailingSlash( pPath );
+	const int nLen = V_strlen( pPath );
+	if ( nLen > 8 && !V_stricmp( pPath + nLen - 8, "_dir.vpk" ) )
+		V_strcpy( pPath + nLen - 8, ".vpk" );
+}
+
 // Brings one path ID in line with the target game: unmount what an earlier switch added and the
 // target does not want, mount what is new (last-to-first at the head to keep the priority order).
 static void MergedApply( const char *pPathID, CUtlVector< char * > &desired, CUtlVector< char * > &added )
@@ -1160,7 +1171,14 @@ static void MergedApply( const char *pPathID, CUtlVector< char * > &desired, CUt
 	V_SplitString( szCur, ";", curList );
 	CUtlVector< char * > current;
 	FOR_EACH_VEC( curList, ci )
+	{
+		MergedNormalizePath( curList[ci] );
 		current.AddToTail( curList[ci] );
+	}
+	// Without this, mounted directories (hl2, platform) look new: they would be re-added, counted as
+	// ours and unmounted on the way back to HL2, taking maps, schemes and localization with them.
+	FOR_EACH_VEC( desired, di )
+		MergedNormalizePath( desired[di] );
 
 	for ( int i = added.Count() - 1; i >= 0; i-- )
 	{
@@ -1300,6 +1318,12 @@ static void MergedSwitch_f( const CCommand &args )
 			return;
 		}
 	}
+
+	// Config and saves stay in the directory the game was started in, also while an episode is
+	// mounted on top of it. (A gameinfo.txt that declares mod_write already says where they go.)
+	char szWrite[ MAX_PATH * 4 ];
+	if ( g_pFileSystem->GetSearchPath( "MOD_WRITE", false, szWrite, sizeof( szWrite ) ) <= 1 )
+		g_pFileSystem->AddSearchPath( com_gamedir, "MOD_WRITE" );
 
 	MergedApply( "GAME", desired, g_MergedAddedPaths );
 	MergedApply( "MOD", desiredMod, g_MergedAddedModPaths );
