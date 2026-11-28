@@ -159,6 +159,7 @@ public:
 	// reloads the schemes from the file
 	virtual void ReloadSchemes();
 	virtual void ReloadFonts();
+	virtual bool ReloadSchemeFile( const char *fileName );
 
 	// returns a handle to the default (first loaded) scheme
 	virtual HScheme GetDefaultScheme();
@@ -1097,6 +1098,42 @@ void CSchemeManager::ReloadSchemes()
 
 		pScheme->ReloadFromKeys( data );
 	}
+}
+
+// Reloads a single scheme file. ReloadSchemes() re-reads every scheme, which also swaps the data of the
+// scheme the menus use; merged episodes only wants the HUD scheme (ClientScheme.res) to follow the game.
+bool CSchemeManager::ReloadSchemeFile( const char *fileName )
+{
+	HScheme hScheme = FindLoadedScheme( fileName );
+	if ( hScheme == 0 )
+		return false;
+
+	CScheme *pScheme = static_cast< CScheme * >( m_Schemes[hScheme] );
+
+	KeyValues *data = new KeyValues( "Scheme" );
+	data->UsesEscapeSequences( true );
+
+	bool result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), "GAME" );
+	if ( !result )
+		result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), NULL );
+	if ( !result )
+	{
+		data->deleteThis();
+		return false;
+	}
+
+	if ( IsPC() )
+	{
+		ConVarRef cl_hud_minmode( "cl_hud_minmode", true );
+		if ( cl_hud_minmode.IsValid() && cl_hud_minmode.GetBool() )
+			data->ProcessResolutionKeys( "_minmode" );
+	}
+	if ( g_pIVgui->GetVRMode() )
+		data->ProcessResolutionKeys( "_vrmode" );
+
+	pScheme->Shutdown( false );
+	pScheme->ReloadFromKeys( data );
+	return true;
 }
 
 void CScheme::ReloadFromKeys( KeyValues *pKeys )

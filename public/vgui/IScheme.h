@@ -116,6 +116,10 @@ public:
 
 	// Returns true if image evicted, false otherwise
 	virtual bool DeleteImage( const char *pImageName ) = 0;
+
+	// Re-reads ONE already loaded scheme from the file system (so from the currently mounted game) and leaves
+	// every other scheme alone. Returns false if no scheme with that file name is loaded.
+	virtual bool ReloadSchemeFile( const char *fileName ) = 0;
 };
 
 #define VGUI_SCHEME_INTERFACE_VERSION "VGUI_Scheme010"
