@@ -64,6 +64,7 @@ void GamepadUI::Initialize( CreateInterfaceFn factory )
 
     g_pVGuiLocalize->AddFile( "resource/gameui_%language%.txt", "GAME", true );
     g_pVGuiLocalize->AddFile( "resource/deck_%language%.txt", "GAME", true );
+    g_pVGuiLocalize->AddFile( "resource/touch_%language%.txt", "GAME", true );
 
 #ifdef HL2_RETAIL // not necessary on SDK2013 (Madi)
     SteamAPI_InitSafe();
