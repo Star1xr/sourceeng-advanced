@@ -352,6 +352,10 @@ void CAchievementMgr::PostInit()
 	// get current game dir
 	const char *pGameDir = COM_GetModDirectory();
 
+	// merged episodes: HL2, EP1 and EP2 share one process, so the list holds the achievements of all three
+	ConVarRef merged_games( "merged_games", true );
+	const bool bMerged = merged_games.IsValid() && merged_games.GetBool();
+
 	CBaseAchievementHelper *pAchievementHelper = CBaseAchievementHelper::s_pFirst;
 	while ( pAchievementHelper )
 	{
@@ -365,7 +369,7 @@ void CAchievementMgr::PostInit()
 		// applies to, or truly cross-game) or, if it does have a game filter, the filter matches current game.
 		// (e.g. EP 1/2/... achievements are in shared binary but are game specific, they have a game filter for runtime check.)
 		const char *pGameDirFilter = pAchievement->m_pGameDirFilter;
-		if ( !pGameDirFilter || ( 0 == Q_strcmp( pGameDir, pGameDirFilter ) ) )
+		if ( !pGameDirFilter || bMerged || ( 0 == Q_strcmp( pGameDir, pGameDirFilter ) ) )
 		{
 			m_mapAchievement.Insert( pAchievement->GetAchievementID(), pAchievement );
 			if ( pAchievement->IsMetaAchievement() )

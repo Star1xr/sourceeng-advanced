@@ -1666,6 +1666,13 @@ void CBasePanel::FillGameMenu( CGameMenu *menu, KeyValues *datafile, bool bBackI
 			|| !Q_stricmp( cmd, "engine bug" )) )
 			continue;
 
+		if ( bBackItem && cmd && !Q_stricmp( cmd, "Quit" ) )
+		{
+			// Outside of a level BACK takes the place of QUIT (the game list has the one universal QUIT).
+			// "OnlyInGame" keeps it for a running level. The script is only ever used for this menu.
+			dat->SetInt( "OnlyInGame", 1 );
+		}
+
 		menu->AddMenuItem(name, label, cmd, this, dat);
 	}
 
@@ -1673,7 +1680,7 @@ void CBasePanel::FillGameMenu( CGameMenu *menu, KeyValues *datafile, bool bBackI
 	{
 		// only outside of a running game ("notsingle" hides it in a single player level)
 		KeyValues *pUserData = new KeyValues( "BackItem", "notsingle", 1 );
-		menu->AddMenuItem( "MergedBack", "BACK", "MergedBack", this, pUserData );
+		menu->AddMenuItem( "MergedBack", "#Merged_Back", "MergedBack", this, pUserData );
 	}
 }
 
@@ -1684,9 +1691,9 @@ void CBasePanel::FillMergedChooser( CGameMenu *menu )
 	menu->AddMenuItem( "MergedEP1", "HL:2 EPISODE ONE", "MergedGame episodic", this );
 	menu->AddMenuItem( "MergedEP2", "HL:2 EPISODE TWO", "MergedGame ep2", this );
 	menu->AddSeparator();
-	menu->AddMenuItem( "MergedExtras", "EXTRAS", "OpenAchievementsDialog", this );
-	menu->AddMenuItem( "MergedOptions", "OPTIONS", "OpenOptionsDialog", this );
-	menu->AddMenuItem( "MergedQuit", "QUIT", "Quit", this );
+	menu->AddMenuItem( "MergedExtras", "#Merged_Extras", "OpenAchievementsDialog", this );
+	menu->AddMenuItem( "MergedOptions", "#GameUI_GameMenu_Options", "OpenOptionsDialog", this );
+	menu->AddMenuItem( "MergedQuit", "#GameUI_GameMenu_Quit", "Quit", this );
 }
 
 void CBasePanel::RebuildMergedPage()

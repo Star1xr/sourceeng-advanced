@@ -38,6 +38,7 @@
 #include "tier2/tier2.h"
 #include "language.h"
 #include "cmd.h"
+#include "tier1/utlbuffer.h"
 #include "materialsystem/imaterialsystem.h"
 #ifndef SWDS
 #include "cl_steamauth.h"
@@ -1003,7 +1004,8 @@ static void MergedDetect()
 // stays valid. Only the episode-specific locations that the target gameinfo.txt
 // adds on top of it (episodic/*, ep2/*, their vpks) are mounted or unmounted.
 //-----------------------------------------------------------------------------
-static CUtlVector< char * > g_MergedAddedPaths;	// paths this command mounted, head first
+static CUtlVector< char * > g_MergedAddedPaths;		// GAME paths this command mounted, head first
+static CUtlVector< char * > g_MergedAddedModPaths;	// same for MOD (cfg/chapterN.cfg etc. are looked up there)
 static char g_szMergedCurrent[64] = "";
 
 static void MergedFreePaths( CUtlVector< char * > &v )
@@ -1021,6 +1023,152 @@ static bool MergedPathListed( const CUtlVector< char * > &v, const char *pPath )
 			return true;
 	}
 	return false;
+}
+
+//-----------------------------------------------------------------------------
+// Merged episodes: localization that has to exist before any game is picked.
+//  - resource/merged_%language%.txt  : the menu strings of the merged menus (english fallback is automatic)
+//  - hl2_complete/merged_loc_all.txt : the names and descriptions of all achievements of the three games
+// The second one is looked up through the file system first and then next to the game directories.
+// It is read as UTF-16 (the usual localization format) or, if it is not, as plain UTF-8 text.
+//-----------------------------------------------------------------------------
+static void MergedAddTokenFileText( const char *pFileName, const char *pText )
+{
+	// "KEY"  "value"  pairs, everything else (braces, "lang", "Language", "Tokens") is skipped
+	const char *p = pText;
+	int nAdded = 0;
+	while ( *p )
+	{
+		while ( *p && *p != '"' ) p++;
+		if ( !*p ) break;
+		const char *pKey = ++p;
+		while ( *p && *p != '"' && *p != '\n' ) p++;
+		if ( *p != '"' ) continue;
+		char szKey[256];
+		V_strncpy( szKey, pKey, MIN( (int)sizeof( szKey ), (int)( p - pKey ) + 1 ) );
+		p++;
+
+		while ( *p == ' ' || *p == '\t' || *p == '\r' ) p++;
+		if ( *p != '"' )
+			continue;	// a key without a value: "lang", "Tokens"...
+		++p;
+		CUtlBuffer tmp( 0, 0, CUtlBuffer::TEXT_BUFFER );
+		while ( *p && *p != '"' )
+		{
+			if ( *p == '\\' && p[1] )
+			{
+				p++;
+				tmp.PutChar( *p == 'n' ? '\n' : *p == 't' ? '\t' : *p );
+			}
+			else
+			{
+				tmp.PutChar( *p );
+			}
+			p++;
+		}
+		tmp.PutChar( 0 );
+		if ( *p == '"' ) p++;
+
+		if ( !V_stricmp( szKey, "Language" ) )
+			continue;
+
+		static wchar_t wszVal[2048];
+		V_UTF8ToUnicode( (const char *)tmp.Base(), wszVal, sizeof( wszVal ) );
+		g_pVGuiLocalize->AddString( szKey, wszVal, pFileName );
+		nAdded++;
+	}
+	ConMsg( "merged localization: %d tokens from %s\n", nAdded, pFileName );
+}
+
+void Merged_LoadLocalization()
+{
+	if ( !g_pVGuiLocalize || !merged_games.GetBool() )
+		return;
+
+	g_pVGuiLocalize->AddFile( "resource/merged_%language%.txt", "GAME", true );
+
+	// built-in english in case the resource file is not part of the install
+	if ( !g_pVGuiLocalize->Find( "#Merged_Extras" ) )
+		g_pVGuiLocalize->AddString( "Merged_Extras", L"EXTRAS", "merged" );
+	if ( !g_pVGuiLocalize->Find( "#Merged_Back" ) )
+		g_pVGuiLocalize->AddString( "Merged_Back", L"BACK", "merged" );
+
+	char szPath[MAX_PATH];
+	bool bFound = false;
+	if ( g_pFileSystem->FileExists( "hl2_complete/merged_loc_all.txt", "GAME" ) )
+	{
+		V_strcpy_safe( szPath, "hl2_complete/merged_loc_all.txt" );
+		bFound = true;
+	}
+	else
+	{
+		char szBase[MAX_PATH];
+		V_strcpy_safe( szBase, com_gamedir );
+		V_StripTrailingSlash( szBase );
+		V_StripLastDir( szBase, sizeof( szBase ) );
+		V_snprintf( szPath, sizeof( szPath ), "%shl2_complete%cmerged_loc_all.txt", szBase, CORRECT_PATH_SEPARATOR );
+		V_FixSlashes( szPath );
+		bFound = g_pFileSystem->FileExists( szPath );
+	}
+	if ( !bFound )
+	{
+		Msg( "merged localization: hl2_complete/merged_loc_all.txt not found\n" );
+		return;
+	}
+
+	CUtlBuffer buf;
+	if ( !g_pFileSystem->ReadFile( szPath, V_IsAbsolutePath( szPath ) ? NULL : "GAME", buf ) )
+		return;
+	buf.PutChar( 0 );
+	buf.PutChar( 0 );
+
+	const unsigned char *pData = (const unsigned char *)buf.Base();
+	if ( pData[0] == 0xFF && pData[1] == 0xFE )
+	{
+		// UTF-16LE: the normal loader understands it
+		if ( !g_pVGuiLocalize->AddFile( szPath, V_IsAbsolutePath( szPath ) ? NULL : "GAME" ) )
+			Warning( "merged localization: could not load %s\n", szPath );
+		else
+			ConMsg( "merged localization: loaded %s\n", szPath );
+		return;
+	}
+
+	if ( pData[0] == 0xEF && pData[1] == 0xBB && pData[2] == 0xBF )
+		pData += 3;
+	MergedAddTokenFileText( szPath, (const char *)pData );
+}
+
+// Brings one path ID in line with the target game: unmount what an earlier switch added and the
+// target does not want, mount what is new (last-to-first at the head to keep the priority order).
+static void MergedApply( const char *pPathID, CUtlVector< char * > &desired, CUtlVector< char * > &added )
+{
+	char szCur[16384];
+	g_pFileSystem->GetSearchPath( pPathID, true, szCur, sizeof( szCur ) );
+	CUtlStringList curList;
+	V_SplitString( szCur, ";", curList );
+	CUtlVector< char * > current;
+	FOR_EACH_VEC( curList, ci )
+		current.AddToTail( curList[ci] );
+
+	for ( int i = added.Count() - 1; i >= 0; i-- )
+	{
+		if ( !MergedPathListed( desired, added[i] ) )
+		{
+			g_pFileSystem->RemoveSearchPath( added[i], pPathID );
+			delete [] added[i];
+			added.Remove( i );
+		}
+	}
+
+	for ( int i = desired.Count() - 1; i >= 0; i-- )
+	{
+		if ( MergedPathListed( current, desired[i] ) || MergedPathListed( added, desired[i] ) )
+			continue;
+		g_pFileSystem->AddSearchPath( desired[i], pPathID, PATH_ADD_TO_HEAD );
+		char *pCopy = new char[ V_strlen( desired[i] ) + 1 ];
+		V_strcpy( pCopy, desired[i] );
+		added.AddToTail( pCopy );
+	}
 }
 
 static void MergedSwitch_f( const CCommand &args )
@@ -1051,7 +1199,7 @@ static void MergedSwitch_f( const CCommand &args )
 	char szTarget[MAX_PATH];
 	V_snprintf( szTarget, sizeof( szTarget ), "%s%c%s", szBase, CORRECT_PATH_SEPARATOR, pName );
 
-	CUtlVector< char * > desired;
+	CUtlVector< char * > desired, desiredMod;
 	if ( V_stricmp( pName, "hl2" ) )
 	{
 		char szInfo[MAX_PATH];
@@ -1069,46 +1217,20 @@ static void MergedSwitch_f( const CCommand &args )
 		info.m_bMountHDContent = g_bMergedHDContent;
 		info.m_bLowViolence = g_bLowViolence;
 		info.m_pCollectGamePaths = &desired;
+		info.m_pCollectModPaths = &desiredMod;
 		if ( FileSystem_LoadSearchPaths( info ) != FS_OK )
 		{
 			Warning( "merged_switch: could not read %s\n", szInfo );
 			MergedFreePaths( desired );
+			MergedFreePaths( desiredMod );
 			return;
 		}
 	}
 
-	// What is mounted right now (without the pack files the vpk objects own)
-	char szCur[16384];
-	g_pFileSystem->GetSearchPath( "GAME", true, szCur, sizeof( szCur ) );
-	CUtlStringList curList;
-	V_SplitString( szCur, ";", curList );
-	CUtlVector< char * > current;
-	FOR_EACH_VEC( curList, ci )
-		current.AddToTail( curList[ci] );
-
-	// 1) unmount what an earlier switch added and the new target does not want
-	for ( int i = g_MergedAddedPaths.Count() - 1; i >= 0; i-- )
-	{
-		if ( !MergedPathListed( desired, g_MergedAddedPaths[i] ) )
-		{
-			g_pFileSystem->RemoveSearchPath( g_MergedAddedPaths[i], "GAME" );
-			delete [] g_MergedAddedPaths[i];
-			g_MergedAddedPaths.Remove( i );
-		}
-	}
-
-	// 2) mount what is new, last-to-first at the head so the priority order is kept
-	for ( int i = desired.Count() - 1; i >= 0; i-- )
-	{
-		if ( MergedPathListed( current, desired[i] ) || MergedPathListed( g_MergedAddedPaths, desired[i] ) )
-			continue;
-		g_pFileSystem->AddSearchPath( desired[i], "GAME", PATH_ADD_TO_HEAD );
-		char *pCopy = new char[ V_strlen( desired[i] ) + 1 ];
-		V_strcpy( pCopy, desired[i] );
-		g_MergedAddedPaths.AddToTail( pCopy );
-	}
-
+	MergedApply( "GAME", desired, g_MergedAddedPaths );
+	MergedApply( "MOD", desiredMod, g_MergedAddedModPaths );
 	MergedFreePaths( desired );
+	MergedFreePaths( desiredMod );
 
 	V_strcpy_safe( g_szMergedCurrent, pName );
 	merged_current.SetValue( pName );
@@ -1131,9 +1253,15 @@ static void MergedSwitch_f( const CCommand &args )
 	if ( g_pVGuiLocalize )
 	{
 		g_pVGuiLocalize->AddFile( "resource/valve_%language%.txt", "GAME", true );
-		char szLoc[64];
-		V_snprintf( szLoc, sizeof( szLoc ), "resource/%s_%%language%%.txt", pName );
-		g_pVGuiLocalize->AddFile( szLoc, "GAME", true );
+		// strings of the chosen game and of the games it is built on (chapter titles, achievements...)
+		static const char *s_EpisodeNames[] = { "ep2", "episodic", "ep1" };
+		const int iFirst = !V_stricmp( pName, "ep2" ) ? 0 : ( !V_stricmp( pName, "episodic" ) ? 1 : 3 );
+		for ( int i = iFirst; i < 3; i++ )
+		{
+			char szLoc[64];
+			V_snprintf( szLoc, sizeof( szLoc ), "resource/%s_%%language%%.txt", s_EpisodeNames[i] );
+			g_pVGuiLocalize->AddFile( szLoc, "GAME", true );
+		}
 	}
 
 	// game_sounds_manifest differs per game: restart the sound script systems of the game DLLs

@@ -226,6 +226,7 @@ CFSSearchPathsInit::CFSSearchPathsInit()
 	m_ModPath[0] = 0;
 	m_bMountHDContent = m_bLowViolence = false;
 	m_pCollectGamePaths = NULL;
+	m_pCollectModPaths = NULL;
 }
 
 
@@ -726,19 +727,24 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 		// Collect-only mode (merged episodes): record the "game" locations, mount nothing.
 		if ( initInfo.m_pCollectGamePaths )
 		{
-			bool bIsGame = false;
+			bool bIsGame = false, bIsMod = false;
 			FOR_EACH_VEC( vecPathIDs, idxPathID )
 			{
 				if ( !V_stricmp( vecPathIDs[ idxPathID ], "game" ) )
 					bIsGame = true;
+				if ( !V_stricmp( vecPathIDs[ idxPathID ], "mod" ) )
+					bIsMod = true;
 			}
-			if ( bIsGame )
+			for ( int pass = 0; pass < 2; pass++ )
 			{
+				CUtlVector< char * > *pOut = pass ? ( bIsMod ? initInfo.m_pCollectModPaths : NULL ) : ( bIsGame ? initInfo.m_pCollectGamePaths : NULL );
+				if ( !pOut )
+					continue;
 				FOR_EACH_VEC( vecFullLocationPaths, idxLocation )
 				{
 					char *pCopy = new char[ V_strlen( vecFullLocationPaths[ idxLocation ] ) + 1 ];
 					V_strcpy( pCopy, vecFullLocationPaths[ idxLocation ] );
-					initInfo.m_pCollectGamePaths->AddToTail( pCopy );
+					pOut->AddToTail( pCopy );
 				}
 			}
 			continue;

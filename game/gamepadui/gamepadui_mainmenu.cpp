@@ -120,6 +120,11 @@ public:
 
 void GamepadUIMainMenu::LoadMenuButtons()
 {
+    {
+        ConVarRef merged( "merged_games", true );
+        m_bMerged = merged.IsValid() && merged.GetBool();
+    }
+
     KeyValues* pDataFile = new KeyValues( "MainMenuScript" );
     if ( pDataFile )
     {
@@ -139,17 +144,15 @@ void GamepadUIMainMenu::LoadMenuButtons()
                 const char* pFamily = pData->GetString( "family", "all" );
                 if ( !V_strcmp( pFamily, "ingame" ) || !V_strcmp( pFamily, "all" ) )
                     m_Buttons[ GamepadUIMenuStates::InGame ].AddToTail( pButton );
-                if ( !V_strcmp( pFamily, "mainmenu" ) || !V_strcmp( pFamily, "all" ) )
+                // Merged episodes: BACK takes the place of QUIT on a game's own menu outside of a level.
+                // The game list has the one universal QUIT; the in-game list keeps its own.
+                const bool bQuit = m_bMerged && !V_strcmp( pData->GetString( "command" ), "cmd gamepadui_openquitgamedialog" );
+                if ( ( !V_strcmp( pFamily, "mainmenu" ) || !V_strcmp( pFamily, "all" ) ) && !bQuit )
                     m_Buttons[ GamepadUIMenuStates::MainMenu ].AddToTail( pButton );
             }
         }
 
         pDataFile->deleteThis();
-    }
-
-    {
-        ConVarRef merged( "merged_games", true );
-        m_bMerged = merged.IsValid() && merged.GetBool();
     }
 
     if ( m_bMerged )
@@ -159,9 +162,9 @@ void GamepadUIMainMenu::LoadMenuButtons()
         struct MergedEntry_t { const char *pText; const char *pCommand; int nPriority; };
         static const MergedEntry_t s_Chooser[] =
         {
-            { "QUIT",             "cmd gamepadui_openquitgamedialog",        1 },
-            { "OPTIONS",          "cmd gamepadui_openoptionsdialog",         2 },
-            { "EXTRAS",           "cmd gamepadui_openachievementsdialog",    3 },
+            { "#GameUI_GameMenu_Quit",    "cmd gamepadui_openquitgamedialog",     1 },
+            { "#GameUI_GameMenu_Options", "cmd gamepadui_openoptionsdialog",     2 },
+            { "#Merged_Extras",           "cmd gamepadui_openachievementsdialog", 3 },
             { "HL:2 EPISODE TWO", "merged ep2",                              4 },
             { "HL:2 EPISODE ONE", "merged episodic",                         5 },
             { "HALF-LIFE 2",      "merged hl2",                              6 },
@@ -174,9 +177,9 @@ void GamepadUIMainMenu::LoadMenuButtons()
             m_Buttons[ GamepadUIMenuStates::Chooser ].AddToTail( pButton );
         }
 
-        // Back to the game list, shown at the top of a game's own menu (not in a level)
-        GamepadUIButton *pBack = new GamepadUIButton( this, this, GAMEPADUI_MAINMENU_SCHEME, "mergedback", "BACK", "" );
-        pBack->SetPriority( 100 );
+        // Back to the game list, in the place of QUIT on a game's own menu (not in a level)
+        GamepadUIButton *pBack = new GamepadUIButton( this, this, GAMEPADUI_MAINMENU_SCHEME, "mergedback", "#Merged_Back", "" );
+        pBack->SetPriority( 1 );
         pBack->SetVisible( false );
         m_Buttons[ GamepadUIMenuStates::MainMenu ].AddToTail( pBack );
 

@@ -163,6 +163,7 @@ public:
 	// "game" search path in gameinfo.txt are appended to *m_pCollectGamePaths instead,
 	// in priority order (first = highest).
 	CUtlVector< char * > *m_pCollectGamePaths;
+	CUtlVector< char * > *m_pCollectModPaths;	// optional: same for the "mod" path ID
 
 // Outputs.
 public:

@@ -45,6 +45,24 @@ struct chapter_t
 {
 	char filename[32];
 };
+// Chapter title token of the current game. The prefix is normally the game directory ("episodic",
+// "ep2") but some installs name the strings differently, so take the first one that exists.
+static void ResolveChapterToken( char *pOut, int nOutSize, const char *pGameDir, const char *pChapterID )
+{
+	const char *pCandidates[] = { pGameDir, "episodic", "ep1", "ep2", "hl2" };
+	for ( int i = 0; i < ARRAYSIZE( pCandidates ); i++ )
+	{
+		char szToken[64];
+		Q_snprintf( szToken, sizeof( szToken ), "#%s_Chapter%s_Title", pCandidates[i], pChapterID );
+		if ( g_pVGuiLocalize->Find( szToken ) )
+		{
+			Q_strncpy( pOut, szToken, nOutSize );
+			return;
+		}
+	}
+	Q_snprintf( pOut, nOutSize, "#%s_Chapter%s_Title", pGameDir, pChapterID );
+}
+
 static int __cdecl ChapterSortFunc(const void *elem1, const void *elem2)
 {
 	chapter_t *c1 = (chapter_t *)elem1;
@@ -478,7 +496,7 @@ CNewGameDialog::CNewGameDialog(vgui::Panel *parent, bool bCommentaryMode) : Base
 		const char *pGameDir = COM_GetModDirectory();
 
 		char chapterName[64];
-		Q_snprintf(chapterName, sizeof(chapterName), "#%s_Chapter%s_Title", pGameDir, chapterID);
+		ResolveChapterToken( chapterName, sizeof( chapterName ), pGameDir, chapterID );
 
 		Q_snprintf( szFullFileName, sizeof( szFullFileName ), "%s", fileName );
 		CGameChapterPanel *chapterPanel = SETUP_PANEL( new CGameChapterPanel( this, NULL, chapterName, i, chapterID, szFullFileName, m_bCommentaryMode ) );
