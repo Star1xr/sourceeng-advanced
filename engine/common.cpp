@@ -15,6 +15,7 @@
 #include <coordsize.h>
 #include <characterset.h>
 #include <bitbuf.h>
+#include "tmessage.h"
 #include "common.h"
 #ifdef OSX
 #include <malloc/malloc.h>
@@ -1263,6 +1264,9 @@ static void MergedSwitch_f( const CCommand &args )
 			g_pVGuiLocalize->AddFile( szLoc, "GAME", true );
 		}
 	}
+
+	// scripts/titles.txt (chapter/intro messages) differs per game; it is parsed only at host init
+	TextMessageInit();
 
 	// game_sounds_manifest differs per game: restart the sound script systems of the game DLLs
 	Cbuf_AddText( "merged_reload_cl\nmerged_reload_sv\n" );

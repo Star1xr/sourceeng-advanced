@@ -194,6 +194,8 @@ public:
 		{
 			*ext = 0;
 		}
+		// images are cached by name; drop stale HL2 copy after merged_switch
+		vgui::scheme()->DeleteImage( szMaterial );
 		m_pLevelPic->SetImage(szMaterial);
 
 		int px, py;
@@ -300,18 +302,19 @@ public:
 
 const char *COM_GetModDirectory()
 {
+	// not cached: merged_switch changes -game at runtime
 	static char modDir[MAX_PATH];
-	if ( Q_strlen( modDir ) == 0 )
+	const char *gamedir = CommandLine()->ParmValue("-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
+	Q_strncpy( modDir, gamedir, sizeof(modDir) );
+	if ( strchr( modDir, '/' ) || strchr( modDir, '\\' ) )
 	{
-		const char *gamedir = CommandLine()->ParmValue("-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
-		Q_strncpy( modDir, gamedir, sizeof(modDir) );
-		if ( strchr( modDir, '/' ) || strchr( modDir, '\\' ) )
-		{
-			Q_StripLastDir( modDir, sizeof(modDir) );
-			int dirlen = Q_strlen( modDir );
-			Q_strncpy( modDir, gamedir + dirlen, sizeof(modDir) - dirlen );
-		}
+		Q_StripLastDir( modDir, sizeof(modDir) );
+		int dirlen = Q_strlen( modDir );
+		Q_strncpy( modDir, gamedir + dirlen, sizeof(modDir) - dirlen );
 	}
+	// strip trailing slash
+	int l = Q_strlen( modDir );
+	while ( l > 0 && ( modDir[l-1] == '/' || modDir[l-1] == '\\' ) ) modDir[--l] = 0;
 
 	return modDir;
 }

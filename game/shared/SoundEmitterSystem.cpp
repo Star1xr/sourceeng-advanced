@@ -15,6 +15,11 @@
 #include "tier0/vprof.h"
 #include "checksum_crc.h"
 #include "tier0/icommandline.h"
+#if defined( CLIENT_DLL )
+#include "clientmode_shared.h"
+#include <vgui/ISurface.h>
+#include <vgui/IScheme.h>
+#endif
 
 #if defined( TF_CLIENT_DLL ) || defined( TF_DLL )
 #include "tf_shareddefs.h"
@@ -1035,6 +1040,12 @@ CON_COMMAND_F( merged_reload_sv, "Reload sound scripts after merged_switch (serv
 {
 	g_SoundEmitterSystem.Shutdown();
 	g_SoundEmitterSystem.Init();
+#if defined( CLIENT_DLL )
+	// fonts / HUD layout come from the game's ClientScheme.res, which differs per episode
+	vgui::scheme()->ReloadSchemes();
+	if ( GetClientModeNormal() )
+		GetClientModeNormal()->ReloadScheme();
+#endif
 #if !defined( CLIENT_DLL )
 	g_SoundEmitterSystem.LevelInitPreEntity();
 	ClearModelSoundsCache();
