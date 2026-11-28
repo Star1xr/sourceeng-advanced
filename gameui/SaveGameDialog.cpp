@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //=============================================================================//
 
+#include "tier1/convar.h"
 #include "SaveGameDialog.h"
 #include "EngineInterface.h"
 #include "GameUI_Interface.h"
@@ -27,6 +28,15 @@ using namespace vgui;
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+// merged episodes: the selected game's save directory ("save/" otherwise)
+static const char *GetMenuSaveDir()
+{
+	static char szDir[64];
+	ConVarRef merged_savedir( "merged_savedir", true );
+	Q_strncpy( szDir, merged_savedir.IsValid() ? merged_savedir.GetString() : "save/", sizeof( szDir ) );
+	return szDir;
+}
 
 #define NEW_SAVE_GAME_TIMESTAMP	0xFFFFFFFF
 
@@ -142,13 +152,13 @@ void CSaveGameDialog::FindSaveSlot( char *buffer, int bufsize )
 	char szFileName[512];
 	for (int i = 0; i < 1000; i++)
 	{
-		Q_snprintf(szFileName, sizeof( szFileName ), "save/half-life-%03i.sav", i );
+		Q_snprintf(szFileName, sizeof( szFileName ), "%shalf-life-%03i.sav", GetMenuSaveDir(), i );
 
 		FileHandle_t fp = g_pFullFileSystem->Open( szFileName, "rb" );
 		if (!fp)
 		{
 			// clean up name
-			Q_strncpy( buffer, szFileName + 5, bufsize );
+			Q_strncpy( buffer, szFileName + V_strlen( GetMenuSaveDir() ), bufsize );
 			char *ext = strstr( buffer, ".sav" );
 			if ( ext )
 			{

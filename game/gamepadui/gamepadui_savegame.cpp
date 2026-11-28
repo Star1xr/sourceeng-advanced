@@ -1,3 +1,4 @@
+#include "tier1/convar.h"
 #include "gamepadui_interface.h"
 #include "gamepadui_image.h"
 #include "gamepadui_util.h"
@@ -19,6 +20,15 @@
 #include "filesystem.h"
 
 #include "tier0/memdbgon.h"
+
+// merged episodes: the selected game's save directory ("save/" otherwise)
+static const char *GetMenuSaveDir()
+{
+	static char szDir[64];
+	ConVarRef merged_savedir( "merged_savedir", true );
+	Q_strncpy( szDir, merged_savedir.IsValid() ? merged_savedir.GetString() : "save/", sizeof( szDir ) );
+	return szDir;
+}
 
 class GamepadUISaveButton;
 struct SaveGameDescription_t;
@@ -235,7 +245,7 @@ void GamepadUISaveGamePanel::ScanSavedGames()
 {
 	// populate list box with all saved games on record:
 	char	szDirectory[_MAX_PATH];
-	Q_snprintf( szDirectory, sizeof( szDirectory ), "save/*.sav" );
+	Q_snprintf( szDirectory, sizeof( szDirectory ), "%s*.sav", GetMenuSaveDir() );
 
 	// iterate the saved files
 	FileFindHandle_t handle;
@@ -249,7 +259,7 @@ void GamepadUISaveGamePanel::ScanSavedGames()
 		}
 
 		char szFileName[_MAX_PATH];
-		Q_snprintf( szFileName, sizeof( szFileName ), "save/%s", pFileName );
+		Q_snprintf( szFileName, sizeof( szFileName ), "%s%s", GetMenuSaveDir(), pFileName );
 
 		// Only load save games from the current mod's save dir
 		if ( !g_pFullFileSystem->FileExists( szFileName, "MOD" ) )
@@ -525,13 +535,13 @@ void GamepadUISaveGamePanel::FindSaveSlot( OUT_Z_CAP( bufsize ) char* buffer, in
 	char szFileName[_MAX_PATH];
 	for ( int i = 0; i < 1000; i++ )
 	{
-		Q_snprintf( szFileName, sizeof( szFileName ), "save/half-life-%03i.sav", i );
+		Q_snprintf( szFileName, sizeof( szFileName ), "%shalf-life-%03i.sav", GetMenuSaveDir(), i );
 
 		FileHandle_t fp = g_pFullFileSystem->Open( szFileName, "rb" );
 		if ( !fp )
 		{
 			// clean up name
-			Q_strncpy( buffer, szFileName + 5, bufsize );
+			Q_strncpy( buffer, szFileName + V_strlen( GetMenuSaveDir() ), bufsize );
 			char* ext = strstr( buffer, ".sav" );
 			if ( ext )
 			{

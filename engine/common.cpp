@@ -39,6 +39,7 @@
 #include "tier2/tier2.h"
 #include "language.h"
 #include "cmd.h"
+#include "server.h"
 #include "tier1/utlbuffer.h"
 #include "materialsystem/imaterialsystem.h"
 #ifndef SWDS
@@ -874,6 +875,16 @@ static char g_szMergedLanguage[128] = "";
 // The menus build their merged game list from these.
 static ConVar merged_games( "merged_games", "0", FCVAR_HIDDEN | FCVAR_DONTRECORD, "1 if merged episodes are available" );
 static ConVar merged_current( "merged_current", "hl2", FCVAR_HIDDEN | FCVAR_DONTRECORD, "Game currently selected by merged_switch" );
+// Per game progress and saves.
+// sv_unlockedchapters is the one cvar the menus and the game DLL use, so it only holds the value of
+// merged_unlock_game; the other games' values are parked in their own cvar. All four are archived, so
+// config.cfg stays consistent no matter which game was selected when it was written.
+static ConVar merged_unlock_game( "merged_unlock_game", "hl2", FCVAR_ARCHIVE, "Game sv_unlockedchapters currently belongs to" );
+static ConVar merged_unlocked_hl2( "merged_unlocked_hl2", "1", FCVAR_ARCHIVE, "Parked sv_unlockedchapters of HL2" );
+static ConVar merged_unlocked_episodic( "merged_unlocked_episodic", "1", FCVAR_ARCHIVE, "Parked sv_unlockedchapters of Episode One" );
+static ConVar merged_unlocked_ep2( "merged_unlocked_ep2", "1", FCVAR_ARCHIVE, "Parked sv_unlockedchapters of Episode Two" );
+// Save directory of the selected game, read by the engine and both menus. HL2 keeps the stock one.
+static ConVar merged_savedir( "merged_savedir", "save/", FCVAR_HIDDEN | FCVAR_DONTRECORD, "Save directory of the selected game" );
 static void MergedDetect();
 
 /*
@@ -1172,6 +1183,55 @@ static void MergedApply( const char *pPathID, CUtlVector< char * > &desired, CUt
 	}
 }
 
+static ConVar *MergedUnlockSlot( const char *pGame )
+{
+	if ( !V_stricmp( pGame, "episodic" ) )
+		return &merged_unlocked_episodic;
+	if ( !V_stricmp( pGame, "ep2" ) )
+		return &merged_unlocked_ep2;
+	return &merged_unlocked_hl2;
+}
+
+// Everything that follows the selected game but is not part of its content. Safe to call repeatedly,
+// and it has to run even when the content does not change: the process starts on HL2 content, but
+// with the episodic DLL defaults and whatever progress config.cfg was last written with.
+static void MergedSelectGame( const char *pName )
+{
+	// "ep2" etc. in the canonical lower case, it ends up in file names
+	char szGame[16];
+	V_strcpy_safe( szGame, pName );
+	V_strlower( szGame );
+	const bool bHL2 = !V_strcmp( szGame, "hl2" );
+
+	// The game DLL behaves differently for the episodic games; plain HL2 keeps the original behaviour.
+	ConVarRef hl2_episodic( "hl2_episodic" );
+	if ( hl2_episodic.IsValid() )
+		hl2_episodic.SetValue( bHL2 ? 0 : 1 );
+
+	// chapter unlocks
+	ConVarRef unlocked( "sv_unlockedchapters" );
+	if ( unlocked.IsValid() && V_stricmp( merged_unlock_game.GetString(), szGame ) )
+	{
+		MergedUnlockSlot( merged_unlock_game.GetString() )->SetValue( unlocked.GetString() );
+		unlocked.SetValue( MergedUnlockSlot( szGame )->GetString() );
+		merged_unlock_game.SetValue( szGame );
+	}
+
+	// saves
+	char szSaveDir[32];
+	if ( bHL2 )
+		V_strcpy_safe( szSaveDir, "save/" );
+	else
+		V_snprintf( szSaveDir, sizeof( szSaveDir ), "save/%s/", szGame );
+	merged_savedir.SetValue( szSaveDir );
+	if ( !bHL2 )
+	{
+		// relative writes use either of these two, depending on the caller
+		g_pFileSystem->CreateDirHierarchy( szSaveDir, "MOD" );
+		g_pFileSystem->CreateDirHierarchy( szSaveDir, "DEFAULT_WRITE_PATH" );
+	}
+}
+
 static void MergedSwitch_f( const CCommand &args )
 {
 	if ( args.ArgC() < 2 )
@@ -1187,8 +1247,21 @@ static void MergedSwitch_f( const CCommand &args )
 		return;
 	}
 
+	// the save directory and the chapter progress must not change under a running level
+	const bool bInLevel = sv.IsActive() && !sv.IsLevelMainMenuBackground();
+
 	if ( !V_stricmp( g_szMergedCurrent[0] ? g_szMergedCurrent : "hl2", pName ) )
+	{
+		if ( merged_games.GetBool() && !bInLevel )
+			MergedSelectGame( pName );
 		return;
+	}
+
+	if ( bInLevel )
+	{
+		Warning( "merged_switch: leave the current game first\n" );
+		return;
+	}
 
 	// <base>/<game>: the parent of the directory we started in
 	char szBase[MAX_PATH];
@@ -1236,10 +1309,7 @@ static void MergedSwitch_f( const CCommand &args )
 	V_strcpy_safe( g_szMergedCurrent, pName );
 	merged_current.SetValue( pName );
 
-	// The game DLL behaves differently for the episodic games; plain HL2 keeps the original behaviour.
-	ConVarRef hl2_episodic( "hl2_episodic" );
-	if ( hl2_episodic.IsValid() )
-		hl2_episodic.SetValue( V_stricmp( pName, "hl2" ) ? 1 : 0 );
+	MergedSelectGame( pName );
 
 	// Things that read the game dir: com_gamedir and -game
 	V_strcpy_safe( com_gamedir, szTarget );

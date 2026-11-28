@@ -515,7 +515,9 @@ char *CSaveRestore::GetSaveDir(void)
 {
 	static char szDirectory[MAX_OSPATH];
 	Q_memset(szDirectory, 0, MAX_OSPATH);
-	Q_strncpy(szDirectory, "save/", sizeof( szDirectory ) );
+	// merged episodes: every game has its own save directory
+	ConVarRef merged_savedir( "merged_savedir", true );
+	Q_strncpy(szDirectory, merged_savedir.IsValid() ? merged_savedir.GetString() : "save/", sizeof( szDirectory ) );
 	return szDirectory;
 }
 
