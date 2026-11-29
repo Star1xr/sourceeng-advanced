@@ -2015,7 +2015,7 @@ void CBasePanel::ApplySchemeSettings(IScheme *pScheme)
 				if ( s_hSub == vgui::INVALID_FONT )
 				{
 					s_hSub = vgui::surface()->CreateFont();
-					const int tall = scheme()->GetProportionalScaledValue( 14 );
+					const int tall = scheme()->GetProportionalScaledValue( 18 );
 					if ( !vgui::surface()->SetFontGlyphSet( s_hSub, "Trebuchet MS", tall, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
 						s_hSub = vgui::INVALID_FONT;
 				}
