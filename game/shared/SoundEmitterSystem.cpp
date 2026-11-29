@@ -1038,14 +1038,24 @@ CON_COMMAND_F( merged_reload_cl, "Reload sound scripts after merged_switch (clie
 CON_COMMAND_F( merged_reload_sv, "Reload sound scripts after merged_switch (server)", FCVAR_HIDDEN | FCVAR_DONTRECORD )
 #endif
 {
+	// The sound script database is shared by the client and the server and reference counted: it is only
+	// really rebuilt when BOTH have released it. So the engine runs "shutdown" on both sides first and
+	// "init" on both afterwards (the first init does the parsing, the second one is free).
+	const bool bShutdown = args.ArgC() < 2 || !V_stricmp( args.Arg( 1 ), "shutdown" );
+	const bool bInit = args.ArgC() < 2 || !V_stricmp( args.Arg( 1 ), "init" );
+
 	const double flStart = Plat_FloatTime();
-	g_SoundEmitterSystem.Shutdown();
-	g_SoundEmitterSystem.Init();
-	Msg( "merged_reload: sound scripts %.0f ms\n", ( Plat_FloatTime() - flStart ) * 1000.0 );
+	if ( bShutdown )
+		g_SoundEmitterSystem.Shutdown();
+	if ( bInit )
+	{
+		g_SoundEmitterSystem.Init();
 #if !defined( CLIENT_DLL )
-	g_SoundEmitterSystem.LevelInitPreEntity();
-	ClearModelSoundsCache();
+		g_SoundEmitterSystem.LevelInitPreEntity();
+		ClearModelSoundsCache();
 #endif
+	}
+	Msg( "merged_reload: sound scripts %s %.0f ms\n", args.ArgC() < 2 ? "all" : args.Arg( 1 ), ( Plat_FloatTime() - flStart ) * 1000.0 );
 }
 
 #if !defined(_RETAIL)

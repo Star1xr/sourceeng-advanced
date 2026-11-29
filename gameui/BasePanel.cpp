@@ -1088,6 +1088,7 @@ static const char *g_rgValidCommands[] =
 	"OpenLoadDemoDialog",
 	"OpenCreateMultiplayerGameDialog",
 	"OpenChangeGameDialog",
+	"OpenMainMenuDialog",
 	"OpenLoadCommentaryDialog",
 	"Quit",
 	"QuitNoConfirm",
@@ -2454,6 +2455,11 @@ void CBasePanel::RunMenuCommand(const char *command)
 	else if ( !Q_stricmp( command, "ResumeGame" ) )
 	{
 		GameUI().HideGameUI();
+	}
+	else if ( !Q_stricmp( command, "OpenMainMenuDialog" ) )
+	{
+		// in-game "Return to main menu" (GameMenu.res): leave the level, the menu comes back by itself
+		engine->ClientCmd_Unrestricted( "disconnect" );
 	}
 	else if ( !Q_stricmp( command, "Disconnect" ) )
 	{

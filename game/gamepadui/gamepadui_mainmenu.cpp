@@ -1,6 +1,7 @@
 #include "gamepadui_interface.h"
 #include "gamepadui_basepanel.h"
 #include "gamepadui_mainmenu.h"
+#include "vgui/ILocalize.h"
 
 #include "vgui/ISurface.h"
 #include "vgui/ILocalize.h"
@@ -214,6 +215,25 @@ void GamepadUIMainMenu::LoadMenuButtons()
         }
 
         pDataFile->deleteThis();
+    }
+
+    // In a level only: "Return to main menu", right above QUIT. The buttons are ordered by priority from
+    // the bottom, so everything that was above QUIT moves up by one.
+    {
+        for ( int i = 0; i < m_Buttons[ GamepadUIMenuStates::InGame ].Count(); i++ )
+        {
+            GamepadUIButton *pOld = m_Buttons[ GamepadUIMenuStates::InGame ][i];
+            if ( pOld->GetPriority() >= 2 )
+                pOld->SetPriority( pOld->GetPriority() + 1 );
+        }
+
+        const char *pText = "#GameUI_GameMenu_ReturnToMainMenu";
+        if ( !g_pVGuiLocalize || !g_pVGuiLocalize->Find( pText ) )
+            pText = "RETURN TO MAIN MENU";
+        GamepadUIButton *pMain = new GamepadUIButton( this, this, GAMEPADUI_MAINMENU_SCHEME, "cmd disconnect", pText, "" );
+        pMain->SetPriority( 2 );
+        pMain->SetVisible( false );
+        m_Buttons[ GamepadUIMenuStates::InGame ].AddToTail( pMain );
     }
 
     if ( m_bMerged )

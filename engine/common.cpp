@@ -1278,8 +1278,8 @@ enum MergedJob_t
 {
 	MJ_LOCALIZE = 0,
 	MJ_TITLES,
-	MJ_SOUND_CL,
-	MJ_SOUND_SV,
+	MJ_SOUND_RELEASE,
+	MJ_SOUND_INIT,
 	MJ_HUD,
 	MJ_MATERIALS,
 	MJ_COUNT
@@ -1288,7 +1288,13 @@ static int g_nMergedNextJob = MJ_COUNT;		// MJ_COUNT = nothing pending
 
 static void MergedDispatch( const char *pCmd )
 {
-	ConCommand *pCommand = g_pCVar ? g_pCVar->FindCommand( pCmd ) : NULL;
+	ConCommand *pCommand = NULL;
+	char szName[64];
+	V_strcpy_safe( szName, pCmd );
+	char *pSpace = V_strstr( szName, " " );
+	if ( pSpace )
+		*pSpace = 0;
+	pCommand = g_pCVar ? g_pCVar->FindCommand( szName ) : NULL;
 	if ( !pCommand )
 		return;
 	CCommand args;
@@ -1306,8 +1312,8 @@ static void MergedRunJob( int job )
 			g_pVGuiLocalize->AddFile( "resource/valve_%language%.txt", "GAME", true );
 		break;
 	case MJ_TITLES:		TextMessageInit(); break;
-	case MJ_SOUND_CL:	MergedDispatch( "merged_reload_cl" ); break;
-	case MJ_SOUND_SV:	MergedDispatch( "merged_reload_sv" ); break;
+	case MJ_SOUND_RELEASE:	MergedDispatch( "merged_reload_cl shutdown" ); MergedDispatch( "merged_reload_sv shutdown" ); break;
+	case MJ_SOUND_INIT:		MergedDispatch( "merged_reload_cl init" ); MergedDispatch( "merged_reload_sv init" ); break;
 	case MJ_HUD:		MergedDispatch( "merged_hud_refresh" ); break;
 	case MJ_MATERIALS:	materials->UncacheUnusedMaterials(); break;
 	}

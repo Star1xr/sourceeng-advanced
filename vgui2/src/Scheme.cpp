@@ -1175,56 +1175,9 @@ bool CSchemeManager::ReloadSchemeFile( const char *fileName )
 		}
 	}
 
-	// Custom font files are registered by their full path, resolved through the search paths. After a
-	// merged_switch "resource/HALFLIFE2.ttf" would resolve to the episode's copy and register a second font
-	// with the same family name, changing the Half-Life 2 title text (size, spacing, shape). Files that
-	// were already registered under the same name are not registered again.
-	static CUtlVector< CUtlString > s_KnownFontFiles;
-	KeyValues *pOldFiles = pScheme->GetRawData() ? pScheme->GetRawData()->FindKey( "CustomFontFiles" ) : NULL;
-	KeyValues *pNewFiles = data->FindKey( "CustomFontFiles" );
-	if ( pNewFiles )
-	{
-		// what the running data already registered counts as known
-		for ( KeyValues *old = pOldFiles ? pOldFiles->GetFirstSubKey() : NULL; old != NULL; old = old->GetNextKey() )
-		{
-			const char *pOldFile = old->GetString();
-			if ( !pOldFile || !*pOldFile )
-				pOldFile = old->GetString( "font" );
-			if ( !pOldFile || !*pOldFile )
-				continue;
-			bool bHave = false;
-			FOR_EACH_VEC( s_KnownFontFiles, k )
-				bHave = bHave || !Q_stricmp( s_KnownFontFiles[k], pOldFile );
-			if ( !bHave )
-				s_KnownFontFiles.AddToTail( pOldFile );
-		}
-
-		KeyValues *pNext = NULL;
-		for ( KeyValues *kv = pNewFiles->GetFirstSubKey(); kv != NULL; kv = pNext )
-		{
-			pNext = kv->GetNextKey();
-
-			const char *pNewFile = kv->GetString();
-			if ( !pNewFile || !*pNewFile )
-				pNewFile = kv->GetString( "font" );	// block form
-			if ( !pNewFile || !*pNewFile )
-				continue;
-
-			bool bKnown = false;
-			FOR_EACH_VEC( s_KnownFontFiles, k )
-				bKnown = bKnown || !Q_stricmp( s_KnownFontFiles[k], pNewFile );
-
-			if ( bKnown )
-			{
-				pNewFiles->RemoveSubKey( kv );
-				kv->deleteThis();
-			}
-			else
-			{
-				s_KnownFontFiles.AddToTail( pNewFile );
-			}
-		}
-	}
+	// Custom font files are registered again here: the mounted game may ship its own copy of a font file
+	// (HUD fonts follow the game). AddCustomFontFile skips files already registered by full path, and the menu
+	// fonts are protected above, so they keep the faces they already have.
 
 	pScheme->Shutdown( false );
 	pScheme->SetProtectMenuFonts( true );
