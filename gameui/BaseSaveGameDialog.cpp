@@ -5,6 +5,7 @@
 //=============================================================================//
 
 
+#include "tier1/convar.h"
 #include "BaseSaveGameDialog.h"
 #include "filesystem.h"
 #include "savegame_version.h"
@@ -24,6 +25,15 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+// merged episodes: the selected game's save directory ("save/" otherwise)
+static const char *GetMenuSaveDir()
+{
+	static char szDir[64];
+	ConVarRef merged_savedir( "merged_savedir", true );
+	Q_strncpy( szDir, merged_savedir.IsValid() ? merged_savedir.GetString() : "save/", sizeof( szDir ) );
+	return szDir;
+}
 
 using namespace vgui;
 
@@ -207,7 +217,7 @@ void CBaseSaveGameDialog::ScanSavedGames()
 {
 	// populate list box with all saved games on record:
 	char	szDirectory[_MAX_PATH];
-	Q_snprintf( szDirectory, sizeof( szDirectory ), "save/*.sav" );
+	Q_snprintf( szDirectory, sizeof( szDirectory ), "%s*.sav", GetMenuSaveDir() );
 
 	// clear the current list
 	m_pGameList->DeleteAllItems();
@@ -225,7 +235,7 @@ void CBaseSaveGameDialog::ScanSavedGames()
 		}
 
 		char szFileName[_MAX_PATH];
-		Q_snprintf(szFileName, sizeof( szFileName ), "save/%s", pFileName);
+		Q_snprintf(szFileName, sizeof( szFileName ), "%s%s", GetMenuSaveDir(), pFileName);
 
 		// Only load save games from the current mod's save dir
 		if( !g_pFullFileSystem->FileExists( szFileName, "MOD" ) )

@@ -102,6 +102,8 @@
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+void Merged_LoadLocalization();
+
 #include "tier0/memdbgon.h"
 
 #ifndef USE_SDL
@@ -786,6 +788,7 @@ void CEngineVGui::Init()
 
 	// load the base localization file
 	g_pVGuiLocalize->AddFile( "Resource/valve_%language%.txt" );
+	Merged_LoadLocalization();
 
 	COM_TimestampedLog( "staticGameUIFuncs->Initialize" );
 

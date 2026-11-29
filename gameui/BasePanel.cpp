@@ -17,6 +17,8 @@
 #include "vgui/ILocalize.h"
 #include "vgui/IPanel.h"
 #include "vgui/ISurface.h"
+#include "vgui/IScheme.h"
+#include "vgui_controls/Controls.h"
 #include "vgui/ISystem.h"
 #include "vgui/IVGui.h"
 #include "filesystem.h"
@@ -118,6 +120,21 @@ static vgui::DHANDLE<vgui::PropertyDialog> g_hOptionsDialog;
 CBasePanel *BasePanel()
 {
 	return g_pBasePanel;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: merged episodes: after merged_switch the mounted game (and so ClientScheme.res / fonts)
+//			has changed. Re-read the schemes, throw away the font glyph cache and make every panel
+//			pick up the new HFonts. Same sequence as ctrl+shift+alt+R in vgui_controls/Frame.cpp,
+//			plus the font cache reset. Queued by merged_switch.
+//-----------------------------------------------------------------------------
+CON_COMMAND( merged_gameui_refresh, "" )
+{
+	vgui::scheme()->ReloadSchemes();
+	vgui::surface()->ResetFontCaches();
+
+	if ( g_pBasePanel )
+		g_pBasePanel->InvalidateLayout( false, true );
 }
 
 //-----------------------------------------------------------------------------
@@ -340,6 +357,8 @@ public:
 		BaseClass::ApplySchemeSettings(pScheme);
 
 		int height = atoi(pScheme->GetResourceString("MainMenu.MenuItemHeight"));
+		// a notch smaller (the merged game list is longer than the stock menu)
+		height = height * 88 / 100;
 		if( IsProportional() )
 			height = scheme()->GetProportionalScaledValue( height );
 
@@ -675,8 +694,10 @@ public:
 
 		if ( !isInGame )
 		{
-			// Sort them into their original order
-			for ( int j = 0; j < GetChildCount() - 2; j++ )
+			// Sort them into their original order.
+			// (Counts the items, not the child panels: the separator panels of the merged
+			// game list are children too and used to push the ids past the last item.)
+			for ( int j = 0; j < GetItemCount() - 1; j++ )
 			{
 				MoveMenuItem( j, j + 1 );
 			}
@@ -684,9 +705,9 @@ public:
 		else
 		{
 			// Sort them into their in game order
-			for ( int i = 0; i < GetChildCount(); i++ )
+			for ( int i = 0; i < GetItemCount(); i++ )
 			{
-				for ( int j = i; j < GetChildCount() - 2; j++ )
+				for ( int j = i; j < GetItemCount() - 1; j++ )
 				{
 					int iID1 = GetMenuID( j );
 					int iID2 = GetMenuID( j + 1 );
@@ -761,6 +782,75 @@ static CBackgroundMenuButton* CreateMenuButton( CBasePanel *parent, const char *
 	pButton->SetText(panelText);
 
 	return pButton;
+}
+
+// Merged episodes: title / title2 of a game, read from its own gameinfo.txt
+static bool Merged_ReadTitles( const char *pGame, wchar_t *pTitle, int nTitleSize, wchar_t *pTitle2, int nTitle2Size )
+{
+	char szDir[MAX_PATH], szInfo[MAX_PATH];
+	Q_strncpy( szDir, engine->GetGameDirectory(), sizeof( szDir ) );
+	Q_StripTrailingSlash( szDir );
+	Q_StripLastDir( szDir, sizeof( szDir ) );
+	Q_snprintf( szInfo, sizeof( szInfo ), "%s%s%c%s", szDir, pGame, CORRECT_PATH_SEPARATOR, "gameinfo.txt" );
+	Q_FixSlashes( szInfo );
+
+	KeyValues *kv = new KeyValues( "GameInfo" );
+	bool bOk = kv->LoadFromFile( g_pFullFileSystem, szInfo, NULL );
+	if ( bOk )
+	{
+		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title", "" ), pTitle, nTitleSize * sizeof( wchar_t ) );
+		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title2", "" ), pTitle2, nTitle2Size * sizeof( wchar_t ) );
+		// title2 is shown in a plain font: upper case, and the logo font's "=" decoration becomes a single line
+		wchar_t *pOut = pTitle2;
+		for ( const wchar_t *c = pTitle2; *c; c++ )
+		{
+			wchar_t ch = *c;
+			if ( ch >= L'a' && ch <= L'z' )
+				ch = ch - L'a' + L'A';
+			else if ( ch == L'=' )
+			{
+				// a run of "=" (like "==") becomes one line
+				while ( c[1] == L'=' )
+					c++;
+				ch = 0x2014;
+			}
+			*pOut++ = ch;
+		}
+		*pOut = 0;
+
+		// letter spacing (the font has no tracking): a space between letters, a wide gap between words
+		wchar_t wszSpaced[256];
+		int n = 0;
+		for ( const wchar_t *c = pTitle2; *c && n < 250; c++ )
+		{
+			if ( *c == L' ' )
+			{
+				wszSpaced[n++] = L' ';
+				wszSpaced[n++] = L' ';
+				continue;
+			}
+			wszSpaced[n++] = *c;
+			if ( c[1] && c[1] != L' ' )
+				wszSpaced[n++] = L' ';
+		}
+		wszSpaced[n] = 0;
+		if ( n < nTitle2Size )
+			wcscpy( pTitle2, wszSpaced );
+	}
+	kv->deleteThis();
+	return bOk;
+}
+
+static void CBasePanel_SetMergedTitles( CUtlVector< CBackgroundMenuButton * > &buttons, const char *pGame )
+{
+	wchar_t wszTitle[128], wszTitle2[128];
+	if ( buttons.Count() >= 2 && Merged_ReadTitles( pGame, wszTitle, 128, wszTitle2, 128 ) )
+	{
+		buttons[0]->SetText( wszTitle );
+		buttons[1]->SetText( wszTitle2 );
+		buttons[0]->InvalidateLayout();
+		buttons[1]->InvalidateLayout();
+	}
 }
 
 bool g_bIsCreatingNewGameMenuForPreFetching = false;
@@ -1508,6 +1598,12 @@ void CBasePanel::CreateGameMenu()
 	// load settings from config file
 	KeyValues *datafile = new KeyValues("GameMenu");
 	datafile->UsesEscapeSequences( true );	// VGUI uses escape sequences
+	{
+		ConVarRef merged( "merged_games", true );
+		m_bMerged = merged.IsValid() && merged.GetBool() && !GameUI().IsConsoleUI();
+		if ( m_bMerged )
+			CBasePanel_SetMergedTitles( m_pGameMenuButtons, "hl2" );	// title2 formatting from the start
+	}
 	if (datafile->LoadFromFile( g_pFullFileSystem, "Resource/GameMenu.res" ) )
 	{
 		m_pGameMenu = RecursiveLoadGameMenu(datafile);
@@ -1522,9 +1618,20 @@ void CBasePanel::CreateGameMenu()
 		// start invisible
 		SETUP_PANEL( m_pGameMenu );
 		m_pGameMenu->SetAlpha( 0 );
+		Msg( "GameUI: game menu has %d items (merged=%d)\n", m_pGameMenu->GetItemCount(), (int)m_bMerged );
 	}
 
-	datafile->deleteThis();
+	if ( m_bMerged )
+	{
+		// keep the script, the game page is rebuilt from it on every page change
+		if ( m_pGameMenuData )
+			m_pGameMenuData->deleteThis();
+		m_pGameMenuData = datafile;
+	}
+	else
+	{
+		datafile->deleteThis();
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1579,6 +1686,14 @@ void CBasePanel::UpdateGameMenus()
 	bool isVREnabled = materials->GetCurrentConfigForVideoCard().m_nVRModeAdapter == materials->GetCurrentAdapter();
 	bool isVRActive = UseVR();
 
+	// a level started without going through the chooser (console, save game...)
+	if ( m_bMerged && isInGame && m_nMergedPage == 0 )
+	{
+		m_nMergedPage = 1;
+		RebuildMergedPage();
+		m_pGameMenu->InvalidateLayout( true, true );
+	}
+
 	// iterate all the menu items
 	m_pGameMenu->UpdateMenuItemState( isInGame, isMulti, isInReplay, isVREnabled, isVRActive );
 
@@ -1600,6 +1715,23 @@ CGameMenu *CBasePanel::RecursiveLoadGameMenu(KeyValues *datafile)
 {
 	CGameMenu *menu = new CGameMenu(this, datafile->GetName());
 
+	// Items have to exist before SETUP_PANEL applies the scheme to the menu, exactly like the stock menu
+	if ( !m_bMerged )
+	{
+		FillGameMenu( menu, datafile, false );
+	}
+	else
+	{
+		menu->SetSeparatorGap( vgui::scheme()->GetProportionalScaledValue( 10 ) );
+		m_nMergedPage = 0;
+		FillMergedChooser( menu );
+	}
+
+	return menu;
+}
+
+void CBasePanel::FillGameMenu( CGameMenu *menu, KeyValues *datafile, bool bBackItem )
+{
 	wchar_t *pString = g_pVGuiLocalize->Find( "#GameUI_Console" );
 
 	if( pString )
@@ -1633,10 +1765,58 @@ CGameMenu *CBasePanel::RecursiveLoadGameMenu(KeyValues *datafile)
 			|| !Q_stricmp( cmd, "engine bug" )) )
 			continue;
 
+		if ( bBackItem && cmd && !Q_stricmp( cmd, "Quit" ) )
+		{
+			// Outside of a level BACK takes the place of QUIT (the game list has the one universal QUIT).
+			// "OnlyInGame" keeps it for a running level. The script is only ever used for this menu.
+			dat->SetInt( "OnlyInGame", 1 );
+		}
+
 		menu->AddMenuItem(name, label, cmd, this, dat);
 	}
 
-	return menu;
+	if ( bBackItem )
+	{
+		// only outside of a running game ("notsingle" hides it in a single player level)
+		KeyValues *pUserData = new KeyValues( "BackItem", "notsingle", 1 );
+		menu->AddMenuItem( "MergedBack", "#Merged_Back", "MergedBack", this, pUserData );
+	}
+}
+
+// The three games, a small gap, then the shared entries.
+void CBasePanel::FillMergedChooser( CGameMenu *menu )
+{
+	menu->AddMenuItem( "MergedHL2", "HALF-LIFE 2", "MergedGame hl2", this );
+	menu->AddMenuItem( "MergedEP1", "HL:2 EPISODE ONE", "MergedGame episodic", this );
+	menu->AddMenuItem( "MergedEP2", "HL:2 EPISODE TWO", "MergedGame ep2", this );
+	menu->AddSeparator();
+	menu->AddMenuItem( "MergedExtras", "#Merged_Extras", "OpenAchievementsDialog", this );
+	menu->AddMenuItem( "MergedOptions", "#GameUI_GameMenu_Options", "OpenOptionsDialog", this );
+	menu->AddMenuItem( "MergedQuit", "#GameUI_GameMenu_Quit", "Quit", this );
+}
+
+void CBasePanel::RebuildMergedPage()
+{
+	if ( !m_bMerged || !m_pGameMenu )
+		return;
+
+	m_pGameMenu->DeleteAllItems();
+	if ( m_nMergedPage == 0 )
+		FillMergedChooser( m_pGameMenu );
+	else
+		FillGameMenu( m_pGameMenu, m_pGameMenuData, true );
+}
+
+void CBasePanel::SetMergedPage( int page )
+{
+	if ( !m_bMerged || m_nMergedPage == page )
+		return;
+
+	m_nMergedPage = page;
+	RebuildMergedPage();
+	// new items need the scheme (fonts, colors) applied again
+	m_pGameMenu->InvalidateLayout( true, true );
+	ArmFirstMenuItem();
 }
 
 //-----------------------------------------------------------------------------
@@ -1776,6 +1956,15 @@ void CBasePanel::PerformLayout()
 
 		// place menu buttons above middle of screen
 		m_pGameMenuButtons[i]->SetPos(m_iGameTitlePos[i].x, m_iGameTitlePos[i].y + yDiff);
+		if ( m_bMerged && i == 1 )
+		{
+			// directly under the title text
+			int tx, ty;
+			m_pGameMenuButtons[0]->GetPos( tx, ty );
+			// centered under the title text
+			int cx = tx + ( m_pGameMenuButtons[0]->GetWide() - m_pGameMenuButtons[i]->GetWide() ) / 2;
+			m_pGameMenuButtons[i]->SetPos( cx, ty + m_pGameMenuButtons[0]->GetTall() );
+		}
 		//m_pGameMenuButtons[i]->SetSize(textWide + 4, textTall + 4);
 	}
 
@@ -1792,7 +1981,11 @@ void CBasePanel::PerformLayout()
 		m_pGameMenu->GetPos( posx, posy );
 		m_iGameMenuPos.x = posx;
 	}
-	m_pGameMenu->SetPos(m_iGameMenuPos.x, idealMenuY);
+	// the items sit a little lower than the stock position; the logo and titles above stay where they are
+	int nMenuY = idealMenuY + scheme()->GetProportionalScaledValue( 12 );
+	if ( nMenuY + menuTall + m_iGameMenuInset > tall )
+		nMenuY = MAX( idealMenuY, tall - menuTall - m_iGameMenuInset );
+	m_pGameMenu->SetPos(m_iGameMenuPos.x, nMenuY);
 
 	UpdateGameMenus();
 }
@@ -1816,6 +2009,24 @@ void CBasePanel::ApplySchemeSettings(IScheme *pScheme)
 		for ( i=0; i<m_pGameMenuButtons.Count(); ++i )
 		{
 			m_pGameMenuButtons[i]->SetFont(pClientScheme->GetFont("ClientTitleFont", true));
+			// merged: title2 ("Episode One"...) is plain text; the HL2 logo font would draw weapon icons for it
+			if ( m_bMerged && i == 1 )
+			{
+				// Trebuchet MS is built into the engine (vguimatsurface), no file needed
+				static vgui::HFont s_hSub = vgui::INVALID_FONT;
+				if ( s_hSub == vgui::INVALID_FONT )
+				{
+					s_hSub = vgui::surface()->CreateFont();
+					const int tall = scheme()->GetProportionalScaledValue( 18 );
+					if ( !vgui::surface()->SetFontGlyphSet( s_hSub, "Trebuchet MS", tall, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
+						s_hSub = vgui::INVALID_FONT;
+				}
+				vgui::HFont hSub = s_hSub;
+				if ( hSub == vgui::INVALID_FONT )
+					hSub = pClientScheme->GetFont( "MenuLarge", true );
+				if ( hSub != vgui::INVALID_FONT )
+					m_pGameMenuButtons[i]->SetFont( hSub );
+			}
 			m_iGameTitlePos.AddToTail( coord() );
 			m_iGameTitlePos[i].x = atoi(pClientScheme->GetResourceString( CFmtStr( "Main.Title%d.X", i+1 ) ) );
 			m_iGameTitlePos[i].x = scheme()->GetProportionalScaledValue( m_iGameTitlePos[i].x );
@@ -2033,7 +2244,21 @@ void CBasePanel::OnGameUIActivated()
 //-----------------------------------------------------------------------------
 void CBasePanel::RunMenuCommand(const char *command)
 {
-	if ( !Q_stricmp( command, "OpenGameMenu" ) )
+	if ( m_bMerged && !Q_strnicmp( command, "MergedGame ", 11 ) )
+	{
+		// switch the mounted content, then show that game's own menu. No restart, no map load.
+		char szCmd[96];
+		Q_snprintf( szCmd, sizeof( szCmd ), "merged_switch %s\n", command + 11 );
+		engine->ClientCmd_Unrestricted( szCmd );
+		CBasePanel_SetMergedTitles( m_pGameMenuButtons, command + 11 );
+		SetMergedPage( 1 );
+	}
+	else if ( m_bMerged && !Q_stricmp( command, "MergedBack" ) )
+	{
+		CBasePanel_SetMergedTitles( m_pGameMenuButtons, "hl2" );
+		SetMergedPage( 0 );
+	}
+	else if ( !Q_stricmp( command, "OpenGameMenu" ) )
 	{
 		if ( m_pGameMenu )
 		{

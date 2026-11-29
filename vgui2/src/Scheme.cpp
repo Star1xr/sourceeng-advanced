@@ -19,6 +19,7 @@
 #include <vgui/IVGui.h>
 
 #include "tier1/utlvector.h"
+#include "tier1/utlstring.h"
 #include "tier1/utlrbtree.h"
 #include "tier1/utldict.h"
 #include "VGUI_Border.h"
@@ -37,10 +38,33 @@ using namespace vgui;
 //-----------------------------------------------------------------------------
 // Purpose: Implementation of global scheme interface
 //-----------------------------------------------------------------------------
+// Fonts the menus use (merged episodes): never redefined when a single scheme file is re-read for the HUD.
+static const char *s_pMenuFonts[] =
+{
+	"ClientTitleFont", "BetaFont", "TitleFont", "MainMenuFont", "MenuLarge",
+	"MenuTitle", "ChapterTitle", "GameUIButtons"
+};
+
+static bool IsMenuFontName( const char *pName )
+{
+	for ( int i = 0; i < ARRAYSIZE( s_pMenuFonts ); i++ )
+	{
+		if ( !Q_stricmp( s_pMenuFonts[i], pName ) )
+			return true;
+	}
+	return false;
+}
+
 class CScheme : public IScheme
 {
 public:
 	CScheme();
+
+	// re-read scheme data (fonts keep their handles, so cached HFonts in panels stay valid)
+	void ReloadFromKeys( KeyValues *pKeys );
+	KeyValues *GetRawData() const { return m_pData; }
+	void SetProtectMenuFonts( bool b ) { m_bProtectMenuFonts = b; }
+	bool m_bProtectMenuFonts = false;
 
 	// gets a string from the default settings section
 	virtual const char *GetResourceString(const char *stringName);
@@ -156,6 +180,7 @@ public:
 	// reloads the schemes from the file
 	virtual void ReloadSchemes();
 	virtual void ReloadFonts();
+	virtual bool ReloadSchemeFile( const char *fileName );
 
 	// returns a handle to the default (first loaded) scheme
 	virtual HScheme GetDefaultScheme();
@@ -778,9 +803,14 @@ void CScheme::LoadFonts()
 			// create the base font
 			bool proportionalFont = static_cast<bool>( i );
 			const char *fontName = GetMungedFontName( kv->GetName(), tag, proportionalFont ); // first time it adds a normal font, and then a proportional one
+			int j = m_FontAliases.Find( fontName );
+			if ( j != m_FontAliases.InvalidIndex() )
+			{
+				// reload: keep the existing handle so panels holding it stay valid
+				continue;
+			}
 			HFont font = g_pSurface->CreateFont();
-
-			int j = m_FontAliases.Insert( fontName );
+			j = m_FontAliases.Insert( fontName );
 			m_FontAliases[j]._trueFontName = kv->GetName();
 			m_FontAliases[j]._font = font;
 			m_FontAliases[j].m_bProportional = proportionalFont;
@@ -815,6 +845,10 @@ void CScheme::ReloadFontGlyphs()
 	KeyValues *fonts = m_pData->FindKey("Fonts", true);
 	FOR_EACH_DICT_FAST( m_FontAliases, i )
 	{
+		// merged episodes: menu fonts keep the glyph sets they already have
+		if ( m_bProtectMenuFonts && IsMenuFontName( m_FontAliases[i]._trueFontName.String() ) )
+			continue;
+
 		KeyValues *kv = fonts->FindKey( m_FontAliases[i]._trueFontName.String(), true );
 	
 		// walk through creating adding the first matching glyph set to the font
@@ -1060,12 +1094,159 @@ void CSchemeManager::ReloadSchemes()
 {
 	int count = m_Schemes.Count();
 	Shutdown( false );
-	
-	// reload the scheme
+
+	// really re-read the scheme files (they may differ now, e.g. after the mounted game changed)
 	for (int i = 1; i < count; i++)
 	{
-		LoadSchemeFromFile(m_Schemes[i]->GetFileName(), m_Schemes[i]->GetName());
+		CScheme *pScheme = static_cast< CScheme * >( m_Schemes[i] );
+
+		KeyValues *data = new KeyValues("Scheme");
+		data->UsesEscapeSequences( true );
+
+		bool result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), "GAME" );
+		if ( !result )
+			result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), NULL );
+		if ( !result )
+		{
+			data->deleteThis();
+			continue;
+		}
+
+		if ( IsPC() )
+		{
+			ConVarRef cl_hud_minmode( "cl_hud_minmode", true );
+			if ( cl_hud_minmode.IsValid() && cl_hud_minmode.GetBool() )
+				data->ProcessResolutionKeys( "_minmode" );
+		}
+		if ( g_pIVgui->GetVRMode() )
+			data->ProcessResolutionKeys( "_vrmode" );
+
+		pScheme->ReloadFromKeys( data );
 	}
+}
+
+// Reloads a single scheme file. ReloadSchemes() re-reads every scheme, which also swaps the data of the
+// scheme the menus use; merged episodes only wants the HUD scheme (ClientScheme.res) to follow the game.
+bool CSchemeManager::ReloadSchemeFile( const char *fileName )
+{
+	HScheme hScheme = FindLoadedScheme( fileName );
+	if ( hScheme == 0 )
+		return false;
+
+	CScheme *pScheme = static_cast< CScheme * >( m_Schemes[hScheme] );
+
+	KeyValues *data = new KeyValues( "Scheme" );
+	data->UsesEscapeSequences( true );
+
+	bool result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), "GAME" );
+	if ( !result )
+		result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), NULL );
+	if ( !result )
+	{
+		data->deleteThis();
+		return false;
+	}
+
+	if ( IsPC() )
+	{
+		ConVarRef cl_hud_minmode( "cl_hud_minmode", true );
+		if ( cl_hud_minmode.IsValid() && cl_hud_minmode.GetBool() )
+			data->ProcessResolutionKeys( "_minmode" );
+	}
+	if ( g_pIVgui->GetVRMode() )
+		data->ProcessResolutionKeys( "_vrmode" );
+
+	// Fonts the menus use keep the definition they had (Half-Life 2's): copy them from the data the
+	// scheme is running on into the freshly read data. Everything else (HUD fonts, weapon icons...)
+	// comes from the mounted game.
+	KeyValues *pOldFonts = pScheme->GetRawData() ? pScheme->GetRawData()->FindKey( "Fonts" ) : NULL;
+	if ( pOldFonts )
+	{
+		KeyValues *pNewFonts = data->FindKey( "Fonts", true );
+		for ( int i = 0; i < ARRAYSIZE( s_pMenuFonts ); i++ )
+		{
+			KeyValues *pOld = pOldFonts->FindKey( s_pMenuFonts[i] );
+			if ( !pOld )
+				continue;
+			KeyValues *pNew = pNewFonts->FindKey( s_pMenuFonts[i] );
+			if ( pNew )
+				pNewFonts->RemoveSubKey( pNew ), pNew->deleteThis();
+			pNewFonts->AddSubKey( pOld->MakeCopy() );
+		}
+	}
+
+	// Custom font files are registered by their full path, resolved through the search paths. After a
+	// merged_switch "resource/HALFLIFE2.ttf" would resolve to the episode's copy and register a second font
+	// with the same family name, changing the Half-Life 2 title text (size, spacing, shape). Files that
+	// were already registered under the same name are not registered again.
+	static CUtlVector< CUtlString > s_KnownFontFiles;
+	KeyValues *pOldFiles = pScheme->GetRawData() ? pScheme->GetRawData()->FindKey( "CustomFontFiles" ) : NULL;
+	KeyValues *pNewFiles = data->FindKey( "CustomFontFiles" );
+	if ( pNewFiles )
+	{
+		// what the running data already registered counts as known
+		for ( KeyValues *old = pOldFiles ? pOldFiles->GetFirstSubKey() : NULL; old != NULL; old = old->GetNextKey() )
+		{
+			const char *pOldFile = old->GetString();
+			if ( !pOldFile || !*pOldFile )
+				pOldFile = old->GetString( "font" );
+			if ( !pOldFile || !*pOldFile )
+				continue;
+			bool bHave = false;
+			FOR_EACH_VEC( s_KnownFontFiles, k )
+				bHave = bHave || !Q_stricmp( s_KnownFontFiles[k], pOldFile );
+			if ( !bHave )
+				s_KnownFontFiles.AddToTail( pOldFile );
+		}
+
+		KeyValues *pNext = NULL;
+		for ( KeyValues *kv = pNewFiles->GetFirstSubKey(); kv != NULL; kv = pNext )
+		{
+			pNext = kv->GetNextKey();
+
+			const char *pNewFile = kv->GetString();
+			if ( !pNewFile || !*pNewFile )
+				pNewFile = kv->GetString( "font" );	// block form
+			if ( !pNewFile || !*pNewFile )
+				continue;
+
+			bool bKnown = false;
+			FOR_EACH_VEC( s_KnownFontFiles, k )
+				bKnown = bKnown || !Q_stricmp( s_KnownFontFiles[k], pNewFile );
+
+			if ( bKnown )
+			{
+				pNewFiles->RemoveSubKey( kv );
+				kv->deleteThis();
+			}
+			else
+			{
+				s_KnownFontFiles.AddToTail( pNewFile );
+			}
+		}
+	}
+
+	pScheme->Shutdown( false );
+	pScheme->SetProtectMenuFonts( true );
+	pScheme->ReloadFromKeys( data );
+	pScheme->SetProtectMenuFonts( false );
+	return true;
+}
+
+void CScheme::ReloadFromKeys( KeyValues *pKeys )
+{
+	char szFile[ sizeof( fileName ) ];
+	char szTag[ sizeof( tag ) ];
+	Q_strncpy( szFile, fileName, sizeof( szFile ) );
+	Q_strncpy( szTag, tag, sizeof( szTag ) );
+
+	if ( m_pData )
+		m_pData->deleteThis();
+	m_pData = NULL;
+	m_pkvBaseSettings = NULL;
+	m_pkvColors = NULL;
+
+	LoadFromFile( m_SizingPanel, szFile, szTag, pKeys );
 }
 
 //-----------------------------------------------------------------------------

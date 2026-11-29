@@ -9,6 +9,8 @@
 
 
 #include "cbase.h"
+#include "VGuiMatSurface/IMatSystemSurface.h"
+#include "cdll_client_int.h"
 #include "clientmode_shared.h"
 #include "iinput.h"
 #include "view_shared.h"
@@ -18,6 +20,9 @@
 #include <vgui/IVGui.h>
 #include <vgui/Cursor.h>
 #include <vgui/IPanel.h>
+#include <vgui/ISurface.h>
+#include <vgui/IScheme.h>
+#include <vgui_controls/Controls.h>
 #include <vgui/IInput.h>
 #include "engine/IEngineSound.h"
 #include <KeyValues.h>
@@ -143,6 +148,21 @@ CON_COMMAND( hud_reloadscheme, "Reloads hud layout and animation scripts." )
 		return;
 
 	mode->ReloadScheme();
+}
+
+// merged episodes: queued by merged_switch. The menus keep their Half-Life 2 fonts (their schemes are not
+// touched); only the HUD scheme (ClientScheme.res: weapon icon fonts, ep2 additions...) follows the game.
+CON_COMMAND( merged_hud_refresh, "" )
+{
+	vgui::scheme()->ReloadSchemeFile( "resource/ClientScheme.res" );
+	// only the glyph textures are dropped (keyed by font handle); fonts themselves are not rebuilt, so the
+	// menus keep their look and nothing re-enters the vgui frame
+	if ( g_pMatSystemSurface )
+		g_pMatSystemSurface->ClearFontGlyphTextures();
+
+	ClientModeShared *mode = ( ClientModeShared * )GetClientModeNormal();
+	if ( mode )
+		mode->ReloadScheme();
 }
 
 CON_COMMAND( messagemode, "Opens chat dialog" )

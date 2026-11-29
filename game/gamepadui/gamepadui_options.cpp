@@ -2291,27 +2291,34 @@ void GamepadUIOptionsPanel::LoadOptionTab( KeyValues* pTabData )
     m_nTabCount++;
 }
 
+// Touch tab text: the translated token from resource/touch_<language>.txt, or the built-in
+// english text when that file is not installed.
+static const char* TouchText( const char* pszToken, const char* pszEnglish )
+{
+    return g_pVGuiLocalize->Find( pszToken ) ? pszToken : pszEnglish;
+}
+
 KeyValues* GamepadUIOptionsPanel::BuildTouchTabData()
 {
     KeyValues* pTab = new KeyValues( "Touch" );
-    pTab->SetString( "title", "Touch" );
+    pTab->SetString( "title", TouchText( "#Touch_Title", "Touch" ) );
     pTab->SetBool( "alternating", false );
     pTab->SetBool( "horizontal", false );
 
     KeyValues* pItems = pTab->FindKey( "items", true );
 
-    AddTouchHeader( pItems, "TouchControlsHeader", "Touch controls" );
-    AddTouchToggle( pItems, "TouchEnable", "Enable touch", "touch_enable" );
-    AddTouchToggle( pItems, "TouchDraw", "Draw touch controls", "touch_draw" );
-    AddTouchToggle( pItems, "TouchFilter", "Touch filter", "touch_filter" );
-    AddTouchToggle( pItems, "TouchReverse", "Reverse touch", "touch_reverse" );
+    AddTouchHeader( pItems, "TouchControlsHeader", TouchText( "#Touch_ControlsHeader", "Touch controls" ) );
+    AddTouchToggle( pItems, "TouchEnable", TouchText( "#Touch_Enable", "Enable touch" ), "touch_enable" );
+    AddTouchToggle( pItems, "TouchDraw", TouchText( "#Touch_Draw", "Draw touch controls" ), "touch_draw" );
+    AddTouchToggle( pItems, "TouchFilter", TouchText( "#Touch_Filter", "Touch filter" ), "touch_filter" );
+    AddTouchToggle( pItems, "TouchReverse", TouchText( "#Touch_Reverse", "Reverse touch" ), "touch_reverse" );
 
-    AddTouchHeader( pItems, "TouchLookHeader", "Touch look" );
-    AddTouchToggle( pItems, "TouchAcceleration", "Touch acceleration", "touch_enable_accel" );
-    AddTouchSlider( pItems, "TouchAccelExponent", "Acceleration exponent", "touch_accel", 1.0f, 1.5f, 0.05f, 2, "touch_enable_accel" );
-    AddTouchSlider( pItems, "TouchSensitivity", "Touch sensitivity", "touch_sensitivity", 0.1f, 6.0f, 0.1f, 2 );
-    AddTouchSlider( pItems, "TouchYaw", "Touch yaw sensitivity", "touch_yaw", 50.0f, 300.0f, 5.0f, 0 );
-    AddTouchSlider( pItems, "TouchPitch", "Touch pitch sensitivity", "touch_pitch", 50.0f, 300.0f, 5.0f, 0 );
+    AddTouchHeader( pItems, "TouchLookHeader", TouchText( "#Touch_LookHeader", "Touch look" ) );
+    AddTouchToggle( pItems, "TouchAcceleration", TouchText( "#Touch_Accel", "Touch acceleration" ), "touch_enable_accel" );
+    AddTouchSlider( pItems, "TouchAccelExponent", TouchText( "#Touch_AccelExponent", "Acceleration exponent" ), "touch_accel", 1.0f, 1.5f, 0.05f, 2, "touch_enable_accel" );
+    AddTouchSlider( pItems, "TouchSensitivity", TouchText( "#Touch_Sensitivity", "Touch sensitivity" ), "touch_sensitivity", 0.1f, 6.0f, 0.1f, 2 );
+    AddTouchSlider( pItems, "TouchYaw", TouchText( "#Touch_Yaw", "Touch yaw sensitivity" ), "touch_yaw", 50.0f, 300.0f, 5.0f, 0 );
+    AddTouchSlider( pItems, "TouchPitch", TouchText( "#Touch_Pitch", "Touch pitch sensitivity" ), "touch_pitch", 50.0f, 300.0f, 5.0f, 0 );
 
     return pTab;
 }
@@ -2334,7 +2341,7 @@ void GamepadUIOptionsPanel::EnsureTouchTab()
         tab.KeysToUnbind.RemoveAll();
         tab.ScrollState = GamepadUIScrollState();
 
-        tab.pTabButton->GetButtonText() = GamepadUIString( "Touch" );
+        tab.pTabButton->GetButtonText() = GamepadUIString( TouchText( "#Touch_Title", "Touch" ) );
         tab.pTabButton->SetName( "Touch" );
         tab.bAlternating = pTouchData->GetBool( "alternating" );
         tab.bHorizontal = pTouchData->GetBool( "horizontal" );

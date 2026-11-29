@@ -1,5 +1,6 @@
 name: Build
 on:
+  workflow_dispatch:
   push:
     paths-ignore:
       - '**.md'
@@ -33,6 +34,15 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      # push / pull_request have no input, so they always build Half-Life 2
+      - name: Select game
+        run: |
+          if [ "${{ inputs.game }}" = "Portal" ]; then
+            echo "BUILD_GAMES=portal" >> "$GITHUB_ENV"
+          else
+            echo "BUILD_GAMES=episodic" >> "$GITHUB_ENV"
+          fi
 
       - name: Setup NDK and tools
         run: |
@@ -169,6 +179,18 @@ jobs:
       # The launcher repo is private, so the default GITHUB_TOKEN cannot read it.
       # Add a fine-grained PAT (Contents: read on the launcher repo) as the
       # repository secret LAUNCHER_TOKEN.
+      - name: Select launcher flavor
+        run: |
+          if [ "${{ inputs.game }}" = "Portal" ]; then
+            echo "FLAVOR=Portal" >> "$GITHUB_ENV"
+            echo "FLAVOR_DIR=portal" >> "$GITHUB_ENV"
+            echo "APK_NAME=srceng-portal" >> "$GITHUB_ENV"
+          else
+            echo "FLAVOR=Hl2" >> "$GITHUB_ENV"
+            echo "FLAVOR_DIR=hl2" >> "$GITHUB_ENV"
+            echo "APK_NAME=srceng" >> "$GITHUB_ENV"
+          fi
+
       - name: Check launcher access token
         id: tok
         run: |
@@ -266,12 +288,21 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           mkdir -p "$HOME/.android" && cp debug.keystore "$HOME/.android/"
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --build-cache --parallel
+          # Launchers without product flavors (before the portal flavor was merged) only have assembleDebug
+          if grep -q "productFlavors" app/build.gradle; then
+            ./gradlew assemble${FLAVOR}Debug --no-daemon --build-cache --parallel
+            APK_SRC=app/build/outputs/apk/${FLAVOR_DIR}/debug/app-${FLAVOR_DIR}-debug.apk
+          elif [ "$FLAVOR" = "Portal" ]; then
+            echo "::error::The launcher has no portal flavor yet (merge Star1xr/srcengoveye PR #2)"; exit 1
+          else
+            ./gradlew assembleDebug --no-daemon --build-cache --parallel
+            APK_SRC=app/build/outputs/apk/debug/app-debug.apk
+          fi
           mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk out/srceng-debug.apk
+          cp "$APK_SRC" out/${APK_NAME}-debug.apk
           echo "### APK contents" >> "$GITHUB_STEP_SUMMARY"
-          unzip -l out/srceng-debug.apk | grep -E "lib/|classes.*dex|AndroidManifest|extras_dir" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
-          ls -l out/srceng-debug.apk
+          unzip -l out/${APK_NAME}-debug.apk | grep -E "lib/|classes.*dex|AndroidManifest|extras_dir" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          ls -l out/${APK_NAME}-debug.apk
 
       # The APK alone in an AES-256 zip protected by ZIP_PASSWORD, so only
       # whoever knows the password can open what the artifact contains.
@@ -283,13 +314,13 @@ jobs:
         run: |
           set -eu
           command -v 7z >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends p7zip-full; }
-          (cd out && 7z a -tzip -mem=AES256 -p"$ZIP_PASSWORD" srceng-private.zip srceng-debug.apk > /dev/null)
-          ls -l out/srceng-private.zip
+          (cd out && 7z a -tzip -mem=AES256 -p"$ZIP_PASSWORD" ${APK_NAME}-private.zip ${APK_NAME}-debug.apk > /dev/null)
+          ls -l out/${APK_NAME}-private.zip
 
       - name: Upload APK zip
         if: steps.tok.outputs.have == 'true'
         uses: actions/upload-artifact@v7
         with:
-          path: launcher/out/srceng-private.zip
+          path: launcher/out/${{ env.APK_NAME }}-private.zip
           archive: false
           if-no-files-found: error

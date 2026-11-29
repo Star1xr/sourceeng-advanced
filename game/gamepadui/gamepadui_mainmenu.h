@@ -16,6 +16,7 @@ namespace GamepadUIMenuStates
     {
         InGame,
         MainMenu,
+        Chooser,    // merged episodes: HL2 / EP1 / EP2 / EXTRAS / OPTIONS / QUIT
 
         Count
     };
@@ -56,6 +57,11 @@ private:
 
     GamepadUIConsoleIcon *m_pConsoleIcon = NULL;
 
+    // merged episodes
+    void LoadLogoText( const char *pGame );
+    bool m_bMerged = false;
+    bool m_bMergedChooser = false;
+
     GamepadUIString m_LogoText[ 2 ];
     GamepadUIImage  m_LogoImage;
 
@@ -71,6 +77,7 @@ private:
     GAMEPADUI_PANEL_PROPERTY( Color, m_colLogoColor, "Logo", "255 255 255 255", SchemeValueTypes::Color );
 
     vgui::HFont m_hLogoFont;
+    vgui::HFont m_hLogoFont2 = vgui::INVALID_FONT;
 };
 
 #endif

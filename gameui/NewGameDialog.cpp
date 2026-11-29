@@ -45,6 +45,40 @@ struct chapter_t
 {
 	char filename[32];
 };
+// Chapter title token of the current game. The prefix is normally the game directory ("episodic",
+// "ep2") but some installs name the strings differently, so take the first one that exists.
+static void ResolveChapterToken( char *pOut, int nOutSize, const char *pGameDir, const char *pChapterID )
+{
+	const char *pCandidates[] = { pGameDir, "episodic", "ep1", "ep2", "hl2" };
+	for ( int i = 0; i < ARRAYSIZE( pCandidates ); i++ )
+	{
+		char szToken[64];
+		Q_snprintf( szToken, sizeof( szToken ), "#%s_Chapter%s_Title", pCandidates[i], pChapterID );
+		if ( g_pVGuiLocalize->Find( szToken ) )
+		{
+			Q_strncpy( pOut, szToken, nOutSize );
+			return;
+		}
+	}
+	Q_snprintf( pOut, nOutSize, "#%s_Chapter%s_Title", pGameDir, pChapterID );
+}
+
+const char *COM_GetModDirectory();
+
+// merged episodes: COM_GetModDirectory() caches the directory the process started in, so after
+// merged_switch it would keep returning the first game. Use the game merged_switch selected.
+static const char *GetChapterGameDir()
+{
+	ConVarRef merged( "merged_games", true );
+	if ( merged.IsValid() && merged.GetBool() )
+	{
+		ConVarRef current( "merged_current", true );
+		if ( current.IsValid() && current.GetString()[0] )
+			return current.GetString();
+	}
+	return COM_GetModDirectory();
+}
+
 static int __cdecl ChapterSortFunc(const void *elem1, const void *elem2)
 {
 	chapter_t *c1 = (chapter_t *)elem1;
@@ -176,6 +210,8 @@ public:
 		{
 			*ext = 0;
 		}
+		// images are cached by name; drop stale HL2 copy after merged_switch
+		vgui::scheme()->DeleteImage( szMaterial );
 		m_pLevelPic->SetImage(szMaterial);
 
 		int px, py;
@@ -282,18 +318,19 @@ public:
 
 const char *COM_GetModDirectory()
 {
+	// not cached: merged_switch changes -game at runtime
 	static char modDir[MAX_PATH];
-	if ( Q_strlen( modDir ) == 0 )
+	const char *gamedir = CommandLine()->ParmValue("-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
+	Q_strncpy( modDir, gamedir, sizeof(modDir) );
+	if ( strchr( modDir, '/' ) || strchr( modDir, '\\' ) )
 	{
-		const char *gamedir = CommandLine()->ParmValue("-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
-		Q_strncpy( modDir, gamedir, sizeof(modDir) );
-		if ( strchr( modDir, '/' ) || strchr( modDir, '\\' ) )
-		{
-			Q_StripLastDir( modDir, sizeof(modDir) );
-			int dirlen = Q_strlen( modDir );
-			Q_strncpy( modDir, gamedir + dirlen, sizeof(modDir) - dirlen );
-		}
+		Q_StripLastDir( modDir, sizeof(modDir) );
+		int dirlen = Q_strlen( modDir );
+		Q_strncpy( modDir, gamedir + dirlen, sizeof(modDir) - dirlen );
 	}
+	// strip trailing slash
+	int l = Q_strlen( modDir );
+	while ( l > 0 && ( modDir[l-1] == '/' || modDir[l-1] == '\\' ) ) modDir[--l] = 0;
 
 	return modDir;
 }
@@ -475,10 +512,10 @@ CNewGameDialog::CNewGameDialog(vgui::Panel *parent, bool bCommentaryMode) : Base
 			*ext = 0;
 		}
 
-		const char *pGameDir = COM_GetModDirectory();
+		const char *pGameDir = GetChapterGameDir();
 
 		char chapterName[64];
-		Q_snprintf(chapterName, sizeof(chapterName), "#%s_Chapter%s_Title", pGameDir, chapterID);
+		ResolveChapterToken( chapterName, sizeof( chapterName ), pGameDir, chapterID );
 
 		Q_snprintf( szFullFileName, sizeof( szFullFileName ), "%s", fileName );
 		CGameChapterPanel *chapterPanel = SETUP_PANEL( new CGameChapterPanel( this, NULL, chapterName, i, chapterID, szFullFileName, m_bCommentaryMode ) );

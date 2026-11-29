@@ -3,6 +3,10 @@
 #include "gamepadui_mainmenu.h"
 
 #include "vgui/ILocalize.h"
+#include "vgui/ISurface.h"
+#include "vgui/IScheme.h"
+#include "vgui_controls/Controls.h"
+#include "vgui_controls/Panel.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -64,6 +68,7 @@ void GamepadUI::Initialize( CreateInterfaceFn factory )
 
     g_pVGuiLocalize->AddFile( "resource/gameui_%language%.txt", "GAME", true );
     g_pVGuiLocalize->AddFile( "resource/deck_%language%.txt", "GAME", true );
+    g_pVGuiLocalize->AddFile( "resource/touch_%language%.txt", "GAME", true );
 
 #ifdef HL2_RETAIL // not necessary on SDK2013 (Madi)
     SteamAPI_InitSafe();
@@ -215,4 +220,17 @@ vgui::VPANEL GamepadUI::GetMainMenuVPanel() const
 GamepadUIMainMenu* GamepadUI::GetMainMenu() const
 {
     return static_cast<GamepadUIMainMenu*>( GetMainMenuPanel() );
+}
+
+// merged episodes: queued by merged_switch after merged_hud_refresh. The HUD refresh throws away every font
+// (ResetFontCaches) and rebuilds them from the schemes; the GamepadUI schemes are read from their files
+// again here so their fonts (menu text, Half-Life logo) are defined exactly like at startup.
+CON_COMMAND( merged_gamepadui_refresh, "" )
+{
+    vgui::scheme()->ReloadSchemeFile( GAMEPADUI_RESOURCE_FOLDER "schememainmenu.res" );
+    vgui::scheme()->ReloadSchemeFile( GAMEPADUI_RESOURCE_FOLDER "schemepanel.res" );
+
+    vgui::Panel *pBase = GamepadUI::GetInstance().GetBasePanel();
+    if ( pBase )
+        pBase->InvalidateLayout( false, true );
 }
