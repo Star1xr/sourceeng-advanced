@@ -1918,6 +1918,13 @@ void CBasePanel::PerformLayout()
 
 		// place menu buttons above middle of screen
 		m_pGameMenuButtons[i]->SetPos(m_iGameTitlePos[i].x, m_iGameTitlePos[i].y + yDiff);
+		if ( m_bMerged && i == 1 )
+		{
+			// directly under the title text
+			int tx, ty;
+			m_pGameMenuButtons[0]->GetPos( tx, ty );
+			m_pGameMenuButtons[i]->SetPos( tx, ty + m_pGameMenuButtons[0]->GetTall() );
+		}
 		//m_pGameMenuButtons[i]->SetSize(textWide + 4, textTall + 4);
 	}
 
@@ -1962,6 +1969,15 @@ void CBasePanel::ApplySchemeSettings(IScheme *pScheme)
 		for ( i=0; i<m_pGameMenuButtons.Count(); ++i )
 		{
 			m_pGameMenuButtons[i]->SetFont(pClientScheme->GetFont("ClientTitleFont", true));
+			// merged: title2 ("Episode One"...) is plain text; the HL2 logo font would draw weapon icons for it
+			if ( m_bMerged && i == 1 )
+			{
+				vgui::HFont hSub = pClientScheme->GetFont( "MenuLarge", true );
+				if ( hSub == vgui::INVALID_FONT )
+					hSub = pScheme->GetFont( "MenuLarge", true );
+				if ( hSub != vgui::INVALID_FONT )
+					m_pGameMenuButtons[i]->SetFont( hSub );
+			}
 			m_iGameTitlePos.AddToTail( coord() );
 			m_iGameTitlePos[i].x = atoi(pClientScheme->GetResourceString( CFmtStr( "Main.Title%d.X", i+1 ) ) );
 			m_iGameTitlePos[i].x = scheme()->GetProportionalScaledValue( m_iGameTitlePos[i].x );
