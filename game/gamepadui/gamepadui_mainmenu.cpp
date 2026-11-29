@@ -38,7 +38,24 @@ static void FormatTitle2( GamepadUIString &str )
         *pDst++ = ch;
     }
     *pDst = 0;
-    str.SetText( wsz, (int)( pDst - wsz ) );
+
+    // letter spacing (the font has no tracking): a space between letters, a wide gap between words
+    wchar_t wszSpaced[256];
+    int n = 0;
+    for ( const wchar_t *c = wsz; *c && n < 250; c++ )
+    {
+        if ( *c == L' ' )
+        {
+            wszSpaced[n++] = L' ';
+            wszSpaced[n++] = L' ';
+            continue;
+        }
+        wszSpaced[n++] = *c;
+        if ( c[1] && c[1] != L' ' )
+            wszSpaced[n++] = L' ';
+    }
+    wszSpaced[n] = 0;
+    str.SetText( wszSpaced, n );
 }
 
 GamepadUIMainMenu::GamepadUIMainMenu( vgui::Panel* pParent )
@@ -253,7 +270,7 @@ void GamepadUIMainMenu::ApplySchemeSettings( vgui::IScheme* pScheme )
     if ( m_hLogoFont != vgui::INVALID_FONT )
     {
         vgui::HFont hFont2 = vgui::surface()->CreateFont();
-        if ( vgui::surface()->SetFontGlyphSet( hFont2, "Trebuchet MS", vgui::surface()->GetFontTall( m_hLogoFont ), 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
+        if ( vgui::surface()->SetFontGlyphSet( hFont2, "Trebuchet MS", ( vgui::surface()->GetFontTall( m_hLogoFont ) * 85 ) / 100, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
             m_hLogoFont2 = hFont2;
     }
 }

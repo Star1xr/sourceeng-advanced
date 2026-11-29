@@ -817,6 +817,25 @@ static bool Merged_ReadTitles( const char *pGame, wchar_t *pTitle, int nTitleSiz
 			*pOut++ = ch;
 		}
 		*pOut = 0;
+
+		// letter spacing (the font has no tracking): a space between letters, a wide gap between words
+		wchar_t wszSpaced[256];
+		int n = 0;
+		for ( const wchar_t *c = pTitle2; *c && n < 250; c++ )
+		{
+			if ( *c == L' ' )
+			{
+				wszSpaced[n++] = L' ';
+				wszSpaced[n++] = L' ';
+				continue;
+			}
+			wszSpaced[n++] = *c;
+			if ( c[1] && c[1] != L' ' )
+				wszSpaced[n++] = L' ';
+		}
+		wszSpaced[n] = 0;
+		if ( n < nTitle2Size )
+			wcscpy( pTitle2, wszSpaced );
 	}
 	kv->deleteThis();
 	return bOk;
@@ -1996,7 +2015,7 @@ void CBasePanel::ApplySchemeSettings(IScheme *pScheme)
 				if ( s_hSub == vgui::INVALID_FONT )
 				{
 					s_hSub = vgui::surface()->CreateFont();
-					const int tall = scheme()->GetProportionalScaledValue( 22 );
+					const int tall = scheme()->GetProportionalScaledValue( 18 );
 					if ( !vgui::surface()->SetFontGlyphSet( s_hSub, "Trebuchet MS", tall, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
 						s_hSub = vgui::INVALID_FONT;
 				}
