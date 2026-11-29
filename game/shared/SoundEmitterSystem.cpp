@@ -1038,8 +1038,10 @@ CON_COMMAND_F( merged_reload_cl, "Reload sound scripts after merged_switch (clie
 CON_COMMAND_F( merged_reload_sv, "Reload sound scripts after merged_switch (server)", FCVAR_HIDDEN | FCVAR_DONTRECORD )
 #endif
 {
+	const double flStart = Plat_FloatTime();
 	g_SoundEmitterSystem.Shutdown();
 	g_SoundEmitterSystem.Init();
+	Msg( "merged_reload: sound scripts %.0f ms\n", ( Plat_FloatTime() - flStart ) * 1000.0 );
 #if !defined( CLIENT_DLL )
 	g_SoundEmitterSystem.LevelInitPreEntity();
 	ClearModelSoundsCache();

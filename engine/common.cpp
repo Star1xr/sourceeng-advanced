@@ -1105,6 +1105,24 @@ void Merged_LoadLocalization()
 	if ( !g_pVGuiLocalize->Find( "#Merged_Back" ) )
 		g_pVGuiLocalize->AddString( "Merged_Back", L"BACK", "merged" );
 
+	// strings of the episodes (chapter titles, achievements...) are read once here, straight from the
+	// game folders, so that a game switch does not have to parse them again
+	{
+		char szBase[MAX_PATH];
+		V_strcpy_safe( szBase, com_gamedir );
+		V_StripTrailingSlash( szBase );
+		V_StripLastDir( szBase, sizeof( szBase ) );
+		V_StripTrailingSlash( szBase );
+		static const char *s_Files[] = { "episodic/resource/ep1_%language%.txt", "episodic/resource/episodic_%language%.txt", "ep2/resource/ep2_%language%.txt" };
+		for ( int i = 0; i < ARRAYSIZE( s_Files ); i++ )
+		{
+			char szLoc[MAX_PATH];
+			V_snprintf( szLoc, sizeof( szLoc ), "%s%c%s", szBase, CORRECT_PATH_SEPARATOR, s_Files[i] );
+			V_FixSlashes( szLoc );
+			g_pVGuiLocalize->AddFile( szLoc, NULL, true );
+		}
+	}
+
 	char szPath[MAX_PATH];
 	bool bFound = false;
 	if ( g_pFileSystem->FileExists( "hl2_complete/merged_loc_all.txt", "GAME" ) )
@@ -1343,24 +1361,21 @@ static void MergedSwitch_f( const CCommand &args )
 	CommandLine()->AppendParm( "-game", szTarget );
 
 	// Content caches
+	const double flT0 = Plat_FloatTime();
 	materials->UncacheUnusedMaterials();
+	const double flMat = Plat_FloatTime();
 
 	if ( g_pVGuiLocalize )
 	{
 		g_pVGuiLocalize->AddFile( "resource/valve_%language%.txt", "GAME", true );
-		// strings of the chosen game and of the games it is built on (chapter titles, achievements...)
-		static const char *s_EpisodeNames[] = { "ep2", "episodic", "ep1" };
-		const int iFirst = !V_stricmp( pName, "ep2" ) ? 0 : ( !V_stricmp( pName, "episodic" ) ? 1 : 3 );
-		for ( int i = iFirst; i < 3; i++ )
-		{
-			char szLoc[64];
-			V_snprintf( szLoc, sizeof( szLoc ), "resource/%s_%%language%%.txt", s_EpisodeNames[i] );
-			g_pVGuiLocalize->AddFile( szLoc, "GAME", true );
-		}
+		// the episode strings were read at startup (Merged_LoadLocalization)
 	}
+	const double flLoc = Plat_FloatTime();
 
 	// scripts/titles.txt (chapter/intro messages) differs per game; it is parsed only at host init
+	const double flLocEnd = Plat_FloatTime();
 	TextMessageInit();
+	const double flTitles = Plat_FloatTime();
 
 	// game_sounds_manifest differs per game: restart the sound script systems of the game DLLs
 	Cbuf_AddText( "merged_reload_cl\nmerged_reload_sv\n" );
@@ -1374,6 +1389,9 @@ static void MergedSwitch_f( const CCommand &args )
 		Cbuf_AddText( "merged_hud_refresh\n" );
 
 	ConMsg( "merged_switch: now %s\n", pName );
+	ConMsg( "merged_switch timing: materials %.0f ms, localization %.0f ms, titles %.0f ms, total %.0f ms\n",
+		( flMat - flT0 ) * 1000.0, ( flLocEnd - flMat ) * 1000.0, ( flTitles - flLocEnd ) * 1000.0, ( Plat_FloatTime() - flT0 ) * 1000.0 );
+	(void)flLoc;
 }
 static ConCommand merged_switch( "merged_switch", MergedSwitch_f, "Switch between merged HL2 / episodic / ep2 content without restarting.", FCVAR_DONTRECORD );
 
