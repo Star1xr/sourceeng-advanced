@@ -1268,6 +1268,72 @@ static void MergedSelectGame( const char *pName )
 	}
 }
 
+//-----------------------------------------------------------------------------
+// The heavy part of a switch is not done inside the button press: merged_switch only re-targets the
+// search paths (cheap) and queues these jobs. One job runs per frame, so the menu never freezes. A level
+// that starts before the queue is empty finishes the remaining jobs first (Merged_FlushPending), so it
+// never loads half-switched content.
+//-----------------------------------------------------------------------------
+enum MergedJob_t
+{
+	MJ_LOCALIZE = 0,
+	MJ_TITLES,
+	MJ_SOUND_CL,
+	MJ_SOUND_SV,
+	MJ_HUD,
+	MJ_MATERIALS,
+	MJ_COUNT
+};
+static int g_nMergedNextJob = MJ_COUNT;		// MJ_COUNT = nothing pending
+
+static void MergedDispatch( const char *pCmd )
+{
+	ConCommand *pCommand = g_pCVar ? g_pCVar->FindCommand( pCmd ) : NULL;
+	if ( !pCommand )
+		return;
+	CCommand args;
+	args.Tokenize( pCmd );
+	pCommand->Dispatch( args );
+}
+
+static void MergedRunJob( int job )
+{
+	const double flStart = Plat_FloatTime();
+	switch ( job )
+	{
+	case MJ_LOCALIZE:
+		if ( g_pVGuiLocalize )
+			g_pVGuiLocalize->AddFile( "resource/valve_%language%.txt", "GAME", true );
+		break;
+	case MJ_TITLES:		TextMessageInit(); break;
+	case MJ_SOUND_CL:	MergedDispatch( "merged_reload_cl" ); break;
+	case MJ_SOUND_SV:	MergedDispatch( "merged_reload_sv" ); break;
+	case MJ_HUD:		MergedDispatch( "merged_hud_refresh" ); break;
+	case MJ_MATERIALS:	materials->UncacheUnusedMaterials(); break;
+	}
+	ConMsg( "merged_switch job %d: %.0f ms\n", job, ( Plat_FloatTime() - flStart ) * 1000.0 );
+}
+
+// once per frame (host)
+void Merged_RunPendingJob()
+{
+	if ( g_nMergedNextJob >= MJ_COUNT )
+		return;
+	MergedRunJob( g_nMergedNextJob++ );
+}
+
+// before a level loads, and before another switch
+void Merged_FlushPending()
+{
+	while ( g_nMergedNextJob < MJ_COUNT )
+		MergedRunJob( g_nMergedNextJob++ );
+}
+
+bool Merged_HasPending()
+{
+	return g_nMergedNextJob < MJ_COUNT;
+}
+
 static void MergedSwitch_f( const CCommand &args )
 {
 	if ( args.ArgC() < 2 )
@@ -1298,6 +1364,9 @@ static void MergedSwitch_f( const CCommand &args )
 		Warning( "merged_switch: leave the current game first\n" );
 		return;
 	}
+
+	// the previous switch must be complete before the content changes again
+	Merged_FlushPending();
 
 	// <base>/<game>: the parent of the directory we started in
 	char szBase[MAX_PATH];
@@ -1360,38 +1429,10 @@ static void MergedSwitch_f( const CCommand &args )
 		CommandLine()->RemoveParm( "-game" );
 	CommandLine()->AppendParm( "-game", szTarget );
 
-	// Content caches
-	const double flT0 = Plat_FloatTime();
-	materials->UncacheUnusedMaterials();
-	const double flMat = Plat_FloatTime();
+	// everything below is heavy: queued, one job per frame (see MergedJob_t)
+	g_nMergedNextJob = MJ_LOCALIZE;
 
-	if ( g_pVGuiLocalize )
-	{
-		g_pVGuiLocalize->AddFile( "resource/valve_%language%.txt", "GAME", true );
-		// the episode strings were read at startup (Merged_LoadLocalization)
-	}
-	const double flLoc = Plat_FloatTime();
-
-	// scripts/titles.txt (chapter/intro messages) differs per game; it is parsed only at host init
-	const double flLocEnd = Plat_FloatTime();
-	TextMessageInit();
-	const double flTitles = Plat_FloatTime();
-
-	// game_sounds_manifest differs per game: restart the sound script systems of the game DLLs
-	Cbuf_AddText( "merged_reload_cl\nmerged_reload_sv\n" );
-
-	// The menus (VGUI and GamepadUI) keep the Half-Life 2 fonts: their schemes are not re-read.
-	// Only the HUD follows the selected game (below).
-
-	// HUD fonts, hud layout and animations follow the selected game (ep2 adds its own weapon fonts);
-	// the menus keep the Half-Life 2 look
-	if ( g_pCVar && g_pCVar->FindCommand( "merged_hud_refresh" ) )
-		Cbuf_AddText( "merged_hud_refresh\n" );
-
-	ConMsg( "merged_switch: now %s\n", pName );
-	ConMsg( "merged_switch timing: materials %.0f ms, localization %.0f ms, titles %.0f ms, total %.0f ms\n",
-		( flMat - flT0 ) * 1000.0, ( flLocEnd - flMat ) * 1000.0, ( flTitles - flLocEnd ) * 1000.0, ( Plat_FloatTime() - flT0 ) * 1000.0 );
-	(void)flLoc;
+	ConMsg( "merged_switch: now %s (content loads over the next frames)\n", pName );
 }
 static ConCommand merged_switch( "merged_switch", MergedSwitch_f, "Switch between merged HL2 / episodic / ep2 content without restarting.", FCVAR_DONTRECORD );
 

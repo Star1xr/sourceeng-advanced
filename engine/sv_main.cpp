@@ -2388,9 +2388,14 @@ SV_SpawnServer
 This is called at the start of each level
 ================
 */
+void Merged_FlushPending();
+
 bool CGameServer::SpawnServer( const char *szMapName, const char *szMapFile, const char *startspot )
 {
 	int		i;
+
+	// merged episodes: finish a game switch that is still loading before the level reads any content
+	Merged_FlushPending();
 
 	Assert( serverGameClients );
 

@@ -3048,8 +3048,12 @@ static ConVar host_Sleep( "host_sleep", "0", FCVAR_CHEAT, "Force the host to sle
 extern ConVar sv_alternateticks;
 #define LOG_FRAME_OUTPUT 0
 
+void Merged_RunPendingJob();
+
 void _Host_RunFrame (float time)
 {
+	Merged_RunPendingJob();
+
 	MDLCACHE_COARSE_LOCK_(g_pMDLCache);
 	static double host_remainder = 0.0f;
 	double prevremainder;
