@@ -288,9 +288,18 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           mkdir -p "$HOME/.android" && cp debug.keystore "$HOME/.android/"
           chmod +x gradlew
-          ./gradlew assemble${FLAVOR}Debug --no-daemon --build-cache --parallel
+          # Launchers without product flavors (before the portal flavor was merged) only have assembleDebug
+          if grep -q "productFlavors" app/build.gradle; then
+            ./gradlew assemble${FLAVOR}Debug --no-daemon --build-cache --parallel
+            APK_SRC=app/build/outputs/apk/${FLAVOR_DIR}/debug/app-${FLAVOR_DIR}-debug.apk
+          elif [ "$FLAVOR" = "Portal" ]; then
+            echo "::error::The launcher has no portal flavor yet (merge Star1xr/srcengoveye PR #2)"; exit 1
+          else
+            ./gradlew assembleDebug --no-daemon --build-cache --parallel
+            APK_SRC=app/build/outputs/apk/debug/app-debug.apk
+          fi
           mkdir -p out
-          cp app/build/outputs/apk/${FLAVOR_DIR}/debug/app-${FLAVOR_DIR}-debug.apk out/${APK_NAME}-debug.apk
+          cp "$APK_SRC" out/${APK_NAME}-debug.apk
           echo "### APK contents" >> "$GITHUB_STEP_SUMMARY"
           unzip -l out/${APK_NAME}-debug.apk | grep -E "lib/|classes.*dex|AndroidManifest|extras_dir" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
           ls -l out/${APK_NAME}-debug.apk
