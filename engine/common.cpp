@@ -1323,10 +1323,15 @@ void Merged_RunPendingJob()
 }
 
 // before a level loads, and before another switch
-void Merged_FlushPending()
+// bLoadingScreen: the level's loading screen is up, repaint it between the jobs so it keeps moving
+void Merged_FlushPending( bool bLoadingScreen )
 {
 	while ( g_nMergedNextJob < MJ_COUNT )
+	{
 		MergedRunJob( g_nMergedNextJob++ );
+		if ( bLoadingScreen )
+			EngineVGui()->UpdateProgressBar( PROGRESS_SPAWNSERVER );
+	}
 }
 
 bool Merged_HasPending()
@@ -1366,7 +1371,7 @@ static void MergedSwitch_f( const CCommand &args )
 	}
 
 	// the previous switch must be complete before the content changes again
-	Merged_FlushPending();
+	Merged_FlushPending( false );
 
 	// <base>/<game>: the parent of the directory we started in
 	char szBase[MAX_PATH];
