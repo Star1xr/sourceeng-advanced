@@ -147,6 +147,7 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CMatSystemSurface, ISurface,
 						VGUI_SURFACE_INTERFACE_VERSION, g_MatSystemSurface );
 
 #if defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
+#include "embedded_font_trebuchet.h"
 CUtlDict< CMatSystemSurface::font_entry, unsigned short > CMatSystemSurface::m_FontData;
 #endif
 
@@ -2000,6 +2001,13 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 		{
 			size = m_FontData[ iIndex ].size;
 			return m_FontData[ iIndex ].data;
+		}
+
+		// built-in fonts
+		if ( !Q_stricmp( strFontName.Get(), "TrebuchetMS" ) )
+		{
+			size = sizeof( g_EmbeddedTrebuchetTTF );
+			return (void *)g_EmbeddedTrebuchetTTF;
 		}
 	}
 

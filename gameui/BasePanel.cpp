@@ -1972,9 +1972,18 @@ void CBasePanel::ApplySchemeSettings(IScheme *pScheme)
 			// merged: title2 ("Episode One"...) is plain text; the HL2 logo font would draw weapon icons for it
 			if ( m_bMerged && i == 1 )
 			{
-				vgui::HFont hSub = pClientScheme->GetFont( "MenuLarge", true );
+				// Trebuchet MS is built into the engine (vguimatsurface), no file needed
+				static vgui::HFont s_hSub = vgui::INVALID_FONT;
+				if ( s_hSub == vgui::INVALID_FONT )
+				{
+					s_hSub = vgui::surface()->CreateFont();
+					const int tall = scheme()->GetProportionalScaledValue( 22 );
+					if ( !vgui::surface()->SetFontGlyphSet( s_hSub, "Trebuchet MS", tall, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
+						s_hSub = vgui::INVALID_FONT;
+				}
+				vgui::HFont hSub = s_hSub;
 				if ( hSub == vgui::INVALID_FONT )
-					hSub = pScheme->GetFont( "MenuLarge", true );
+					hSub = pClientScheme->GetFont( "MenuLarge", true );
 				if ( hSub != vgui::INVALID_FONT )
 					m_pGameMenuButtons[i]->SetFont( hSub );
 			}
