@@ -1,6 +1,15 @@
 name: Build
 on:
   workflow_dispatch:
+   inputs:
+      game:
+        description: 'Derlenecek oyunu seçin'
+        required: true
+        default: 'episodic'
+        type: choice
+        options:
+          - Portal
+          - episodic
   push:
     paths-ignore:
       - '**.md'
