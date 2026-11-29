@@ -1,15 +1,6 @@
 name: Build
 on:
   workflow_dispatch:
-   inputs:
-      game:
-        description: 'Derlenecek oyunu seçin'
-        required: true
-        default: 'episodic'
-        type: choice
-        options:
-          - Portal
-          - episodic
   push:
     paths-ignore:
       - '**.md'
@@ -43,15 +34,6 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-
-      # push / pull_request have no input, so they always build Half-Life 2
-      - name: Select game
-        run: |
-          if [ "${{ inputs.game }}" = "Portal" ]; then
-            echo "BUILD_GAMES=portal" >> "$GITHUB_ENV"
-          else
-            echo "BUILD_GAMES=episodic" >> "$GITHUB_ENV"
-          fi
 
       - name: Setup NDK and tools
         run: |
@@ -190,15 +172,9 @@ jobs:
       # repository secret LAUNCHER_TOKEN.
       - name: Select launcher flavor
         run: |
-          if [ "${{ inputs.game }}" = "Portal" ]; then
-            echo "FLAVOR=Portal" >> "$GITHUB_ENV"
-            echo "FLAVOR_DIR=portal" >> "$GITHUB_ENV"
-            echo "APK_NAME=srceng-portal" >> "$GITHUB_ENV"
-          else
-            echo "FLAVOR=Hl2" >> "$GITHUB_ENV"
-            echo "FLAVOR_DIR=hl2" >> "$GITHUB_ENV"
-            echo "APK_NAME=srceng" >> "$GITHUB_ENV"
-          fi
+          echo "FLAVOR=Hl2" >> "$GITHUB_ENV"
+          echo "FLAVOR_DIR=hl2" >> "$GITHUB_ENV"
+          echo "APK_NAME=srceng" >> "$GITHUB_ENV"
 
       - name: Check launcher access token
         id: tok
@@ -297,12 +273,10 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           mkdir -p "$HOME/.android" && cp debug.keystore "$HOME/.android/"
           chmod +x gradlew
-          # Launchers without product flavors (before the portal flavor was merged) only have assembleDebug
+          # Launchers without product flavors only have assembleDebug
           if grep -q "productFlavors" app/build.gradle; then
             ./gradlew assemble${FLAVOR}Debug --no-daemon --build-cache --parallel
             APK_SRC=app/build/outputs/apk/${FLAVOR_DIR}/debug/app-${FLAVOR_DIR}-debug.apk
-          elif [ "$FLAVOR" = "Portal" ]; then
-            echo "::error::The launcher has no portal flavor yet (merge Star1xr/srcengoveye PR #2)"; exit 1
           else
             ./gradlew assembleDebug --no-daemon --build-cache --parallel
             APK_SRC=app/build/outputs/apk/debug/app-debug.apk
