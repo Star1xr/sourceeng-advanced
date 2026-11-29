@@ -16,7 +16,7 @@ Mostly vibecoded, though no trash code is making it into the repo since I actual
 
 ## Full Progress
 
-![Progress](https://raw.githubusercontent.com/Star1xr/sourceeng-advanced/master/docs/progress.svg)
+![Progress](https://raw.githubusercontent.com/Star1xr/sourceeng-advanced/main/docs/progress.svg)
 
 # Source Engine
 [![GitHub Actions Status](https://github.com/nillerusr/source-engine/actions/workflows/build.yml/badge.svg)](https://github.com/nillerusr/source-engine/actions/workflows/build.yml) [![GitHub Actions Status](https://github.com/nillerusr/source-engine/actions/workflows/tests.yml/badge.svg)](https://github.com/nillerusr/source-engine/actions/workflows/tests.yml)
