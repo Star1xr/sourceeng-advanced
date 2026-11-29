@@ -157,7 +157,7 @@ CON_COMMAND( gamepadui_openreturnmenudialog, "" )
     IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient();
     if ( pEngine->GetMaxClients() != 1 )
     {
-        pEngine->ClientCmd_Unrestricted( "disconnect" );
+        pEngine->ClientCmd_Unrestricted( "disconnect;startupmenu" );
         return;
     }
 
@@ -166,10 +166,10 @@ CON_COMMAND( gamepadui_openreturnmenudialog, "" )
     []()
     {
         GamepadUI_SaveToNewSlot();
-        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "disconnect" );
+        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "disconnect;startupmenu" );
     } );
     pPanel->SetExtraAction( "#Merged_ReturnSave", "#Merged_ReturnNoSave", []()
     {
-        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "disconnect" );
+        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "disconnect;startupmenu" );
     } );
 }

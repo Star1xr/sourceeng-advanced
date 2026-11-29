@@ -472,6 +472,18 @@ void CAI_NetworkManager::SaveNetworkGraph( void )
 //			 was loaded
 //-----------------------------------------------------------------------------
 
+// The game directory name ("hl2", "episodic", "ep2"...). After a merged_switch "-game" is a full path,
+// so only its last component is compared.
+static void AI_GetGameDirName( char *pOut, int nOutSize )
+{
+	const char *pGameDir = CommandLine()->ParmValue( "-game", "hl2" );
+	char szTmp[MAX_PATH];
+	Q_strncpy( szTmp, pGameDir, sizeof( szTmp ) );
+	Q_StripTrailingSlash( szTmp );
+	Q_strncpy( pOut, Q_UnqualifiedFileName( szTmp ), nOutSize );
+	Q_strlower( pOut );
+}
+
 void CAI_NetworkManager::LoadNetworkGraph( void )
 {
 	// ---------------------------------------------------
@@ -566,10 +578,8 @@ void CAI_NetworkManager::LoadNetworkGraph( void )
 	{
 		bool bOK = false;
 		
-		const char *pGameDir = CommandLine()->ParmValue( "-game", "hl2" );		
 		char szLoweredGameDir[256];
-		Q_strncpy( szLoweredGameDir, pGameDir, sizeof( szLoweredGameDir ) );
-		Q_strlower( szLoweredGameDir );
+		AI_GetGameDirName( szLoweredGameDir, sizeof( szLoweredGameDir ) );
 
 		// hack for shipped ep1 and hl2 maps
 		// they were rebuilt a week after they were actually shipped so allow the slightly
@@ -978,10 +988,8 @@ bool CAI_NetworkManager::IsAIFileCurrent ( const char *szMapName )
 	}
 	
 	{
-		const char *pGameDir = CommandLine()->ParmValue( "-game", "hl2" );		
 		char szLoweredGameDir[256];
-		Q_strncpy( szLoweredGameDir, pGameDir, sizeof( szLoweredGameDir ) );
-		Q_strlower( szLoweredGameDir );
+		AI_GetGameDirName( szLoweredGameDir, sizeof( szLoweredGameDir ) );
 		
 		if ( !V_stricmp( szLoweredGameDir, "hl2" ) || !V_stricmp( szLoweredGameDir, "episodic" ) || !V_stricmp( szLoweredGameDir, "ep2" ) || !V_stricmp( szLoweredGameDir, "portal" ) || !V_stricmp( szLoweredGameDir, "lostcoast" )  || !V_stricmp( szLoweredGameDir, "hl1" ) )
 		{

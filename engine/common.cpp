@@ -1341,10 +1341,16 @@ static bool MergedSoundPending()
 	return pending.IsValid() && pending.GetBool();
 }
 
+// merged_menu_jobs 0 (default): nothing runs while the menu is up, so there are no hitches there; the whole
+// queue runs on the loading screen of the next level (Merged_FlushPending). 1 = one job per frame in the menu.
+static ConVar merged_menu_jobs( "merged_menu_jobs", "0", FCVAR_HIDDEN | FCVAR_DONTRECORD, "Run merged_switch jobs in the menu, one per frame (default: on the loading screen)" );
+
 // once per frame (host)
 void Merged_RunPendingJob()
 {
 	if ( g_nMergedNextJob >= MJ_COUNT )
+		return;
+	if ( !merged_menu_jobs.GetBool() )
 		return;
 	const int job = g_nMergedNextJob;
 	MergedRunJob( job );

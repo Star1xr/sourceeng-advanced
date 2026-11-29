@@ -2465,12 +2465,12 @@ void CBasePanel::RunMenuCommand(const char *command)
 		}
 		else
 		{
-			engine->ClientCmd_Unrestricted( "disconnect" );
+			engine->ClientCmd_Unrestricted( "disconnect;startupmenu" );	// startupmenu brings the background level back (if enabled)
 		}
 	}
 	else if ( !Q_stricmp( command, "MainMenuNoConfirm" ) )
 	{
-		engine->ClientCmd_Unrestricted( "disconnect" );
+		engine->ClientCmd_Unrestricted( "disconnect;startupmenu" );	// startupmenu brings the background level back (if enabled)
 	}
 	else if ( !Q_stricmp( command, "Disconnect" ) )
 	{
@@ -3215,6 +3215,8 @@ public:
 		if (!Q_stricmp(command, "Quit"))
 		{
 			PostMessage(GetVParent(), new KeyValues("Command", "command", m_szDoneCommand));
+			if ( Q_stricmp( m_szDoneCommand, "QuitNoConfirm" ) )
+				Close();
 		}
 		else if (!Q_stricmp(command, "SaveAndQuit"))
 		{
@@ -3231,6 +3233,8 @@ public:
 
 			// quit (or whatever this dialog was opened for)
 			PostMessage(GetVParent(), new KeyValues("Command", "command", m_szDoneCommand));
+			if ( Q_stricmp( m_szDoneCommand, "QuitNoConfirm" ) )
+				Close();	// "Return to main menu": the dialog has to go away
 		}
 		else if (!Q_stricmp(command, "Cancel"))
 		{
