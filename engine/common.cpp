@@ -1289,7 +1289,9 @@ enum MergedJob_t
 	MJ_LOCALIZE = 0,
 	MJ_TITLES,
 	MJ_SOUND_RELEASE,
-	MJ_SOUND_INIT,
+	MJ_SOUND_BEGIN,
+	MJ_SOUND_STEP,		// repeats until merged_sound_pending drops to 0
+	MJ_SOUND_FINISH,
 	MJ_HUD,
 	MJ_MATERIALS,
 	MJ_COUNT
@@ -1323,11 +1325,20 @@ static void MergedRunJob( int job )
 		break;
 	case MJ_TITLES:		TextMessageInit(); break;
 	case MJ_SOUND_RELEASE:	MergedDispatch( "merged_reload_cl shutdown" ); MergedDispatch( "merged_reload_sv shutdown" ); break;
-	case MJ_SOUND_INIT:		MergedDispatch( "merged_reload_cl init" ); MergedDispatch( "merged_reload_sv init" ); break;
+	case MJ_SOUND_BEGIN:	MergedDispatch( "merged_reload_cl begin" ); break;
+	case MJ_SOUND_STEP:		MergedDispatch( "merged_reload_cl step" ); break;
+	case MJ_SOUND_FINISH:	MergedDispatch( "merged_reload_sv init" ); break;
 	case MJ_HUD:		MergedDispatch( "merged_hud_refresh" ); break;
 	case MJ_MATERIALS:	materials->UncacheUnusedMaterials(); break;
 	}
-	ConMsg( "merged_switch job %d: %.0f ms\n", job, ( Plat_FloatTime() - flStart ) * 1000.0 );
+	if ( job != MJ_SOUND_STEP )
+		ConMsg( "merged_switch job %d: %.0f ms\n", job, ( Plat_FloatTime() - flStart ) * 1000.0 );
+}
+
+static bool MergedSoundPending()
+{
+	ConVarRef pending( "merged_sound_pending", true );
+	return pending.IsValid() && pending.GetBool();
 }
 
 // once per frame (host)
@@ -1335,7 +1346,11 @@ void Merged_RunPendingJob()
 {
 	if ( g_nMergedNextJob >= MJ_COUNT )
 		return;
-	MergedRunJob( g_nMergedNextJob++ );
+	const int job = g_nMergedNextJob;
+	MergedRunJob( job );
+	if ( job == MJ_SOUND_STEP && MergedSoundPending() )
+		return;		// same job again next frame
+	g_nMergedNextJob++;
 }
 
 // before a level loads, and before another switch
@@ -1344,7 +1359,11 @@ void Merged_FlushPending( bool bLoadingScreen )
 {
 	while ( g_nMergedNextJob < MJ_COUNT )
 	{
-		MergedRunJob( g_nMergedNextJob++ );
+		const int job = g_nMergedNextJob;
+		MergedRunJob( job );
+		if ( job == MJ_SOUND_STEP && MergedSoundPending() )
+			continue;
+		g_nMergedNextJob++;
 		if ( bLoadingScreen )
 			EngineVGui()->UpdateProgressBar( PROGRESS_SPAWNSERVER );
 	}

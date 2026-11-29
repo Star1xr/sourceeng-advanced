@@ -77,6 +77,8 @@ public:
 public:
 
 	virtual bool ModInit();
+	virtual void ModInitBegin();
+	virtual bool ModInitStep( float flBudgetMs );
 	virtual void ModShutdown();
 
 	virtual int	GetSoundIndex( const char *pName ) const;
@@ -176,6 +178,12 @@ private:
 	CUtlVector< CSoundScriptFile >	m_SoundKeyValues;
 	int					m_nInitCount;
 	unsigned int		m_uManifestPlusScriptChecksum;
+
+	// incremental ModInit (merged episodes)
+	struct PendingScript_t { CUtlString file; bool bPreload; };
+	CUtlVector< PendingScript_t >	m_PendingScripts;
+	int					m_nPendingNext = 0;
+	bool				m_bPendingActive = false;
 
 	CUtlSymbolTable		m_Waves;
 };

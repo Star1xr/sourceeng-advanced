@@ -232,6 +232,14 @@ public:
 		return soundemitterbase->ModInit();
 	}
 
+	// merged episodes: Init() with the script parsing left to ModInitStep
+	void InitBegin()
+	{
+		Assert( soundemitterbase );
+		g_pClosecaption = cvar->FindVar("closecaption");
+		soundemitterbase->ModInitBegin();
+	}
+
 	virtual void Shutdown()
 	{
 		Assert( soundemitterbase );
@@ -1029,6 +1037,10 @@ CON_COMMAND_F( sv_soundemitter_flush, "Flushes the sounds.txt system (server onl
 }
 
 
+#if defined( CLIENT_DLL )
+ConVar merged_sound_pending( "merged_sound_pending", "0", FCVAR_HIDDEN | FCVAR_DONTRECORD, "1 while the sound scripts of a game switch are still being parsed" );
+#endif
+
 // Merged episodes: merged_switch changes the mounted content; the sound script
 // manifest depends on it, so rebuild the sound script system (not a cheat command,
 // it is issued by the engine right after the switch).
@@ -1041,6 +1053,22 @@ CON_COMMAND_F( merged_reload_sv, "Reload sound scripts after merged_switch (serv
 	// The sound script database is shared by the client and the server and reference counted: it is only
 	// really rebuilt when BOTH have released it. So the engine runs "shutdown" on both sides first and
 	// "init" on both afterwards (the first init does the parsing, the second one is free).
+#if defined( CLIENT_DLL )
+	// "begin" / "step": the client takes the first reference and the parsing runs a few ms per frame
+	// (merged_sound_pending is 1 until the last file is in). The server joins with "init" afterwards.
+	if ( args.ArgC() >= 2 && !V_stricmp( args.Arg( 1 ), "begin" ) )
+	{
+		g_SoundEmitterSystem.InitBegin();
+		merged_sound_pending.SetValue( 1 );
+		return;
+	}
+	if ( args.ArgC() >= 2 && !V_stricmp( args.Arg( 1 ), "step" ) )
+	{
+		if ( soundemitterbase->ModInitStep( 3.0f ) )
+			merged_sound_pending.SetValue( 0 );
+		return;
+	}
+#endif
 	const bool bShutdown = args.ArgC() < 2 || !V_stricmp( args.Arg( 1 ), "shutdown" );
 	const bool bInit = args.ArgC() < 2 || !V_stricmp( args.Arg( 1 ), "init" );
 

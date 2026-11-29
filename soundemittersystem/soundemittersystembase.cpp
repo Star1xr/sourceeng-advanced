@@ -176,6 +176,78 @@ static void AccumulateFileNameAndTimestampIntoChecksum( CRC32_t *crc, char const
 
 
 //-----------------------------------------------------------------------------
+// Purpose: first half of ModInit, spread over frames: take the reference, read the manifest, queue the files.
+//-----------------------------------------------------------------------------
+void CSoundEmitterSystemBase::ModInitBegin()
+{
+	++m_nInitCount;
+	if ( m_nInitCount > 1 )
+		return;
+
+	LoadGlobalActors();
+	m_uManifestPlusScriptChecksum = 0u;
+	m_PendingScripts.Purge();
+	m_nPendingNext = 0;
+	m_bPendingActive = true;
+
+	KeyValues *manifest = new KeyValues( MANIFEST_FILE );
+	if ( filesystem->LoadKeyValues( *manifest, IFileSystem::TYPE_SOUNDEMITTER, MANIFEST_FILE, "GAME" ) )
+	{
+		for ( KeyValues *sub = manifest->GetFirstSubKey(); sub != NULL; sub = sub->GetNextKey() )
+		{
+			const bool bPrecache = !Q_stricmp( sub->GetName(), "precache_file" );
+			const bool bPreload = !Q_stricmp( sub->GetName(), "preload_file" );
+			if ( bPrecache || bPreload )
+			{
+				int i = m_PendingScripts.AddToTail();
+				m_PendingScripts[i].file = sub->GetString();
+				m_PendingScripts[i].bPreload = bPreload;
+			}
+		}
+	}
+	else
+	{
+		Error( "Unable to load manifest file '%s'\n", MANIFEST_FILE );
+	}
+	manifest->deleteThis();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: parses queued script files until the time budget is used; true when nothing is left
+//-----------------------------------------------------------------------------
+bool CSoundEmitterSystemBase::ModInitStep( float flBudgetMs )
+{
+	if ( !m_bPendingActive )
+		return true;
+
+	const double flEnd = Plat_FloatTime() + flBudgetMs * 0.001;
+	while ( m_nPendingNext < m_PendingScripts.Count() )
+	{
+		const PendingScript_t &s = m_PendingScripts[ m_nPendingNext++ ];
+		AddSoundsFromFile( s.file.Get(), s.bPreload );
+		if ( Plat_FloatTime() >= flEnd )
+			break;
+	}
+
+	if ( m_nPendingNext < m_PendingScripts.Count() )
+		return false;
+
+	// done: checksum of manifest + scripts, like InternalModInit
+	CRC32_t crc;
+	CRC32_Init( &crc );
+	AccumulateFileNameAndTimestampIntoChecksum( &crc, MANIFEST_FILE );
+	for ( int i = 0; i < m_PendingScripts.Count(); i++ )
+		AccumulateFileNameAndTimestampIntoChecksum( &crc, m_PendingScripts[i].file.Get() );
+	CRC32_Final( &crc );
+	m_uManifestPlusScriptChecksum = ( unsigned int )crc;
+
+	m_PendingScripts.Purge();
+	m_nPendingNext = 0;
+	m_bPendingActive = false;
+	return true;
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
@@ -269,6 +341,10 @@ bool CSoundEmitterSystemBase::ModInit()
 //-----------------------------------------------------------------------------
 void CSoundEmitterSystemBase::InternalModShutdown()
 {
+	m_PendingScripts.Purge();
+	m_nPendingNext = 0;
+	m_bPendingActive = false;
+
 	int i;
 	m_SoundKeyValues.RemoveAll();
 

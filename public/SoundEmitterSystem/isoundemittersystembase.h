@@ -267,6 +267,11 @@ public:
 
 	// Called by either client or server to force ModShutdown and ModInit
 	virtual void			Flush() = 0;
+
+	// Merged episodes: ModInit spread over frames. ModInitBegin takes the first reference and reads the manifest;
+	// ModInitStep parses script files for about flBudgetMs and returns true once everything is loaded.
+	virtual void			ModInitBegin() = 0;
+	virtual bool			ModInitStep( float flBudgetMs ) = 0;
 };
 
 #endif // ISOUNDEMITTERSYSTEMBASE_H
