@@ -42,7 +42,8 @@ using namespace vgui;
 static const char *s_pMenuFonts[] =
 {
 	"ClientTitleFont", "BetaFont", "TitleFont", "MainMenuFont", "MenuLarge",
-	"MenuTitle", "ChapterTitle", "GameUIButtons"
+	"MenuTitle", "ChapterTitle", "GameUIButtons",
+	"Logo.Font", "Button.Text.Font", "Button.Text.Font.Over"
 };
 
 static bool IsMenuFontName( const char *pName )

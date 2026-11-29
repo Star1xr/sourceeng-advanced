@@ -162,13 +162,13 @@ CON_COMMAND( gamepadui_openreturnmenudialog, "" )
     }
 
     GamepadUIGenericConfirmationPanel *pPanel = new GamepadUIGenericConfirmationPanel( GamepadUI::GetInstance().GetBasePanel(), "ReturnMenuPanel",
-        "RETURN TO MAIN MENU", "Do you want to save your game before returning to the main menu?",
+        "#Merged_MainMenu", "#Merged_ReturnText",
     []()
     {
         GamepadUI_SaveToNewSlot();
         GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "disconnect" );
     } );
-    pPanel->SetExtraAction( "SAVE AND RETURN", "DON'T SAVE", []()
+    pPanel->SetExtraAction( "#Merged_ReturnSave", "#Merged_ReturnNoSave", []()
     {
         GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "disconnect" );
     } );

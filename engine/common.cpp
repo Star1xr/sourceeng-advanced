@@ -1094,10 +1094,20 @@ static void MergedAddTokenFileText( const char *pFileName, const char *pText )
 
 void Merged_LoadLocalization()
 {
-	if ( !g_pVGuiLocalize || !merged_games.GetBool() )
+	if ( !g_pVGuiLocalize )
 		return;
 
+	// the menu strings are needed with or without merged episodes (Return to main menu...)
 	g_pVGuiLocalize->AddFile( "resource/merged_%language%.txt", "GAME", true );
+	if ( !g_pVGuiLocalize->Find( "#Merged_MainMenu" ) )
+	{
+		g_pVGuiLocalize->AddString( "Merged_MainMenu", L"RETURN TO MAIN MENU", "merged" );
+		g_pVGuiLocalize->AddString( "Merged_ReturnText", L"Do you want to save your game before returning to the main menu?", "merged" );
+		g_pVGuiLocalize->AddString( "Merged_ReturnSave", L"SAVE AND RETURN", "merged" );
+		g_pVGuiLocalize->AddString( "Merged_ReturnNoSave", L"DON'T SAVE", "merged" );
+	}
+	if ( !merged_games.GetBool() )
+		return;
 
 	// built-in english in case the resource file is not part of the install
 	if ( !g_pVGuiLocalize->Find( "#Merged_Extras" ) )

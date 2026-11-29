@@ -229,7 +229,7 @@ void GamepadUIMainMenu::LoadMenuButtons()
 
         const char *pText = "#GameUI_GameMenu_ReturnToMainMenu";
         if ( !g_pVGuiLocalize || !g_pVGuiLocalize->Find( pText ) )
-            pText = "RETURN TO MAIN MENU";
+            pText = "#Merged_MainMenu";
         GamepadUIButton *pMain = new GamepadUIButton( this, this, GAMEPADUI_MAINMENU_SCHEME, "cmd gamepadui_openreturnmenudialog", pText, "" );
         pMain->SetPriority( 2 );
         pMain->SetVisible( false );
