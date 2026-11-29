@@ -800,6 +800,14 @@ static bool Merged_ReadTitles( const char *pGame, wchar_t *pTitle, int nTitleSiz
 	{
 		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title", "" ), pTitle, nTitleSize * sizeof( wchar_t ) );
 		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title2", "" ), pTitle2, nTitle2Size * sizeof( wchar_t ) );
+		// title2 is shown in a plain font: upper case, and the logo font's "=" decoration becomes a single line
+		for ( wchar_t *c = pTitle2; *c; c++ )
+		{
+			if ( *c >= L'a' && *c <= L'z' )
+				*c = *c - L'a' + L'A';
+			else if ( *c == L'=' )
+				*c = 0x2014;
+		}
 	}
 	kv->deleteThis();
 	return bOk;
@@ -1565,6 +1573,8 @@ void CBasePanel::CreateGameMenu()
 	{
 		ConVarRef merged( "merged_games", true );
 		m_bMerged = merged.IsValid() && merged.GetBool() && !GameUI().IsConsoleUI();
+		if ( m_bMerged )
+			CBasePanel_SetMergedTitles( m_pGameMenuButtons, "hl2" );	// title2 formatting from the start
 	}
 	if (datafile->LoadFromFile( g_pFullFileSystem, "Resource/GameMenu.res" ) )
 	{

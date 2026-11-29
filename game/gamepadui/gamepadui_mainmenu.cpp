@@ -18,6 +18,24 @@
 #define GAMEPADUI_MAINMENU_SCHEME GAMEPADUI_RESOURCE_FOLDER "schememainmenu.res"
 #define GAMEPADUI_MAINMENU_FILE GAMEPADUI_RESOURCE_FOLDER "mainmenu.res"
 
+// title2 is drawn in a plain font: upper case, and the logo font's "=" decoration becomes a single line
+static void FormatTitle2( GamepadUIString &str )
+{
+    wchar_t wsz[128];
+    wchar_t *pDst = wsz;
+    for ( const wchar_t *c = str.String(); *c && pDst < wsz + 127; c++ )
+    {
+        wchar_t ch = *c;
+        if ( ch >= L'a' && ch <= L'z' )
+            ch = ch - L'a' + L'A';
+        else if ( ch == L'=' )
+            ch = 0x2014;
+        *pDst++ = ch;
+    }
+    *pDst = 0;
+    str.SetText( wsz, (int)( pDst - wsz ) );
+}
+
 GamepadUIMainMenu::GamepadUIMainMenu( vgui::Panel* pParent )
     : BaseClass( pParent, "MainMenu" )
 {
@@ -31,6 +49,7 @@ GamepadUIMainMenu::GamepadUIMainMenu( vgui::Panel* pParent )
         {
             m_LogoText[ 0 ] = pModData->GetString( "gamepadui_title", pModData->GetString( "title" ) );
             m_LogoText[ 1 ] = pModData->GetString( "gamepadui_title2", pModData->GetString( "title2" ) );
+            FormatTitle2( m_LogoText[ 1 ] );
         }
         pModData->deleteThis();
     }
@@ -55,6 +74,7 @@ void GamepadUIMainMenu::LoadLogoText( const char *pGame )
     {
         m_LogoText[ 0 ] = pModData->GetString( "gamepadui_title", pModData->GetString( "title" ) );
         m_LogoText[ 1 ] = pModData->GetString( "gamepadui_title2", pModData->GetString( "title2" ) );
+            FormatTitle2( m_LogoText[ 1 ] );
     }
     pModData->deleteThis();
 }
