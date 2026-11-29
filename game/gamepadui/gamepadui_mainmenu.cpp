@@ -319,7 +319,8 @@ void GamepadUIMainMenu::PaintLogo()
     }
     else
     {
-        for ( int i = 1; i >= 0; i-- )
+        // title on top, title2 directly under it (the block ends where it always did)
+        for ( int i = 0; i < 2; i++ )
         {
             vgui::surface()->DrawSetTextFont( ( i == 1 && m_hLogoFont2 != vgui::INVALID_FONT ) ? m_hLogoFont2 : m_hLogoFont );
             // title2 is centered under the title text
@@ -329,7 +330,7 @@ void GamepadUIMainMenu::PaintLogo()
             vgui::surface()->DrawSetTextPos( nLogoX, nLogoY );
             vgui::surface()->DrawPrintText( m_LogoText[ i ].String(), m_LogoText[ i ].Length() );
 
-            nLogoY -= nLogoH[ i ];
+            nLogoY += nLogoH[ i ];
         }
     }
 }
