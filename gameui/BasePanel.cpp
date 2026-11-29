@@ -2458,7 +2458,18 @@ void CBasePanel::RunMenuCommand(const char *command)
 	}
 	else if ( !Q_stricmp( command, "OpenMainMenuDialog" ) )
 	{
-		// in-game "Return to main menu" (GameMenu.res): leave the level, the menu comes back by itself
+		// in-game "Return to main menu" (GameMenu.res): single player asks to save first, like quit does
+		if ( GameUI().IsInLevel() && engine->GetMaxClients() == 1 )
+		{
+			OnOpenReturnToMainMenuDialog();
+		}
+		else
+		{
+			engine->ClientCmd_Unrestricted( "disconnect" );
+		}
+	}
+	else if ( !Q_stricmp( command, "MainMenuNoConfirm" ) )
+	{
 		engine->ClientCmd_Unrestricted( "disconnect" );
 	}
 	else if ( !Q_stricmp( command, "Disconnect" ) )
@@ -3147,8 +3158,9 @@ class CSaveBeforeQuitQueryDialog : public vgui::Frame
 {
 	DECLARE_CLASS_SIMPLE( CSaveBeforeQuitQueryDialog, vgui::Frame );
 public:
-	CSaveBeforeQuitQueryDialog(vgui::Panel *parent, const char *name) : BaseClass(parent, name)
+	CSaveBeforeQuitQueryDialog(vgui::Panel *parent, const char *name, const char *pDoneCommand = "QuitNoConfirm") : BaseClass(parent, name)
 	{
+		Q_strncpy( m_szDoneCommand, pDoneCommand, sizeof( m_szDoneCommand ) );
 		LoadControlSettings("resource/SaveBeforeQuitDialog.res");
 		SetDeleteSelfOnClose(true);
 		SetSizeable(false);
@@ -3202,7 +3214,7 @@ public:
 	{
 		if (!Q_stricmp(command, "Quit"))
 		{
-			PostMessage(GetVParent(), new KeyValues("Command", "command", "QuitNoConfirm"));
+			PostMessage(GetVParent(), new KeyValues("Command", "command", m_szDoneCommand));
 		}
 		else if (!Q_stricmp(command, "SaveAndQuit"))
 		{
@@ -3217,8 +3229,8 @@ public:
 				engine->ClientCmd_Unrestricted( sz );
 			}
 
-			// quit
-			PostMessage(GetVParent(), new KeyValues("Command", "command", "QuitNoConfirm"));
+			// quit (or whatever this dialog was opened for)
+			PostMessage(GetVParent(), new KeyValues("Command", "command", m_szDoneCommand));
 		}
 		else if (!Q_stricmp(command, "Cancel"))
 		{
@@ -3236,6 +3248,9 @@ public:
 		vgui::surface()->RestrictPaintToSinglePanel(NULL);
 		GameUI().AllowEngineHideGameUI();
 	}
+
+private:
+	char m_szDoneCommand[ 64 ];
 };
 
 //-----------------------------------------------------------------------------
@@ -3289,6 +3304,15 @@ public:
 		GameUI().AllowEngineHideGameUI();
 	}
 };
+
+//-----------------------------------------------------------------------------
+// Purpose: save / don't save / cancel before leaving a single player level for the main menu
+//-----------------------------------------------------------------------------
+void CBasePanel::OnOpenReturnToMainMenuDialog()
+{
+	CSaveBeforeQuitQueryDialog *box = new CSaveBeforeQuitQueryDialog( this, "SaveBeforeQuitQueryDialog", "MainMenuNoConfirm" );
+	box->DoModal();
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: asks user how they feel about quiting

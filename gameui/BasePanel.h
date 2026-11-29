@@ -221,6 +221,7 @@ public:
 	void OnOpenFriendsDialog();
 	void OnOpenDemoDialog();
 	void OnOpenCreateMultiplayerGameDialog();
+	void OnOpenReturnToMainMenuDialog();
 	void OnOpenQuitConfirmationDialog();
 	void OnOpenDisconnectConfirmationDialog();
 	void OnOpenChangeGameDialog();

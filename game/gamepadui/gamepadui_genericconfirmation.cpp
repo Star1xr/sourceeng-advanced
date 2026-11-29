@@ -1,6 +1,7 @@
 #include "gamepadui_interface.h"
 #include "gamepadui_genericconfirmation.h"
 #include "gamepadui_util.h"
+#include "filesystem.h"
 
 #include "ienginevgui.h"
 #include "vgui/ILocalize.h"
@@ -49,6 +50,22 @@ GamepadUIGenericConfirmationPanel::GamepadUIGenericConfirmationPanel( vgui::Pane
     UpdateGradients();
 }
 
+void GamepadUIGenericConfirmationPanel::SetExtraAction( const char *pOkLabel, const char *pExtraLabel, std::function<void()> pExtra )
+{
+    m_pExtra = std::move( pExtra );
+    SetFooterButtons( FooterButtons::Okay | FooterButtons::Apply | FooterButtons::Cancel );
+    for ( int i = 0; i < FooterButtons::MaxFooterButtons; i++ )
+    {
+        if ( !m_pFooterButtons[i] )
+            continue;
+        const FooterButton button = FooterButtons::GetButtonByIdx( i );
+        if ( button == FooterButtons::Okay )
+            m_pFooterButtons[i]->GetButtonText() = GamepadUIString( pOkLabel );
+        else if ( button == FooterButtons::Apply )
+            m_pFooterButtons[i]->GetButtonText() = GamepadUIString( pExtraLabel );
+    }
+}
+
 void GamepadUIGenericConfirmationPanel::ApplySchemeSettings( vgui::IScheme* pScheme )
 {
     BaseClass::ApplySchemeSettings( pScheme );
@@ -92,6 +109,12 @@ void GamepadUIGenericConfirmationPanel::OnCommand( const char* pCommand )
     {
         Close();
     }
+    else if ( !V_strcmp( pCommand, "action_apply" ) )
+    {
+        if ( m_pExtra )
+            m_pExtra();
+        Close();
+    }
     else if ( !V_strcmp( pCommand, "action_okay" ) )
     {
         m_pCommand();
@@ -105,5 +128,48 @@ CON_COMMAND( gamepadui_openquitgamedialog, "" )
     []()
     {
         GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "quit" );
+    } );
+}
+
+// In a single player level: "Return to main menu" asks whether to save first (like the quit dialog does).
+static void GamepadUI_SaveToNewSlot()
+{
+    ConVarRef merged_savedir( "merged_savedir", true );
+    const char *pDir = merged_savedir.IsValid() ? merged_savedir.GetString() : "save/";
+    char szFileName[ _MAX_PATH ];
+    for ( int i = 0; i < 1000; i++ )
+    {
+        V_snprintf( szFileName, sizeof( szFileName ), "%shalf-life-%03i.sav", pDir, i );
+        FileHandle_t fp = g_pFullFileSystem->Open( szFileName, "rb" );
+        if ( !fp )
+        {
+            char szCmd[ 128 ];
+            V_snprintf( szCmd, sizeof( szCmd ), "save half-life-%03i\n", i );
+            GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( szCmd );
+            return;
+        }
+        g_pFullFileSystem->Close( fp );
+    }
+}
+
+CON_COMMAND( gamepadui_openreturnmenudialog, "" )
+{
+    IEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient();
+    if ( pEngine->GetMaxClients() != 1 )
+    {
+        pEngine->ClientCmd_Unrestricted( "disconnect" );
+        return;
+    }
+
+    GamepadUIGenericConfirmationPanel *pPanel = new GamepadUIGenericConfirmationPanel( GamepadUI::GetInstance().GetBasePanel(), "ReturnMenuPanel",
+        "RETURN TO MAIN MENU", "Do you want to save your game before returning to the main menu?",
+    []()
+    {
+        GamepadUI_SaveToNewSlot();
+        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "disconnect" );
+    } );
+    pPanel->SetExtraAction( "SAVE AND RETURN", "DON'T SAVE", []()
+    {
+        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "disconnect" );
     } );
 }

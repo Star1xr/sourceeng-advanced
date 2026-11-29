@@ -22,6 +22,9 @@ public:
     void ApplySchemeSettings( vgui::IScheme* pScheme ) OVERRIDE;
     void UpdateGradients() OVERRIDE;
 
+    // A third choice next to OK / Cancel (OK and the extra choice get their own labels)
+    void SetExtraAction( const char *pOkLabel, const char *pExtraLabel, std::function<void()> pExtra );
+
 
 private:
     void PaintText();
@@ -29,6 +32,7 @@ private:
     GamepadUIString m_strText;
 
     std::function<void()> m_pCommand;
+    std::function<void()> m_pExtra;
 
     GAMEPADUI_PANEL_PROPERTY( Color, m_colGenericConfirmationColor, "GenericConfirmation", "255 255 255 255", SchemeValueTypes::Color );
 
