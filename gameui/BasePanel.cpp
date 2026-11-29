@@ -1961,7 +1961,9 @@ void CBasePanel::PerformLayout()
 			// directly under the title text
 			int tx, ty;
 			m_pGameMenuButtons[0]->GetPos( tx, ty );
-			m_pGameMenuButtons[i]->SetPos( tx, ty + m_pGameMenuButtons[0]->GetTall() );
+			// centered under the title text
+			int cx = tx + ( m_pGameMenuButtons[0]->GetWide() - m_pGameMenuButtons[i]->GetWide() ) / 2;
+			m_pGameMenuButtons[i]->SetPos( cx, ty + m_pGameMenuButtons[0]->GetTall() );
 		}
 		//m_pGameMenuButtons[i]->SetSize(textWide + 4, textTall + 4);
 	}

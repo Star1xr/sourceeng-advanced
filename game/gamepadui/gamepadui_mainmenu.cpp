@@ -322,7 +322,11 @@ void GamepadUIMainMenu::PaintLogo()
         for ( int i = 1; i >= 0; i-- )
         {
             vgui::surface()->DrawSetTextFont( ( i == 1 && m_hLogoFont2 != vgui::INVALID_FONT ) ? m_hLogoFont2 : m_hLogoFont );
-            vgui::surface()->DrawSetTextPos( m_flLogoOffsetX, nLogoY );
+            // title2 is centered under the title text
+            int nLogoX = m_flLogoOffsetX;
+            if ( i == 1 && nLogoW[ 0 ] > 0 )
+                nLogoX += ( nLogoW[ 0 ] - nLogoW[ 1 ] ) / 2;
+            vgui::surface()->DrawSetTextPos( nLogoX, nLogoY );
             vgui::surface()->DrawPrintText( m_LogoText[ i ].String(), m_LogoText[ i ].Length() );
 
             nLogoY -= nLogoH[ i ];
