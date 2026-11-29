@@ -263,10 +263,20 @@ font_t *CFontManager::CreateOrFindWin32Font(const char *windowsFontName, int tal
 	// see if we already have the win32 font
 	font_t *winFont = NULL;
 	int i;
+#ifdef POSIX
+	// the font data currently registered for this family name (NULL: not registered yet, or a bitmap font)
+	int nCurSize = 0;
+	void *pCurData = m_pFontDataHelper ? m_pFontDataHelper( windowsFontName, nCurSize, NULL ) : NULL;
+#endif
 	for (i = 0; i < m_Win32Fonts.Count(); i++)
 	{
 		if (m_Win32Fonts[i]->IsEqualTo(windowsFontName, tall, weight, blur, scanlines, flags))
 		{
+#ifdef POSIX
+			// same family name but another file (the episode's copy): not the same font
+			if ( pCurData && m_Win32Fonts[i]->GetFontMemory() && m_Win32Fonts[i]->GetFontMemory() != pCurData )
+				continue;
+#endif
 			winFont = m_Win32Fonts[i];
 			break;
 		}

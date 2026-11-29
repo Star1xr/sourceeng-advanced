@@ -215,6 +215,7 @@ static FcPattern* FontMatch(const char* type, ...)
 bool CLinuxFont::CreateFromMemory(const char *windowsFontName, void *data, int datasize, int tall, int weight, int blur, int scanlines, int flags)
 {
 	// setup font properties
+	m_pFontMemory = data;
 	m_szName = windowsFontName;
 	m_iTall = tall;
 	m_iWeight = weight;

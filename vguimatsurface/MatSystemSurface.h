@@ -564,7 +564,8 @@ private:
 		int size;
 	};
 
-	static CUtlDict< font_entry, unsigned short > m_FontData;
+	static CUtlDict< font_entry, unsigned short > m_FontData;		// every font file ever registered
+	static CUtlDict< font_entry, unsigned short > m_ActiveFontData;	// the one that is current for each family name
 
 	static void *FontDataHelper( const char *pchFontName, int &size, const char *fontFileName );
 #endif

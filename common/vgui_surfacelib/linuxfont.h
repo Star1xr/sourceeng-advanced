@@ -36,6 +36,10 @@ public:
 	// returns true if the font is equivalent to that specified
 	virtual bool IsEqualTo(const char *windowsFontName, int tall, int weight, int blur, int scanlines, int flags);
 
+	// the font file data this font was created from (merged episodes: a game can ship its own copy of a font
+	// with the same family name, so fonts are only shared between the same data)
+	void *GetFontMemory() const { return m_pFontMemory; }
+
 	// returns true only if this font is valid for use
 	virtual bool IsValid();
 
@@ -87,6 +91,7 @@ public:
 
 
 protected:
+	void *m_pFontMemory = NULL;
 	CUtlString m_szName;
 	int m_iTall;
 	int m_iWeight;

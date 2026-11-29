@@ -149,6 +149,7 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CMatSystemSurface, ISurface,
 #if defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
 #include "embedded_font_trebuchet.h"
 CUtlDict< CMatSystemSurface::font_entry, unsigned short > CMatSystemSurface::m_FontData;
+CUtlDict< CMatSystemSurface::font_entry, unsigned short > CMatSystemSurface::m_ActiveFontData;
 #endif
 
 //-----------------------------------------------------------------------------
@@ -1979,13 +1980,36 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 		CUtlString strFontName( pchFontName );
 		RemoveSpaces( strFontName );
 
-		font_entry entry;
-		entry.size = buf.TellPut();
-		entry.data = malloc( entry.size );
-		memcpy( entry.data, buf.Base(), entry.size );
-		m_FontData.Insert( strFontName.Get(), entry );
-
 		FT_Done_Face( face );
+
+		// Another game can ship its own copy of a font with the same family name (merged episodes).
+		// Identical data is reused; different data becomes the active one for that name. Older data stays
+		// allocated: fonts already created from it keep pointing at it.
+		font_entry entry;
+		bool bKnown = false;
+		for ( unsigned short j = m_FontData.First(); j != m_FontData.InvalidIndex(); j = m_FontData.Next( j ) )
+		{
+			if ( !Q_stricmp( m_FontData.GetElementName( j ), strFontName.Get() ) &&
+				m_FontData[j].size == buf.TellPut() && !memcmp( m_FontData[j].data, buf.Base(), buf.TellPut() ) )
+			{
+				entry = m_FontData[j];
+				bKnown = true;
+				break;
+			}
+		}
+		if ( !bKnown )
+		{
+			entry.size = buf.TellPut();
+			entry.data = malloc( entry.size );
+			memcpy( entry.data, buf.Base(), entry.size );
+			m_FontData.Insert( strFontName.Get(), entry );
+		}
+
+		int iActive = m_ActiveFontData.Find( strFontName.Get() );
+		if ( iActive != m_ActiveFontData.InvalidIndex() )
+			m_ActiveFontData[iActive] = entry;
+		else
+			m_ActiveFontData.Insert( strFontName.Get(), entry );
 
 		size = entry.size;
 		return entry.data;
@@ -1995,6 +2019,13 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 		// Replace spaces and dashes with underscores.
 		CUtlString strFontName( pchFontName );
 		RemoveSpaces( strFontName );
+
+		int iActive = m_ActiveFontData.Find( strFontName.Get() );
+		if ( iActive != m_ActiveFontData.InvalidIndex() )
+		{
+			size = m_ActiveFontData[ iActive ].size;
+			return m_ActiveFontData[ iActive ].data;
+		}
 
 		int iIndex = m_FontData.Find( strFontName.Get() );
 		if ( iIndex != m_FontData.InvalidIndex() )
