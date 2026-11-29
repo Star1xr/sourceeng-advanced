@@ -270,7 +270,7 @@ void GamepadUIMainMenu::ApplySchemeSettings( vgui::IScheme* pScheme )
     if ( m_hLogoFont != vgui::INVALID_FONT )
     {
         vgui::HFont hFont2 = vgui::surface()->CreateFont();
-        if ( vgui::surface()->SetFontGlyphSet( hFont2, "Trebuchet MS", ( vgui::surface()->GetFontTall( m_hLogoFont ) * 85 ) / 100, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
+        if ( vgui::surface()->SetFontGlyphSet( hFont2, "Trebuchet MS", ( vgui::surface()->GetFontTall( m_hLogoFont ) * 65 ) / 100, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
             m_hLogoFont2 = hFont2;
     }
 }
