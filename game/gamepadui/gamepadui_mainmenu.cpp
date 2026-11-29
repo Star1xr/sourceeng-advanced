@@ -29,7 +29,12 @@ static void FormatTitle2( GamepadUIString &str )
         if ( ch >= L'a' && ch <= L'z' )
             ch = ch - L'a' + L'A';
         else if ( ch == L'=' )
+        {
+            // a run of "=" (like "==") becomes one line
+            while ( c[1] == L'=' )
+                c++;
             ch = 0x2014;
+        }
         *pDst++ = ch;
     }
     *pDst = 0;

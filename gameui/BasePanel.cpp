@@ -801,13 +801,22 @@ static bool Merged_ReadTitles( const char *pGame, wchar_t *pTitle, int nTitleSiz
 		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title", "" ), pTitle, nTitleSize * sizeof( wchar_t ) );
 		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title2", "" ), pTitle2, nTitle2Size * sizeof( wchar_t ) );
 		// title2 is shown in a plain font: upper case, and the logo font's "=" decoration becomes a single line
-		for ( wchar_t *c = pTitle2; *c; c++ )
+		wchar_t *pOut = pTitle2;
+		for ( const wchar_t *c = pTitle2; *c; c++ )
 		{
-			if ( *c >= L'a' && *c <= L'z' )
-				*c = *c - L'a' + L'A';
-			else if ( *c == L'=' )
-				*c = 0x2014;
+			wchar_t ch = *c;
+			if ( ch >= L'a' && ch <= L'z' )
+				ch = ch - L'a' + L'A';
+			else if ( ch == L'=' )
+			{
+				// a run of "=" (like "==") becomes one line
+				while ( c[1] == L'=' )
+					c++;
+				ch = 0x2014;
+			}
+			*pOut++ = ch;
 		}
+		*pOut = 0;
 	}
 	kv->deleteThis();
 	return bOk;
