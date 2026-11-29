@@ -154,7 +154,7 @@ static void GamepadUI_SaveToNewSlot()
 
 CON_COMMAND( gamepadui_openreturnmenudialog, "" )
 {
-    IEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient();
+    IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient();
     if ( pEngine->GetMaxClients() != 1 )
     {
         pEngine->ClientCmd_Unrestricted( "disconnect" );
