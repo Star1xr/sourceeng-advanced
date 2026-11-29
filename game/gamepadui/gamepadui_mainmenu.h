@@ -77,6 +77,7 @@ private:
     GAMEPADUI_PANEL_PROPERTY( Color, m_colLogoColor, "Logo", "255 255 255 255", SchemeValueTypes::Color );
 
     vgui::HFont m_hLogoFont;
+    vgui::HFont m_hLogoFont2 = vgui::INVALID_FONT;
 };
 
 #endif

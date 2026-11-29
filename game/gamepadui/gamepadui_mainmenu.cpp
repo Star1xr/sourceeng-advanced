@@ -222,6 +222,15 @@ void GamepadUIMainMenu::ApplySchemeSettings( vgui::IScheme* pScheme )
     if ( pImage && *pImage )
         m_LogoImage.SetImage( pImage );
     m_hLogoFont = pScheme->GetFont( "Logo.Font", true );
+
+    // title2 ("Episode One"...) in Trebuchet MS, built into the engine; same height as the logo font
+    m_hLogoFont2 = vgui::INVALID_FONT;
+    if ( m_hLogoFont != vgui::INVALID_FONT )
+    {
+        vgui::HFont hFont2 = vgui::surface()->CreateFont();
+        if ( vgui::surface()->SetFontGlyphSet( hFont2, "Trebuchet MS", vgui::surface()->GetFontTall( m_hLogoFont ), 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
+            m_hLogoFont2 = hFont2;
+    }
 }
 
 void GamepadUIMainMenu::LayoutMainMenu()
@@ -248,7 +257,7 @@ void GamepadUIMainMenu::PaintLogo()
         nLogoW[ i ] = 0;
         nLogoH[ i ] = 0;
         if ( !m_LogoText[ i ].IsEmpty() )
-            vgui::surface()->GetTextSize( m_hLogoFont, m_LogoText[ i ].String(), nLogoW[ i ], nLogoH[ i ] );
+            vgui::surface()->GetTextSize( ( i == 1 && m_hLogoFont2 != vgui::INVALID_FONT ) ? m_hLogoFont2 : m_hLogoFont, m_LogoText[ i ].String(), nLogoW[ i ], nLogoH[ i ] );
         nMaxLogosW = Max( nLogoW[ i ], nMaxLogosW );
         nTotalLogosH += nLogoH[ i ];
     }
@@ -270,6 +279,7 @@ void GamepadUIMainMenu::PaintLogo()
     {
         for ( int i = 1; i >= 0; i-- )
         {
+            vgui::surface()->DrawSetTextFont( ( i == 1 && m_hLogoFont2 != vgui::INVALID_FONT ) ? m_hLogoFont2 : m_hLogoFont );
             vgui::surface()->DrawSetTextPos( m_flLogoOffsetX, nLogoY );
             vgui::surface()->DrawPrintText( m_LogoText[ i ].String(), m_LogoText[ i ].Length() );
 
