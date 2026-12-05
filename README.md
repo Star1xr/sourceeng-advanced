@@ -8,7 +8,7 @@ Mostly vibecoded, though no trash code is making it into the repo since I actual
 - Some GamepadUI fixes (key binding fix for mouse and touch)
 - (GamepadUI) Touch menu in settings instead of steam input bs
 - Bink video and bink audio, valve intro (media/valve.bik) with sound, to close it `-novid` or `-nointro`
-- Merged episodes: Half-Life 2, Episode One and Episode Two in one menu, switchable without restarting (`-nomerged` to turn it off)
+- HAS TOO MUNY BUGS, CLOSE IT OFF IF YOU WANT TO ENJOY THE GAME RATHER THAN TESTING. Merged episodes: Half-Life 2, Episode One and Episode Two in one menu, switchable without restarting (`-nomerged` to turn it off)
 - (Can have little bugs, first version) 20th anniversary update fix: Fix Graphics, Shaders & Lighting from 20th anni. update
 
 ## Current tasks 
