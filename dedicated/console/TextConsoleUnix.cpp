@@ -41,10 +41,13 @@ bool CTextConsoleUnix::Init()
 	// (which is != STDOUT)
 	if ( isatty( STDIN_FILENO ) )
 	{
-		tty = fopen( ctermid( NULL ), "w+" );
+		const char *termid_str = ttyname( STDIN_FILENO );
+		if ( !termid_str )
+			termid_str = "/dev/tty";
+		tty = fopen( termid_str, "w+" );
 		if ( !tty )
 		{
-			printf( "Unable to open tty(%s) for output\n", ctermid( NULL ) );
+			printf( "Unable to open tty(%s) for output\n", termid_str );
 			tty = stdout;
 		}
 		else
@@ -598,7 +601,9 @@ bool CTextConsoleUnix::Init()
 	//   (which is != STDOUT)
 	if ( isatty( STDIN_FILENO ) )
 	{
-		const char *termid_str = ctermid( NULL );
+		const char *termid_str = ttyname( STDIN_FILENO );
+		if ( !termid_str )
+			termid_str = "/dev/tty";
 
 		m_tty = fopen( termid_str, "w+" );
 		if ( !m_tty )
