@@ -562,12 +562,18 @@ bool Voice_Init( const char *pCodecName )
 
 	if(!VoiceSE_Init())
 		return false;
-#ifdef OSX
+#if defined( OSX )
 	// Get the voice input device.
 	g_pVoiceRecord = CreateVoiceRecord_AudioQueue( Voice_SamplesPerSec() );
 	if ( !g_pVoiceRecord )
+	{
+		g_pVoiceRecord = CreateVoiceRecord_OpenAL( Voice_SamplesPerSec() );
+	}
+#elif defined( USE_SDL )
+	g_pVoiceRecord = CreateVoiceRecord_SDL( Voice_SamplesPerSec() );
+#else
+	g_pVoiceRecord = CreateVoiceRecord_DSound( Voice_SamplesPerSec() );
 #endif
-		g_pVoiceRecord = CreateVoiceRecord_DSound( Voice_SamplesPerSec() );
 
 
 	if( !g_pVoiceRecord )

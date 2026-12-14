@@ -346,6 +346,14 @@ def build(bld):
 			]
 			if not bld.env.TARGET32:
 				source += ['workshop.cpp', '../common/imageutils.cpp']
+		else:
+			source += ['workshop.cpp']
+
+		if bld.env.DEST_OS != 'win32' and bld.env.DEST_CPU in ['arm', 'x86']:
+			source += [
+				'../dedicated/console/textconsole.cpp',
+				'../dedicated/console/TextConsoleUnix.cpp',
+			]
 
 	includes = [
 		'.',
