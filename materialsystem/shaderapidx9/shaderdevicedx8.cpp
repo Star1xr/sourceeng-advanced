@@ -27,12 +27,12 @@
 #include "tier0/vprof_telemetry.h"
 #if defined( USE_SDL )
 #include "appframework/ilaunchermgr.h"
-#ifdef PLATFORM_64BITS
+#if defined( PLATFORM_64BITS ) || defined( TOGLES )
 ILauncherMgr *g_pLauncherMgr = NULL;
 #endif
 #endif
 
-#if defined( DX_TO_GL_ABSTRACTION ) && defined( OSX )
+#if defined( DX_TO_GL_ABSTRACTION ) && ( defined( OSX ) || defined( TOGLES ) )
 // Placed here so inlines placed in dxabstract.h can access gGL
 COpenGLEntryPoints *gGL = NULL;
 #endif
