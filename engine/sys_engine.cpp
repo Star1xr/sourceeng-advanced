@@ -367,10 +367,10 @@ void CEngine::Frame( void )
 				// the other logical hyperthread core if the CPU supports it)
 				for (int i = 2000; i >= 0; --i)
 				{
-#if defined( POSIX ) && defined( __aarch64__ )
+#if defined( POSIX ) && ( defined( __aarch64__ ) || defined( __arm__ ) )
 					__asm__ __volatile__( "yield" ); __asm__ __volatile__( "yield" ); __asm__ __volatile__( "yield" ); __asm__ __volatile__( "yield" );
 #elif defined( POSIX )
-					__asm( "pause" ); __asm( "pause" ); __asm( "pause" ); __asm( "pause" );
+					ThreadPause(); ThreadPause(); ThreadPause(); ThreadPause();
 #else
 					_asm { pause }; _asm { pause }; _asm { pause }; _asm { pause };
 #endif
