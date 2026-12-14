@@ -1398,7 +1398,7 @@ static int MangoHud_GetAndroidStats( MangoHudAndroidRaw *out, int queryHeadroom 
 		return 0;
 
 	out->level = out->scale = out->voltage = out->temperature = out->status = -1;
-	out->current_now = out->charge_counter = std::numeric_limits<int>::min();
+	out->current_now = out->charge_counter = (std::numeric_limits<int>::min)();
 	out->thermal_headroom = std::numeric_limits<float>::quiet_NaN();
 
 	out->api_level = 0;
