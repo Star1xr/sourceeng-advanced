@@ -1994,6 +1994,7 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 			}
 		}
 
+#if !defined( HAVE_FC ) || HAVE_FC
 		if ( bRegister )
 		{
 			char szFullPath[2048];
@@ -2007,8 +2008,9 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 			}
 			return NULL;
 		}
+#endif
 
-		CUtlString strFontName( pchFontName );
+		CUtlString strFontName( pchFontName && pchFontName[ 0 ] ? pchFontName : face->family_name );
 		RemoveSpaces( strFontName );
 
 		font_entry entry;
@@ -2016,6 +2018,7 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 		entry.data = malloc( entry.size );
 		entry.weight = weight;
 		entry.italic = ( face->style_flags & FT_STYLE_FLAG_ITALIC ) != 0;
+		entry.custom = bRegister;
 		memcpy( entry.data, buf.Base(), entry.size );
 
 		unsigned short iIndex = m_FontData.Find( strFontName.Get() );
@@ -2048,6 +2051,18 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 					return (*pVec)[i].data;
 				}
 			}
+#if defined( HAVE_FC ) && !HAVE_FC
+			// Without fontconfig this cache is the only record of custom fonts, so
+			// serve them whatever weight and style were asked for.
+			for ( int i = 0; i < pVec->Count(); i++ )
+			{
+				if ( (*pVec)[i].custom )
+				{
+					size = (*pVec)[i].size;
+					return (*pVec)[i].data;
+				}
+			}
+#endif
 		}
 	}
 

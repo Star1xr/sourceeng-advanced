@@ -573,6 +573,7 @@ private:
 		int size;
 		int weight;
 		bool italic;
+		bool custom; // added by AddCustomFontFile
 	};
 
 	static CUtlDict< CUtlVector< font_entry > *, unsigned short > m_FontData;

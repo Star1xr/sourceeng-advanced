@@ -236,7 +236,8 @@ def define_platform(conf):
 			'POSIX=1', '_POSIX=1',
 			'GNUC',
 			'NO_HOOK_MALLOC',
-			'_DLL_EXT=.so'
+			'_DLL_EXT=.so',
+			'HAVE_FC=0' # no fontconfig library on Android
 		])
 		
 	elif conf.env.DEST_OS == 'win32':

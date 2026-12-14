@@ -553,6 +553,11 @@ static double WeightFromOpenTypeDouble( double ot_weight )
 
 char *CLinuxFont::GetFontFileName( const char *windowsFontName, int weight, bool italic )
 {
+#if !HAVE_FC
+	bool bBold = weight >= 600 || V_stristr( windowsFontName, "bold" ) != NULL;
+	char *filename = TryFindFont( windowsFontName, bBold, italic );
+	return filename ? strdup( filename ) : NULL;
+#else
 	int nFcSlant = italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN;
 	int nFcWeight = (int)WeightFromOpenTypeDouble( (double)weight );
 
@@ -587,6 +592,7 @@ char *CLinuxFont::GetFontFileName( const char *windowsFontName, int weight, bool
 	}
 	FcPatternDestroy( match );
 	return filenameret;
+#endif
 }
 #else
 char *CLinuxFont::GetFontFileName( const char *windowsFontName, int flags )

@@ -118,8 +118,10 @@ void CFontManager::InitFreetype()
 	if ( error )
 		Error( "Unable to initalize freetype library, is it installed?" );
 
+#if !defined( HAVE_FC ) || HAVE_FC
 	m_pFcConfig = FcInitLoadConfigAndFonts();
 	FcConfigSetCurrent( m_pFcConfig );
+#endif
 
 	m_bFreetypeInitialized = true;
 #endif
