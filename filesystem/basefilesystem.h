@@ -42,6 +42,11 @@
 	#define _stat stat
 	#define _alloca alloca
 	#define _S_IFDIR S_IFDIR
+
+#if ( defined( ANDROID ) || defined( __ANDROID__ ) ) && !defined( fileno_unlocked )
+	// Android's bionic libc provides fileno() but not glibc's unlocked variant
+	#define fileno_unlocked fileno
+#endif
 #endif
 
 #include <time.h>
