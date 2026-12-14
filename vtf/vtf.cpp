@@ -27,10 +27,7 @@ BEGIN_BYTESWAP_DATADESC( VTFFileBaseHeader_t )
 	DEFINE_FIELD( headerSize, FIELD_INTEGER ),
 END_DATADESC()
 
-BEGIN_BYTESWAP_DATADESC( VTFFileHeaderV7_1_t )
-	DEFINE_ARRAY( fileTypeString, FIELD_CHARACTER, 4 ),
-	DEFINE_ARRAY( version, FIELD_INTEGER, 2 ),
-	DEFINE_FIELD( headerSize, FIELD_INTEGER ),
+BEGIN_BYTESWAP_DATADESC_( VTFFileHeaderV7_1_t, VTFFileBaseHeader_t )
 	DEFINE_FIELD( width, FIELD_SHORT ),
 	DEFINE_FIELD( height, FIELD_SHORT ),
 	DEFINE_FIELD( flags, FIELD_INTEGER ),
@@ -45,43 +42,15 @@ BEGIN_BYTESWAP_DATADESC( VTFFileHeaderV7_1_t )
 	DEFINE_FIELD( lowResImageHeight, FIELD_CHARACTER ),
 END_DATADESC()
 
-BEGIN_BYTESWAP_DATADESC( VTFFileHeaderV7_2_t )
-	DEFINE_ARRAY( fileTypeString, FIELD_CHARACTER, 4 ),
-	DEFINE_ARRAY( version, FIELD_INTEGER, 2 ),
-	DEFINE_FIELD( headerSize, FIELD_INTEGER ),
-	DEFINE_FIELD( width, FIELD_SHORT ),
-	DEFINE_FIELD( height, FIELD_SHORT ),
-	DEFINE_FIELD( flags, FIELD_INTEGER ),
-	DEFINE_FIELD( numFrames, FIELD_SHORT ),
-	DEFINE_FIELD( startFrame, FIELD_SHORT ),
-	DEFINE_FIELD( reflectivity, FIELD_VECTOR ),
-	DEFINE_FIELD( bumpScale, FIELD_FLOAT ),
-	DEFINE_FIELD( imageFormat, FIELD_INTEGER ),
-	DEFINE_FIELD( numMipLevels, FIELD_CHARACTER ),
-	DEFINE_FIELD( lowResImageFormat, FIELD_INTEGER ),
-	DEFINE_FIELD( lowResImageWidth, FIELD_CHARACTER ),
-	DEFINE_FIELD( lowResImageHeight, FIELD_CHARACTER ),
+BEGIN_BYTESWAP_DATADESC_( VTFFileHeaderV7_2_t, VTFFileHeaderV7_1_t )
 	DEFINE_FIELD( depth, FIELD_SHORT ),
 END_DATADESC()
 
-BEGIN_BYTESWAP_DATADESC( VTFFileHeaderV7_3_t )
-	DEFINE_ARRAY( fileTypeString, FIELD_CHARACTER, 4 ),
-	DEFINE_ARRAY( version, FIELD_INTEGER, 2 ),
-	DEFINE_FIELD( headerSize, FIELD_INTEGER ),
-	DEFINE_FIELD( width, FIELD_SHORT ),
-	DEFINE_FIELD( height, FIELD_SHORT ),
-	DEFINE_FIELD( flags, FIELD_INTEGER ),
-	DEFINE_FIELD( numFrames, FIELD_SHORT ),
-	DEFINE_FIELD( startFrame, FIELD_SHORT ),
-	DEFINE_FIELD( reflectivity, FIELD_VECTOR ),
-	DEFINE_FIELD( bumpScale, FIELD_FLOAT ),
-	DEFINE_FIELD( imageFormat, FIELD_INTEGER ),
-	DEFINE_FIELD( numMipLevels, FIELD_CHARACTER ),
-	DEFINE_FIELD( lowResImageFormat, FIELD_INTEGER ),
-	DEFINE_FIELD( lowResImageWidth, FIELD_CHARACTER ),
-	DEFINE_FIELD( lowResImageHeight, FIELD_CHARACTER ),
-	DEFINE_FIELD( depth, FIELD_SHORT ),
+BEGIN_BYTESWAP_DATADESC_( VTFFileHeaderV7_3_t, VTFFileHeaderV7_2_t )
 	DEFINE_FIELD( numResources, FIELD_INTEGER ),
+END_DATADESC()
+
+BEGIN_BYTESWAP_DATADESC_( VTFFileHeader_t, VTFFileHeaderV7_2_t )
 END_DATADESC()
 
 BEGIN_BYTESWAP_DATADESC_( VTFFileHeaderX360_t, VTFFileBaseHeader_t )
@@ -221,11 +190,7 @@ IVTFTexture *CreateVTFTexture()
 
 void DestroyVTFTexture( IVTFTexture *pTexture )
 {
-	CVTFTexture *pTex = static_cast<CVTFTexture*>(pTexture);
-	if ( pTex )
-	{
-		delete pTex;
-	}
+	delete pTexture;
 }
 
 //-----------------------------------------------------------------------------
@@ -255,7 +220,6 @@ int VTFFileHeaderSize( int nMajorVersion, int nMinorVersion )
 			return sizeof( VTFFileHeaderV7_2_t );
 		case 3:
 			return sizeof( VTFFileHeaderV7_3_t ) + sizeof( ResourceEntryInfo ) * MAX_RSRC_DICTIONARY_ENTRIES;
-		case 4:
 		case VTF_MINOR_VERSION:
 			int size1 = sizeof( VTFFileHeader_t );
 			int size2 = sizeof( ResourceEntryInfo ) * MAX_RSRC_DICTIONARY_ENTRIES;
@@ -322,8 +286,6 @@ CVTFTexture::CVTFTexture()
 	memset( &m_Options, 0, sizeof( m_Options ) );
 	m_Options.cbSize = sizeof( m_Options );
 
-	m_nFinestMipmapLevel = 0;
-	m_nCoarsestMipmapLevel = 0;
 }
 
 CVTFTexture::~CVTFTexture()
@@ -352,45 +314,30 @@ int CVTFTexture::ComputeMipCount() const
 // Allocate data blocks with an eye toward re-using memory
 //-----------------------------------------------------------------------------
 
-static bool GenericAllocateReusableData( unsigned char **ppData, int *pNumAllocated, int numRequested )
+static void GenericAllocateReusableData( unsigned char **ppData, int *pNumAllocated, int numRequested )
 {
-	// If we're asking for memory and we have way more than we expect, free some.
-	if ( *pNumAllocated < numRequested || ( numRequested > 0 && *pNumAllocated > 16 * numRequested ) )
+	if ( *pNumAllocated < numRequested )
 	{
 		delete [] *ppData;
 		*ppData = new unsigned char[ numRequested ];
-		if ( *ppData )
-		{
-			*pNumAllocated = numRequested;
-			return true;
-		}
-
-		*pNumAllocated = 0;
-		return false;
+		*pNumAllocated = numRequested;
 	}
-
-	return true;
 }
 
-bool CVTFTexture::AllocateImageData( int nMemorySize )
+void CVTFTexture::AllocateImageData( int nMemorySize )
 {
-	return GenericAllocateReusableData( &m_pImageData, &m_nImageAllocSize, nMemorySize );
+	GenericAllocateReusableData( &m_pImageData, &m_nImageAllocSize, nMemorySize );
 }
 
-bool CVTFTexture::ResourceMemorySection::AllocateData( int nMemorySize )
+void CVTFTexture::ResourceMemorySection::AllocateData( int nMemorySize )
 {
-	if ( GenericAllocateReusableData( &m_pData, &m_nDataAllocSize, nMemorySize ) )
-	{
-		m_nDataLength = nMemorySize;
-		return true;
-	}
-
-	return false;
+	GenericAllocateReusableData( &m_pData, &m_nDataAllocSize, nMemorySize );
+	m_nDataLength = nMemorySize;
 }
 
-bool CVTFTexture::AllocateLowResImageData( int nMemorySize )
+void CVTFTexture::AllocateLowResImageData( int nMemorySize )
 {
-	return GenericAllocateReusableData( &m_pLowResImageData, &m_nLowResImageAllocSize, nMemorySize );
+	GenericAllocateReusableData( &m_pLowResImageData, &m_nLowResImageAllocSize, nMemorySize );
 }
 
 inline bool IsMultipleOf4( int value )
@@ -424,14 +371,10 @@ bool CVTFTexture::Init( int nWidth, int nHeight, int nDepth, ImageFormat fmt, in
 		}
 	}
 
-	if ( ( fmt == IMAGE_FORMAT_DXT1 ) || ( fmt == IMAGE_FORMAT_DXT3 ) || ( fmt == IMAGE_FORMAT_DXT5 ) ||
-		 ( fmt == IMAGE_FORMAT_DXT1_RUNTIME ) || ( fmt == IMAGE_FORMAT_DXT5_RUNTIME ) )
+	if ( !IsMultipleOf4( nWidth ) || !IsMultipleOf4( nHeight ) || !IsMultipleOf4( nDepth ) )
 	{
-		if ( !IsMultipleOf4( nWidth ) || !IsMultipleOf4( nHeight ) || !IsMultipleOf4( nDepth ) )
-		{
-			Warning( "Image dimensions must be multiple of 4!\n" );
-			return false;
-		}
+		Warning( "Image dimensions must be multiple of 4!\n" );
+		return false;
 	}
 
 	if ( fmt == IMAGE_FORMAT_DEFAULT )
@@ -464,6 +407,11 @@ bool CVTFTexture::Init( int nWidth, int nHeight, int nDepth, ImageFormat fmt, in
 	m_nFrameCount = iFrameCount;
 
 	m_nFaceCount = (iFlags & TEXTUREFLAGS_ENVMAP) ? CUBEMAP_FACE_COUNT : 1;
+	if ( IsX360() && ( iFlags & TEXTUREFLAGS_ENVMAP ) )
+	{
+		// 360 has no reason to support sphere map
+		m_nFaceCount = CUBEMAP_FACE_COUNT-1;
+	}
 
 #if defined( _X360 )
 	m_nMipSkipCount = 0;
@@ -474,8 +422,7 @@ bool CVTFTexture::Init( int nWidth, int nHeight, int nDepth, ImageFormat fmt, in
 
 	// Allocate me some bits!
 	int iMemorySize = ComputeTotalSize();
-	if ( !AllocateImageData( iMemorySize ) )
-		return false;
+	AllocateImageData( iMemorySize );
 
 	// As soon as we have image indicate so in the resources
 	if ( iMemorySize )
@@ -499,8 +446,7 @@ void CVTFTexture::InitLowResImage( int nWidth, int nHeight, ImageFormat fmt )
 	int iLowResImageSize = ImageLoader::GetMemRequired( m_nLowResImageWidth, 
 		m_nLowResImageHeight, 1, m_LowResImageFormat, false );
 
-	if ( !AllocateLowResImageData( iLowResImageSize ) )
-		return;
+	AllocateLowResImageData( iLowResImageSize );
 
 	// As soon as we have low-res image indicate so in the resources
 	if ( iLowResImageSize )
@@ -603,14 +549,6 @@ void CVTFTexture::ImageFileInfo( int nFrame, int nFace, int nMipLevel, int *pSta
 
 	ResourceEntryInfo const *pImageDataInfo = FindResourceEntryInfo( VTF_LEGACY_RSRC_IMAGE );
 
-	if ( pImageDataInfo == NULL )
-	{
-		// This should never happen for real, but can happen if someone intentionally fed us a bad VTF.
-		Assert( pImageDataInfo );
-		( *pStartLocation ) = 0;
-		( *pSizeInBytes ) = 0;
-		return;
-	}
 
 	// The image data start offset
 	int nOffset = pImageDataInfo->resData;
@@ -632,7 +570,7 @@ void CVTFTexture::ImageFileInfo( int nFrame, int nFace, int nMipLevel, int *pSta
 	int nFacesToRead = m_nFaceCount;
 	if ( IsCubeMap() )
 	{
-		if ((m_nVersion[0] == 7) && (m_nVersion[1] < 1 || m_nVersion[1] > 4))
+		if ((m_nVersion[0] == 7) && (m_nVersion[1] < 1))
 		{
 			nFacesToRead = 6;
 			if (nFace == CUBEMAP_FACE_SPHEREMAP)
@@ -656,13 +594,6 @@ int CVTFTexture::FileSize( int nMipSkipCount ) const
 {
 	ResourceEntryInfo const *pImageDataInfo = FindResourceEntryInfo( VTF_LEGACY_RSRC_IMAGE );
 
-	// Can be null when someone gives us an intentionally malformed VTF.
-	if ( pImageDataInfo == NULL )
-	{
-		// Still do the assert so we can catch this in debug--we don't expect this for well formed files.
-		Assert( pImageDataInfo != NULL );
-		return 0;
-	}
 
 	int nOffset = pImageDataInfo->resData;
 
@@ -711,65 +642,38 @@ bool CVTFTexture::LoadImageData( CUtlBuffer &buf, const VTFFileHeader_t &header,
 	int iImageSize = ComputeFaceSize();
 	iImageSize *= m_nFaceCount * m_nFrameCount;
 
-	if ( !AllocateImageData( iImageSize ) )
-		return false;
+	// For backwards compatibility, we don't read in the spheremap fallback on
+	// older format .VTF files...
+	int nFacesToRead = m_nFaceCount;
+	if ( IsCubeMap() )
+	{
+		if ((header.version[0] == 7) && (header.version[1] < 1))
+			nFacesToRead = 6;
+	}
+
+	AllocateImageData( iImageSize );
 
 	// NOTE: The mip levels are stored ascending from smallest (1x1) to largest (NxN)
 	// in order to allow for truncated reads of the minimal required data
-
-	// NOTE: I checked in a bad version 4 where it stripped out the spheremap.
-	// To make it all work, need to check for that bad case.
-	bool bNoSkip = false;
-	if ( IsCubeMap() && ( header.version[0] == 7 ) && ( header.version[1] == 4 ) )
-	{
-		int nBytesRemaining = buf.TellMaxPut() - buf.TellGet();
-		int nFileSize = ComputeFaceSize( nSkipMipLevels ) * m_nFaceCount * m_nFrameCount;
-		if ( nBytesRemaining == nFileSize )
-		{
-			bNoSkip = true;
-		}
-	}
-
-	int nGet = buf.TellGet();
-
-retryCubemapLoad:
 	for (int iMip = m_nMipCount; --iMip >= 0; )
 	{
 		// NOTE: This is for older versions...
-		if ( header.numMipLevels - nSkipMipLevels <= iMip )
+		if (header.numMipLevels - nSkipMipLevels <= iMip)
 			continue;
 
 		int iMipSize = ComputeMipSize( iMip );
 
 		for (int iFrame = 0; iFrame < m_nFrameCount; ++iFrame)
 		{
-			for (int iFace = 0; iFace < m_nFaceCount; ++iFace)
+			for (int iFace = 0; iFace < nFacesToRead; ++iFace)
 			{
-				// printf("\n tex %p mip %i frame %i face %i  size %i  buf offset %i", this, iMip, iFrame, iFace, iMipSize, buf.TellGet() );
 				unsigned char *pMipBits = ImageData( iFrame, iFace, iMip );
 				buf.Get( pMipBits, iMipSize );
 			}
-
-			// Strip out the spheremap in older versions
-			if ( IsCubeMap() && !bNoSkip && ( header.version[0] == 7 ) && ( header.version[1] >= 1 ) && ( header.version[1] < 5 ) )
-			{
-				buf.SeekGet( CUtlBuffer::SEEK_CURRENT, iMipSize );
-			}
 		}
 	}
 
-	bool bOk = buf.IsValid();
-	if ( !bOk && IsCubeMap() && ( header.version[0] == 7 ) && ( header.version[1] <= 4 ) )
-	{
-		if ( !bNoSkip )
-		{
-			bNoSkip = true;
-			buf.SeekGet( CUtlBuffer::SEEK_HEAD, nGet );
-			goto retryCubemapLoad;
-		}
-		Warning( "** Encountered stale cubemap! Please rebuild the following vtf:\n" );
-	}
-	return bOk;
+	return buf.IsValid();
 }
 
 void *CVTFTexture::SetResourceData( uint32 eType, void const *pData, size_t nNumBytes )
@@ -796,11 +700,7 @@ void *CVTFTexture::SetResourceData( uint32 eType, void const *pData, size_t nNum
 		}
 		else
 		{
-			if ( !rms.AllocateData( nNumBytes ) )
-			{
-				RemoveResourceEntryInfo( eType );
-				return NULL;
-			}
+			rms.AllocateData( nNumBytes );
 
 			if ( pData )
 				memcpy( rms.m_pData, pData, nNumBytes );
@@ -879,8 +779,7 @@ bool CVTFTexture::ResourceMemorySection::LoadData( CUtlBuffer &buf, CByteswap &b
 	byteSwap.SwapBufferToTargetEndian( &iDataSize );
 
 	// Read the actual data
-	if ( !AllocateData( iDataSize ) )
-		return false;
+	AllocateData( iDataSize );
 
 	buf.Get( m_pData, iDataSize );
 
@@ -923,7 +822,7 @@ bool CVTFTexture::SetupByteSwap( CUtlBuffer &buf )
 static bool ReadHeaderFromBufferPastBaseHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 {
 	unsigned char *pBuf = (unsigned char*)(&header) + sizeof(VTFFileBaseHeader_t);
-	if ( header.version[1] <= VTF_MINOR_VERSION && header.version[1] >= 4 )
+	if ( header.version[1] == VTF_MINOR_VERSION )
 	{
 		buf.Get( pBuf, sizeof(VTFFileHeader_t) - sizeof(VTFFileBaseHeader_t) );
 	}
@@ -934,11 +833,23 @@ static bool ReadHeaderFromBufferPastBaseHeader( CUtlBuffer &buf, VTFFileHeader_t
 	else if ( header.version[1] == 2 )
 	{
 		buf.Get( pBuf, sizeof(VTFFileHeaderV7_2_t) - sizeof(VTFFileBaseHeader_t) );
+
+		#if defined( _X360 ) || defined (POSIX)
+			// read 15 dummy bytes to be properly positioned with 7.2 PC data
+			byte dummy[15];
+			buf.Get( dummy, 15 );
+		#endif
 	}
 	else if ( header.version[1] == 1 || header.version[1] == 0 )
 	{
 		// previous version 7.0 or 7.1
 		buf.Get( pBuf, sizeof(VTFFileHeaderV7_1_t) - sizeof(VTFFileBaseHeader_t) );
+
+		#if defined( _X360 ) || defined (POSIX)
+			// read a dummy byte to be properly positioned with 7.0/1 PC data
+			byte dummy;
+			buf.Get( &dummy, 1 );
+		#endif
 	}
 	else
 	{
@@ -973,7 +884,7 @@ bool CVTFTexture::ReadHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 			{
 				m_Swap.SwapFieldsToTargetEndian( (VTFFileHeaderV7_3_t*)buf.PeekGet() );
 			}
-			else if ( baseHeader.version[1] >= 4 && baseHeader.version[1] <= VTF_MINOR_VERSION )
+			else if ( baseHeader.version[1] == VTF_MINOR_VERSION )
 			{
 				m_Swap.SwapFieldsToTargetEndian( (VTFFileHeader_t*)buf.PeekGet() );
 			}
@@ -1020,7 +931,6 @@ bool CVTFTexture::ReadHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 	case 3:
 		header.flags &= VERSIONED_VTF_FLAGS_MASK_7_3;
 		// fall-through
-	case 4:
 	case VTF_MINOR_VERSION:
 		break;
 	}
@@ -1033,12 +943,6 @@ bool CVTFTexture::ReadHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 //-----------------------------------------------------------------------------
 bool CVTFTexture::Unserialize( CUtlBuffer &buf, bool bHeaderOnly, int nSkipMipLevels )
 {
-	return UnserializeEx( buf, bHeaderOnly, 0, nSkipMipLevels );
-}
-
-bool CVTFTexture::UnserializeEx( CUtlBuffer &buf, bool bHeaderOnly, int nForceFlags, int nSkipMipLevels )
-{
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s (header only: %d, nForceFlags: %d, skipMips: %d)", __FUNCTION__, bHeaderOnly ? 1 : 0, nForceFlags, nSkipMipLevels );
 
 	// When unserializing, we can skip a certain number of mip levels,
 	// and we also can just load everything but the image data
@@ -1047,8 +951,6 @@ bool CVTFTexture::UnserializeEx( CUtlBuffer &buf, bool bHeaderOnly, int nForceFl
 	if ( !ReadHeader( buf, header ) )
 		return false;
 
-	// Pretend these flags are also set.
-	header.flags |= nForceFlags;
 
 	if ( (header.flags & TEXTUREFLAGS_ENVMAP) && (header.width != header.height) )
 	{
@@ -1071,13 +973,6 @@ bool CVTFTexture::UnserializeEx( CUtlBuffer &buf, bool bHeaderOnly, int nForceFl
 		return false;
 	}
 	
-	// If the header says we should be doing a texture allocation of more than 32M, just tell the caller we failed.
-	const int cMaxImageSizeLog2 = Q_log2( 32 * 1024 * 1024 );
-	if ( ( Q_log2( header.width ) + Q_log2( header.height ) + Q_log2( header.depth ) + Q_log2( header.numFrames ) > cMaxImageSizeLog2 ) || ( header.numResources > MAX_RSRC_DICTIONARY_ENTRIES ) )
-	{
-		STAGING_ONLY_EXEC( DevWarning( "Asked for a large texture to be created (%d h x %d w x %d d x %d f). Nope.\n", header.width, header.height, header.depth, header.numFrames ) );
-		return false;
-	}
 
 	m_nWidth = header.width;
 	m_nHeight = header.height;
@@ -1093,8 +988,6 @@ bool CVTFTexture::UnserializeEx( CUtlBuffer &buf, bool bHeaderOnly, int nForceFl
 	// have data on disk for them. This is for backward compatibility
 	m_nMipCount = ComputeMipCount();
 
-	m_nFinestMipmapLevel = 0;
-	m_nCoarsestMipmapLevel = m_nMipCount - 1;
 
 	m_vecReflectivity = header.reflectivity;
 	m_flBumpScale = header.bumpScale;
@@ -1216,14 +1109,6 @@ bool CVTFTexture::UnserializeEx( CUtlBuffer &buf, bool bHeaderOnly, int nForceFl
 	return true;
 }
 
-void CVTFTexture::GetMipmapRange( int* pOutFinest, int* pOutCoarsest )
-{
-	if ( pOutFinest )
-		*pOutFinest = m_nFinestMipmapLevel;
-
-	if ( pOutCoarsest )
-		*pOutCoarsest = m_nCoarsestMipmapLevel;
-}
 
 bool CVTFTexture::LoadNewResources( CUtlBuffer &buf )
 {
@@ -1860,6 +1745,7 @@ void CVTFTexture::ComputeMipLevelSubRect( Rect_t *pSrcRect, int nMipLevel, Rect_
 // Converts the texture's image format. Use IMAGE_FORMAT_DEFAULT
 // if you want to be able to use various tool functions below
 //-----------------------------------------------------------------------------
+#include "tier0/mem.h"
 void CVTFTexture::ConvertImageFormat( ImageFormat fmt, bool bNormalToDUDV )
 {
 	if ( !m_pImageData )
@@ -1873,10 +1759,7 @@ void CVTFTexture::ConvertImageFormat( ImageFormat fmt, bool bNormalToDUDV )
 	}
 
 	if ( bNormalToDUDV && !( fmt == IMAGE_FORMAT_UV88 || fmt == IMAGE_FORMAT_UVWQ8888 || fmt == IMAGE_FORMAT_UVLX8888 ) )
-	{
-		Assert( 0 );
 		return;
-	}
 
 	if ( m_Format == fmt )
 	{
@@ -1893,11 +1776,7 @@ void CVTFTexture::ConvertImageFormat( ImageFormat fmt, bool bNormalToDUDV )
 	// FIXME: Should this be re-written to not do an allocation?
 	int iConvertedSize = ComputeTotalSize( fmt );
 
-	unsigned char *pConvertedImage = new unsigned char[ iConvertedSize ];
-
-	// This can happen for large, bogus textures.
-	if ( !pConvertedImage )
-		return;
+	unsigned char *pConvertedImage = ( iConvertedSize <= 200000 ) ? ( unsigned char * )MemAllocScratch( iConvertedSize ) : new unsigned char[ iConvertedSize ];
 
 	for (int iMip = 0; iMip < m_nMipCount; ++iMip)
 	{
@@ -1950,8 +1829,7 @@ void CVTFTexture::ConvertImageFormat( ImageFormat fmt, bool bNormalToDUDV )
 		}
 	}
 
-	if ( !AllocateImageData(iConvertedSize) )
-		return;
+	AllocateImageData(iConvertedSize);
 
 	memcpy( m_pImageData, pConvertedImage, iConvertedSize );
 	m_Format = fmt;
@@ -1982,7 +1860,10 @@ void CVTFTexture::ConvertImageFormat( ImageFormat fmt, bool bNormalToDUDV )
 		}
 	}
 
-	delete [] pConvertedImage;
+	if ( iConvertedSize <= 200000 )
+		MemFreeScratch();
+	else
+		delete [] pConvertedImage;
 }
 
 
@@ -2377,7 +2258,7 @@ void CVTFTexture::GenerateSpheremap( LookDir_t lookDir )
 	// Allocate the bits for the spheremap
 	Assert( m_nDepth == 1 );
 	int iMemRequired = ComputeFaceSize( 0, IMAGE_FORMAT_RGBA8888 );
-	unsigned char *pSphereMapBits = new unsigned char [ iMemRequired ];
+	unsigned char *pSphereMapBits = ( unsigned char * )MemAllocScratch( iMemRequired );
 
 	// Generate a spheremap for each frame of the cubemap
 	for (int iFrame = 0; iFrame < m_nFrameCount; ++iFrame)
@@ -2402,7 +2283,7 @@ void CVTFTexture::GenerateSpheremap( LookDir_t lookDir )
 	}
 
 	// Free memory
-	delete [] pSphereMapBits;
+	MemFreeScratch();
 }
 
 void CVTFTexture::GenerateHemisphereMap( unsigned char *pSphereMapBitsRGBA, int targetWidth, 
@@ -2528,7 +2409,7 @@ void CVTFTexture::GenerateMipmaps()
 //		return;
 //	}
 
-	Assert( m_Format == IMAGE_FORMAT_RGBA8888 || m_Format == IMAGE_FORMAT_RGB323232F || m_Format == IMAGE_FORMAT_RGBA32323232F );
+	Assert( m_Format == IMAGE_FORMAT_RGBA8888 || m_Format == IMAGE_FORMAT_RGB323232F );
 
 	// FIXME: Should we be doing anything special for normalmaps other than a final normalization pass?
 	ImageLoader::ResampleInfo_t info;
@@ -2667,11 +2548,7 @@ void CVTFTexture::GenerateMipmaps()
 				info.m_pSrc = pSrcLevel;
 				info.m_pDest = pDstLevel;
 				ComputeMipLevelDimensions( nSrcMipLevel, &info.m_nSrcWidth, &info.m_nSrcHeight, &info.m_nSrcDepth );
-				if( m_Format == IMAGE_FORMAT_RGBA32323232F )
-				{
-					ImageLoader::ResampleRGBA32323232F( info );
-				}
-				else if( m_Format == IMAGE_FORMAT_RGB323232F )
+				if( m_Format == IMAGE_FORMAT_RGB323232F )
 				{
 					ImageLoader::ResampleRGB323232F( info );
 				}

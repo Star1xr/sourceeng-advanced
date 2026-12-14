@@ -180,9 +180,8 @@ bool CL_IsHL2Demo();
 bool CL_IsPortalDemo();
 void CL_SetSteamCrashComment();
 
-void CL_CheckForPureServerWhitelist( /* out */ IFileList *&pFilesToReload );
-void CL_ReloadFilesInList( IFileList *pFilesToReload );
-void CL_HandlePureServerWhitelist( CPureServerWhitelist *pWhitelist, /* out */ IFileList *&pFilesToReload );
+void CL_CheckForPureServerWhitelist();
+void CL_HandlePureServerWhitelist( CPureServerWhitelist *pWhitelist );
 
 // Special mode where the client uses a console window and has no graphics. Useful for stress-testing a server
 // without having to round up 32 people.

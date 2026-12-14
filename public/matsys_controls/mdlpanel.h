@@ -64,7 +64,8 @@ public:
 	void SetLOD( int nLOD );
 
 	// Sets the current sequence
-	void SetSequence( int nSequence, bool bResetSequence = false );
+	void SetSequence( int nSequence );
+	void SetSequence( int nSequence, bool bResetSequence ) { SetSequence( nSequence ); }
 
 	// Set the pose parameters
 	void SetPoseParameters( const float *pPoseParameters, int nCount );
@@ -101,7 +102,7 @@ public:
 	// Events
 	void DoAnimationEvents();
 	void DoAnimationEvents( CStudioHdr *pStudioHdr, int nSeqNum, float flTime, bool bNoLoop, MDLAnimEventState_t *pEventState );
-	virtual void FireEvent( const char *pszEventName, const char *pszEventOptions );
+	virtual void FireEvent( const char *pszEventName, const char *pszEventOptions ) { }
 	void ResetAnimationEventState( MDLAnimEventState_t *pEventState );
 
 protected:
@@ -113,7 +114,6 @@ protected:
 		CMDL		m_MDL;
 		matrix3x4_t	m_MDLToWorld;
 		bool		m_bDisabled;
-		float		m_flCycleStartTime;
 	};
 
 	MDLData_t				m_RootMDL;
@@ -133,7 +133,7 @@ private:
 	virtual void PostPaint3D( IMatRenderContext *pRenderContext ) { };
 	virtual void RenderingRootModel( IMatRenderContext *pRenderContext, CStudioHdr *pStudioHdr, MDLHandle_t mdlHandle, matrix3x4_t *pWorldMatrix ) { };
 	virtual void RenderingMergedModel( IMatRenderContext *pRenderContext, CStudioHdr *pStudioHdr, MDLHandle_t mdlHandle, matrix3x4_t *pWorldMatrix ) { };
-	virtual IMaterial* GetOverrideMaterial( MDLHandle_t mdlHandle ) { return NULL; }
+	IMaterial* GetOverrideMaterial( MDLHandle_t mdlHandle ) { return NULL; }
 
 	void OnMouseDoublePressed( vgui::MouseCode code );
 

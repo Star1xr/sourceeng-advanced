@@ -903,7 +903,6 @@ C_BaseEntity::C_BaseEntity() :
 
 	m_DataChangeEventRef = -1;
 	m_EntClientFlags = 0;
-	m_bEnableRenderingClipPlane = false;
 
 	m_iParentAttachment = 0;
 	m_nRenderFXBlend = 255;
@@ -944,8 +943,6 @@ C_BaseEntity::C_BaseEntity() :
 	//NOTE: not virtual! we are in the constructor!
 	C_BaseEntity::Clear();
 
-	SetModelName( NULL_STRING );
-	m_iClassname = NULL_STRING;
 
 	m_InterpolationListEntry = 0xFFFF;
 	m_TeleportListEntry = 0xFFFF;
@@ -1000,7 +997,6 @@ void C_BaseEntity::Clear( void )
 	SetLocalOrigin( vec3_origin );
 	SetLocalAngles( vec3_angle );
 	model = NULL;
-	m_pOriginalData = NULL;
 	m_vecAbsOrigin.Init();
 	m_angAbsRotation.Init();
 	m_vecVelocity.Init();
@@ -5300,7 +5296,7 @@ int C_BaseEntity::GetIntermediateDataSize( void )
 #endif
 }	
 
-static int g_FieldSizes[FIELD_TYPECOUNT] = 
+static int g_FieldSizes[FIELD_TYPECOUNT NOV2024_ONLY( + 1 )] = 
 {
 	FIELD_SIZE( FIELD_VOID ),
 	FIELD_SIZE( FIELD_FLOAT ),
@@ -5312,8 +5308,8 @@ static int g_FieldSizes[FIELD_TYPECOUNT] =
 	FIELD_SIZE( FIELD_SHORT ),
 	FIELD_SIZE( FIELD_CHARACTER ),
 	FIELD_SIZE( FIELD_COLOR32 ),
-	FIELD_SIZE( FIELD_EMBEDDED ),
-	FIELD_SIZE( FIELD_CUSTOM ),
+	sizeof(int),		// FIELD_EMBEDDED	(handled specially)
+	sizeof(int),		// FIELD_CUSTOM		(handled specially)
 	
 	FIELD_SIZE( FIELD_CLASSPTR ),
 	FIELD_SIZE( FIELD_EHANDLE ),
@@ -5332,11 +5328,13 @@ static int g_FieldSizes[FIELD_TYPECOUNT] =
 	FIELD_SIZE( FIELD_MATRIX3X4_WORLDSPACE ),
 	FIELD_SIZE( FIELD_INTERVAL ),
 	FIELD_SIZE( FIELD_MODELINDEX ),
+#if defined( PLATFORM_64BITS )
 	FIELD_SIZE( FIELD_MATERIALINDEX ),
 
 	FIELD_SIZE( FIELD_VECTOR2D ),
 	FIELD_SIZE( FIELD_INTEGER64 ),
 	FIELD_SIZE( FIELD_POINTER ),
+#endif
 };
 
 //-----------------------------------------------------------------------------

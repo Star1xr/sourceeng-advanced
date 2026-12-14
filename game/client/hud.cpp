@@ -134,9 +134,9 @@ void LoadHudTextures( CUtlDict< CHudTexture *, int >& list, const char *szFilena
 				pTemp = pTemp->GetNextKey();
 			}
 		}
-		// Failed for some reason. Delete the Key data and abort.
-		pKeyValuesData->deleteThis();
 	}
+	// Failed for some reason. Delete the Key data and abort.
+	pKeyValuesData->deleteThis();
 }
 
 //-----------------------------------------------------------------------------
@@ -522,8 +522,12 @@ void CHud::LevelInit( void )
 	}
 
 	// Unhide all render groups
+#ifdef HL2_ANNIVERSARY_NOV2024
+	for ( int i = m_RenderGroups.FirstInorder(); m_RenderGroups.IsValidIndex( i ); i = m_RenderGroups.NextInorder( i ) )
+#else
 	int iCount = m_RenderGroups.Count();
 	for ( int i = 0; i < iCount; i++ )
+#endif
 	{
 		CHudRenderGroup *group = m_RenderGroups[ i ];
 		group->bHidden = false;
@@ -548,6 +552,20 @@ void CHud::LevelShutdown( void )
 //-----------------------------------------------------------------------------
 CHud::~CHud()
 {
+#ifdef HL2_ANNIVERSARY_NOV2024
+	for ( int i = m_Icons.First(); m_Icons.IsValidIndex( i ); i = m_Icons.Next( i ) )
+	{
+		CHudTexture *tex = m_Icons[ i ];
+		g_HudTextureMemoryPool.Free( tex );
+	}
+	m_Icons.Purge();
+
+	for ( int i = m_RenderGroups.FirstInorder(); m_RenderGroups.IsValidIndex( i ); i = m_RenderGroups.NextInorder( i ) )
+	{
+		delete m_RenderGroups[ i ];
+	}
+	m_RenderGroups.Purge();
+#else
 	int c = m_Icons.Count();
 	for ( int i = c - 1; i >= 0; i-- )
 	{
@@ -563,6 +581,7 @@ CHud::~CHud()
 		m_RenderGroups.RemoveAt(i);
 		delete group;
 	}
+#endif
 }
 
 void CHudTexture::Precache( void )
@@ -781,6 +800,28 @@ CHudTexture *CHud::AddSearchableHudIconToList( CHudTexture& texture )
 	int idx = m_Icons.Insert( texture.szShortName, newTexture );
 	return m_Icons[ idx ];
 }
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+//-----------------------------------------------------------------------------
+// Purpose: removes an icon from the list and frees it
+//-----------------------------------------------------------------------------
+void CHud::RemoveIcon( CHudTexture *icon )
+{
+	if ( !icon )
+		return;
+
+	for ( int i = m_Icons.First(); m_Icons.IsValidIndex( i ); i = m_Icons.Next( i ) )
+	{
+		CHudTexture *pTexture = m_Icons[ i ];
+		if ( pTexture == icon )
+		{
+			g_HudTextureMemoryPool.Free( pTexture );
+			m_Icons.RemoveAt( i );
+			return;
+		}
+	}
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: returns a pointer to an icon in the list
@@ -1195,4 +1236,30 @@ CON_COMMAND_F( testhudanim, "Test a hud element animation.\n\tArguments: <anim n
 
 	g_pClientMode->GetViewportAnimationController()->StartAnimationSequence( args[1] );
 }
+
+#if defined( PLATFORM_64BITS )
+//-----------------------------------------------------------------------------
+// Purpose: Free HUD textures on final client DLL shutdown while vgui::surface()
+//          is still loaded (on macOS exit, libvguimatsurface can be unloaded
+//          before gHUD's static destructor runs).
+//-----------------------------------------------------------------------------
+void CHud::FreeIcons( void )
+{
+#ifdef HL2_ANNIVERSARY_NOV2024
+	for ( int i = m_Icons.First(); m_Icons.IsValidIndex( i ); i = m_Icons.Next( i ) )
+	{
+		CHudTexture *tex = m_Icons[ i ];
+		g_HudTextureMemoryPool.Free( tex );
+	}
+	m_Icons.Purge();
+#else
+	for ( int i = m_Icons.Count() - 1; i >= 0; i-- )
+	{
+		CHudTexture *tex = m_Icons[ i ];
+		g_HudTextureMemoryPool.Free( tex );
+	}
+	m_Icons.Purge();
+#endif
+}
+#endif
 

@@ -143,10 +143,7 @@ IMPLEMENT_SERVERCLASS_ST( CPropJeep, DT_PropJeep )
 	SendPropBool( SENDINFO( m_bHeadlightIsOn ) ),
 END_SEND_TABLE();
 
-// This is overriden for the episodic jeep
-#ifndef HL2_EPISODIC
 LINK_ENTITY_TO_CLASS( prop_vehicle_jeep, CPropJeep );
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -742,7 +739,12 @@ void CPropJeep::Think( void )
 		{
 			autoaim_params_t params;
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+			float flQuarterMaxSpeed = m_VehiclePhysics.GetMaxSpeed() * 0.25f;
+			params.m_fScale = RemapValClamped( m_VehiclePhysics.GetSpeed(), 0.0f, flQuarterMaxSpeed, 0.75f, 1.0f ) * sv_vehicle_autoaim_scale.GetFloat();
+#else
 			params.m_fScale = AUTOAIM_SCALE_DEFAULT * sv_vehicle_autoaim_scale.GetFloat();
+#endif
 			params.m_fMaxDist = autoaim_max_dist.GetFloat();
 			m_hPlayer->GetAutoaimVector( params );
 
@@ -792,7 +794,7 @@ void CPropJeep::Think( void )
 			}
 		}
 		
-		if ( hl2_episodic.GetBool() )
+		if ( NOV2024_ONLY( IsJalopy() ) OCT2024_ONLY( IsHL2Episodic() ) )
 		{
 			// Set its running animation idle
 			if ( m_bEnterAnimOn )
@@ -810,7 +812,7 @@ void CPropJeep::Think( void )
 		}
 
 		// If we're exiting and have had the tau cannon removed, we don't want to reset the animation
-		if ( hl2_episodic.GetBool() )
+		if ( NOV2024_ONLY( IsJalopy() ) OCT2024_ONLY( IsHL2Episodic() ) )
 		{
 			// Reset on exit anim
 			GetServerVehicle()->HandleEntryExitFinish( m_bExitAnimOn, m_bExitAnimOn );
@@ -1375,13 +1377,38 @@ void CPropJeep::DriveVehicle( float flFrameTime, CUserCmd *ucmd, int iButtonsDow
 // Input  : *pPlayer - 
 //			*pMoveData - 
 //-----------------------------------------------------------------------------
+OCT2024_ONLY( ConVar sv_jalopy_steering_angle( "sv_jalopy_steering_angle", "0", FCVAR_CHEAT, "Use the steering angles for the jalopy. Affects turning at high speeds." ); )
 void CPropJeep::ProcessMovement( CBasePlayer *pPlayer, CMoveData *pMoveData )
 {
 	BaseClass::ProcessMovement( pPlayer, pMoveData );
 
+	// Update the steering angles based on speed.
+	OCT2024_ONLY( if ( !sv_jalopy_steering_angle.GetBool() ) ) UpdateSteeringAngle();
+
 	// Create dangers sounds in front of the vehicle.
 	CreateDangerSounds();
 }
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void CPropJeep::UpdateSteeringAngle( void )
+{
+	float flMaxSpeed = m_VehiclePhysics.GetMaxSpeed();
+	float flSpeed = m_VehiclePhysics.GetSpeed();
+
+	float flRatio = 1.0f - ( flSpeed / flMaxSpeed );
+	float flSteeringDegrees = JEEP_STEERING_FAST_ANGLE + ( ( JEEP_STEERING_SLOW_ANGLE - JEEP_STEERING_FAST_ANGLE ) * flRatio );
+	flSteeringDegrees = clamp( flSteeringDegrees, JEEP_STEERING_FAST_ANGLE, JEEP_STEERING_SLOW_ANGLE );
+	m_VehiclePhysics.SetSteeringDegrees( flSteeringDegrees );
+}
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+bool CPropJeep::IsJalopy( void )
+{
+	return false;
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Create danger sounds in front of the vehicle.

@@ -53,13 +53,6 @@ public:
 	CUtlMemory( T* pMemory, int numElements );
 	CUtlMemory( const T* pMemory, int numElements );
 	~CUtlMemory();
-
-	CUtlMemory( const CUtlMemory& ) = delete;
-	CUtlMemory& operator=( const CUtlMemory& ) = delete;
-
-	CUtlMemory( CUtlMemory&& moveFrom );
-	CUtlMemory& operator=( CUtlMemory&& moveFrom );
-
 	// Set the size by which the memory grows
 	void Init( int nGrowSize = 0, int nInitSize = 0 );
 
@@ -220,7 +213,7 @@ public:
 	CUtlMemoryFixed( T* pMemory, int numElements )			{ Assert( 0 ); 										}
 
 	// Can we use this index?
-	bool IsIdxValid( int i ) const							{ return (i >= 0) && (i < SIZE); }
+	bool IsIdxValid( int i ) const							{ return (size_t)i < SIZE; }
 
 	// Specify the invalid ('null') index that we'll only return on failure
 	static const int INVALID_INDEX = -1; // For use with COMPILE_TIME_ASSERT
@@ -280,7 +273,12 @@ private:
 	char m_Memory[ SIZE*sizeof(T) + nAlignment ];
 };
 
-#ifdef _LINUX
+#if defined(POSIX)
+// From Chris Green: Memory is a little fuzzy but I believe this class did
+//	something fishy with respect to msize and alignment that was OK under our
+//	allocator, the glibc allocator, etc but not the valgrind one (which has no
+//	padding because it detects all forms of head/tail overwrite, including
+//	writing 1 byte past a 1 byte allocation).
 #define REMEMBER_ALLOC_SIZE_FOR_VALGRIND 1
 #endif
 
@@ -452,40 +450,6 @@ CUtlMemory<T,I>::~CUtlMemory()
 	m_nAllocationCount = 0x7BADF00D;
 #endif
 }
-
-template< class T, class I >
-CUtlMemory<T,I>::CUtlMemory( CUtlMemory&& moveFrom )
-: m_pMemory(moveFrom.m_pMemory)
-, m_nAllocationCount(moveFrom.m_nAllocationCount)
-, m_nGrowSize(moveFrom.m_nGrowSize)
-{
-	moveFrom.m_pMemory = nullptr;
-	moveFrom.m_nAllocationCount = 0;
-	moveFrom.m_nGrowSize = 0;
-}
-
-template< class T, class I >
-CUtlMemory<T,I>& CUtlMemory<T,I>::operator=( CUtlMemory&& moveFrom )
-{
-	// Copy member variables to locals before purge to handle self-assignment
-	T* pMemory = moveFrom.m_pMemory;
-	int nAllocationCount = moveFrom.m_nAllocationCount;
-	int nGrowSize = moveFrom.m_nGrowSize;
-
-	moveFrom.m_pMemory = nullptr;
-	moveFrom.m_nAllocationCount = 0;
-	moveFrom.m_nGrowSize = 0;
-
-	// If this is a self-assignment, Purge() is a no-op here
-	Purge();
-
-	m_pMemory = pMemory;
-	m_nAllocationCount = nAllocationCount;
-	m_nGrowSize = nGrowSize;
-
-	return *this;
-}
-
 template< class T, class I >
 void CUtlMemory<T,I>::Init( int nGrowSize /*= 0*/, int nInitSize /*= 0*/ )
 {
@@ -706,8 +670,7 @@ inline bool CUtlMemory<T,I>::IsIdxValid( I i ) const
 {
 	// GCC warns if I is an unsigned type and we do a ">= 0" against it (since the comparison is always 0).
 	// We get the warning even if we cast inside the expression. It only goes away if we assign to another variable.
-	long x = i;
-	return ( x >= 0 ) && ( x < m_nAllocationCount );
+	return (uint32)i < (uint32)m_nAllocationCount;
 }
 
 //-----------------------------------------------------------------------------
@@ -725,11 +688,6 @@ inline int UtlMemory_CalcNewAllocationCount( int nAllocationCount, int nGrowSize
 		{
 			// Compute an allocation which is at least as big as a cache line...
 			nAllocationCount = (31 + nBytesItem) / nBytesItem;
-			// If the requested amount is larger then compute an allocation which
-			// is exactly the right size. Otherwise we can end up with wasted memory
-			// when CUtlVector::EnsureCount(n) is called.
-			if ( nAllocationCount < nNewSize )
-				nAllocationCount = nNewSize;
 		}
 
 		while (nAllocationCount < nNewSize)

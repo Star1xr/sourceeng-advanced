@@ -44,6 +44,13 @@ ConVar hl2_episodic( "hl2_episodic", "1", FCVAR_REPLICATED );
 ConVar hl2_episodic( "hl2_episodic", "0", FCVAR_REPLICATED );
 #endif//HL2_EPISODIC
 
+#ifdef HL2_EPISODIC
+bool IsHL2Episodic()
+{
+	return hl2_episodic.GetBool();
+}
+#endif
+
 #ifdef PORTAL
 	#include "prop_portal_shared.h"
 #endif
@@ -202,7 +209,7 @@ void CBaseEntity::SetEffects( int nEffects )
 #if !defined( CLIENT_DLL )
 #ifdef HL2_EPISODIC
 		// Hack for now, to avoid player emitting radius with his flashlight
-		if ( !IsPlayer() )
+		if ( IsHL2Episodic() && !IsPlayer() )
 		{
 			if ( (nEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT)) && !(m_fEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT)) )
 			{
@@ -230,7 +237,7 @@ void CBaseEntity::AddEffects( int nEffects )
 { 
 #if !defined( CLIENT_DLL )
 #ifdef HL2_EPISODIC
-	if ( (nEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT)) && !(m_fEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT)) )
+	if ( IsHL2Episodic() && (nEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT)) && !(m_fEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT)) )
 	{
 		// Hack for now, to avoid player emitting radius with his flashlight
 		if ( !IsPlayer() )
@@ -408,7 +415,7 @@ bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
 		}
 
 		// Do this so inherited classes looking for 'angles' don't have to bother with 'angle'
-		return KeyValue( "angles", szBuf );
+		return KeyValue( szKeyName, szBuf );
 	}
 
 	// NOTE: Have to do these separate because they set two values instead of one
@@ -1670,7 +1677,7 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 #if defined( HL2_EPISODIC ) && defined( GAME_DLL )
 	// FIXME: We need to emulate this same behavior on the client as well -- jdw
 	// Also ignore a vehicle we're a passenger in
-	if ( MyCombatCharacterPointer() != NULL && MyCombatCharacterPointer()->IsInAVehicle() )
+	if ( IsHL2Episodic() && MyCombatCharacterPointer() != NULL && MyCombatCharacterPointer()->IsInAVehicle() )
 	{
 		traceFilter.AddEntityToIgnore( MyCombatCharacterPointer()->GetVehicleEntity() );
 	}

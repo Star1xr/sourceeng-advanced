@@ -102,11 +102,11 @@ public:
 		m_WidthBackBuffer( 0 ), 
 		m_HeightBackBuffer( 0 ),
 		m_FogMode( MATERIAL_FOG_NONE ),
-		m_bFogRadial( false ),
 		m_flFogStart( 0 ),
 		m_flFogEnd( 0 ),
 		m_flFogZ( 0 ),
-		m_flFogMaxDensity( 1.0 )
+		m_flFogMaxDensity( 1.0 ),
+		m_bFogRadial( false )
 	{
 		memset( &m_FogColor, 0, sizeof(m_FogColor) );
 	}
@@ -191,14 +191,14 @@ public:
 	DEFINE_QUEUED_CALL_1(					CullMode, MaterialCullMode_t, IMatRenderContext, m_pHardwareContext );
 
 	void									FogMode( MaterialFogMode_t fogMode );
-	void									FogRadial( bool bRadial );
-	bool									GetFogRadial( void );
 	void									FogStart( float fStart );
 	void									FogEnd( float fEnd );
 	void									SetFogZ( float fogZ );
 	MaterialFogMode_t						GetFogMode( void );
 	void									GetFogDistances( float *fStart, float *fEnd, float *fFogZ );
 	void									FogMaxDensity( float flMaxDensity );
+	virtual void							FogRadial( bool bRadial ) OVERRIDE;
+	virtual bool							GetFogRadial() OVERRIDE;
 
 	void									FogColor3f( float r, float g, float b );
 	void									FogColor3fv( float const* rgb );
@@ -405,35 +405,7 @@ public:
 	DEFINE_QUEUED_CALL_3(					ClearBuffersObeyStencilEx, bool, bool, bool, IMatRenderContext, m_pHardwareContext );
 	DEFINE_QUEUED_CALL_0(					PerformFullScreenStencilOperation, IMatRenderContext, m_pHardwareContext );
 
-	virtual void AsyncCreateTextureFromRenderTarget( ITexture* pSrcRt, const char* pDstName, ImageFormat dstFmt, bool bGenMips, int nAdditionalCreationFlags, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs ) OVERRIDE
-	{
-		OnAsyncCreateTextureFromRenderTarget( pSrcRt, &pDstName, pRecipient );
 
-		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::AsyncCreateTextureFromRenderTarget, pSrcRt, pDstName, dstFmt, bGenMips, nAdditionalCreationFlags, pRecipient, pExtraArgs );
-	}
-
-	virtual void							AsyncMap( ITextureInternal* pTexToMap, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs ) OVERRIDE
-	{
-		OnAsyncMap( pTexToMap, pRecipient, pExtraArgs );
-
-		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContextInternal::AsyncMap, pTexToMap, pRecipient, pExtraArgs );
-	}
-
-	virtual void							AsyncUnmap( ITextureInternal* pTexToUnmap ) OVERRIDE
-	{
-		OnAsyncUnmap( pTexToUnmap );
-
-		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContextInternal::AsyncUnmap, pTexToUnmap );	
-	}
-
-	virtual void AsyncCopyRenderTargetToStagingTexture( ITexture* pDst, ITexture* pSrc, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs ) OVERRIDE
-	{
-		OnAsyncCopyRenderTargetToStagingTexture( pDst, pSrc, pRecipient );
-
-		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContextInternal::AsyncCopyRenderTargetToStagingTexture, pDst, pSrc, pRecipient, pExtraArgs );
-	}
-
-	DEFINE_QUEUED_CALL_0(					TextureManagerUpdate, IMatRenderContextInternal, m_pHardwareContext );
 	
 	bool GetUserClipTransform( VMatrix &worldToView )
 	{
@@ -616,11 +588,11 @@ private:
 	int m_WidthBackBuffer, m_HeightBackBuffer;
 	int m_nBoneCount;
 	MaterialFogMode_t m_FogMode;
-	bool m_bFogRadial;
 	float m_flFogStart;
 	float m_flFogEnd;
 	float m_flFogZ;
 	float m_flFogMaxDensity;
+	bool m_bFogRadial;
 	color24 m_FogColor;
 
 	CMemoryStack m_Vertices;

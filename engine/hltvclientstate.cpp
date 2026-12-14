@@ -30,6 +30,8 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+// retail predates the bounded copies
+#define V_strcpy_safe( dest, src )	Q_strcpy( dest, src )
 
 // copy message data from in to out buffer
 #define CopyDataInToOut(msg)									\
@@ -790,10 +792,9 @@ void CHLTVClientState::ReadPreserveEnt( CEntityReadInfo &u )
 	//             may be -1).  The old entity bounds check here seems like what was intended, but since nNewEntity
 	//             should not be overflowed either, I've left that check in case it was guarding against a case I am
 	//             overlooking.
-	if ( u.m_nOldEntity >= MAX_EDICTS || u.m_nOldEntity < 0 || u.m_nNewEntity >= MAX_EDICTS )
+	if ( u.m_nNewEntity >= MAX_EDICTS )
 	{
-		Host_Error( "CL_ReadPreserveEnt: Entity out of bounds. Old: %i, New: %i",
-		            u.m_nOldEntity, u.m_nNewEntity );
+		Host_Error( "CL_ReadPreserveEnt: u.m_nNewEntity == MAX_EDICTS" );
 	}
 
 	HLTV_CopyExitingEnt( u );

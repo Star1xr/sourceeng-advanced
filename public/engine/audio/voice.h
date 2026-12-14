@@ -29,8 +29,10 @@ Defines the engine's interface to the voice code.
 #define VOICE_CHANNEL_IN_TWEAK_MODE	-2	// Returned by AssignChannel if currently in tweak mode (not an error).
 
 
+#define VOICE_OUTPUT_SAMPLE_RATE			11025	// Sample rate that we feed to the mixer.
+
 //! Initialize the voice code.
-bool Voice_Init( const char *pCodec, int nSampleRate );
+bool Voice_Init( const char *pCodec );
 
 //! Inits voice with defaults if it is not initialized normally, e.g. for local mixer use.
 void Voice_ForceInit();
@@ -129,7 +131,6 @@ int Voice_GetChannel(int nEntity);
 
 #if !defined( NO_VOICE )
 extern IVoiceTweak g_VoiceTweakAPI;
-extern bool g_bUsingSteamVoice;
 #endif
 
 /*! @} */

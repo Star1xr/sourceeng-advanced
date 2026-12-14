@@ -288,7 +288,7 @@ bool CollisionBSPData_Load( const char *pName, CCollisionBSPData *pBSPData )
 	CollisionBSPData_LoadPhysics( pBSPData );
 
 	COM_TimestampedLog( "  CollisionBSPData_LoadDispInfo" );
-	CollisionBSPData_LoadDispInfo( pBSPData );
+    CollisionBSPData_LoadDispInfo( pBSPData );
 
 	return true;
 }
@@ -1006,9 +1006,7 @@ void CollisionBSPData_LoadEntityString( CCollisionBSPData *pBSPData )
 
 	pBSPData->numentitychars = lh.LumpSize();
 	MEM_ALLOC_CREDIT();
-	char szMapName[MAX_PATH] = { 0 };
-	V_strncpy( szMapName, lh.GetMapName(), sizeof( szMapName ) );
-	pBSPData->map_entitystring.Init( szMapName, lh.LumpOffset(), lh.LumpSize(), lh.LumpBase() );
+	pBSPData->map_entitystring.Init( lh.GetDiskName(), lh.LumpOffset(), lh.LumpSize() );
 }
 
 
@@ -1110,7 +1108,7 @@ void CollisionBSPData_LoadDispInfo( CCollisionBSPData *pBSPData )
     // get face data
     //
 	int face_lump_to_load = LUMP_FACES;
-	if ( g_pMaterialSystemHardwareConfig->GetHDREnabled() && /*g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE &&*/
+	if ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE &&
 		CMapLoadHelper::LumpSize( LUMP_FACES_HDR ) > 0 )
 	{
 		face_lump_to_load = LUMP_FACES_HDR;

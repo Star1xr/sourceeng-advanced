@@ -24,7 +24,7 @@
 #include "tier1/utllinkedlist.h"
 #include "togl/rendermechanism.h"
 #include "appframework/ilaunchermgr.h"	// gets pulled in from glmgr.h
-#include "appframework/iappsystemgroup.h"
+#include "appframework/IAppSystemGroup.h"
 #include "inputsystem/ButtonCode.h"
 
 
@@ -198,7 +198,11 @@ GLMRendererInfo::GLMRendererInfo( GLMRendererInfoFields *info )
 
 	// absorb info obtained so far by caller
 	m_info = *info;
+#ifdef TOGL_OSX
+	m_display = NULL;
+#else
 	m_displays = NULL;
+#endif
 
 	// gather more info using a dummy context
 	unsigned int attribs[] = 
@@ -224,11 +228,6 @@ GLMRendererInfo::GLMRendererInfo( GLMRendererInfoFields *info )
 	  gl_ext_string = "";
 
 	// effectively blacklist the renderer if it doesn't actually work; sort it to back of list
-	if ( !nsglCtx )
-	{
-		m_info.m_vidMemory = 1;
-		m_info.m_texMemory = 1;
-	}
 	
 	//-------------------------------------------------------------------
 	// booleans
@@ -450,6 +449,7 @@ GLMRendererInfo::GLMRendererInfo( GLMRendererInfoFields *info )
 	if ( (m_info.m_atiR6xx) && (m_info.m_osComboVersion < 0x000A0605) )	// or r6xx prior to 10.6.5
 		m_info.m_costlyGammaFlips = true;
 
+#ifndef TOGL_OSX
 	// The OpenGL driver for Intel HD4000 on 10.8 has a bug in the GLSL compiler, which was fixed
 	// in 10.9 (and unlikely to be fixed in 10.8). See intelglmallocworkaround.h for more info.
 	bool mountainLion = (m_info.m_osComboVersion >= 0x000A0800) && (m_info.m_osComboVersion < 0x000A0900);
@@ -462,12 +462,90 @@ GLMRendererInfo::GLMRendererInfo( GLMRendererInfoFields *info )
 	{
 		m_info.m_badDriver108Intel = false;
 	}
+#endif
 
 	[nsglCtx release];
 	[pixFmt release];
 	
 	[tempPool release];
 }
+
+#ifdef TOGL_OSX
+
+GLMRendererInfo::~GLMRendererInfo( void )
+{
+	if (m_display)
+	{
+		delete m_display;
+		m_display = NULL;
+	}
+}
+
+extern "C" int DisplayInfoSortFunction( GLMDisplayInfo* const *A, GLMDisplayInfo* const *B )
+{
+	int bigger = -1;
+	int smaller = 1;	// adjust these to get the ordering you want
+
+	// check main-ness - main should win
+
+	uint maskOfMainDisplay = CGDisplayIDToOpenGLDisplayMask( CGMainDisplayID() );
+	//Assert( maskOfMainDisplay==1 );	// just curious
+	
+	int mainscreena = (*A)->m_info.m_glDisplayMask & maskOfMainDisplay;
+	int mainscreenb = (*B)->m_info.m_glDisplayMask & maskOfMainDisplay;
+	
+	if ( mainscreena > mainscreenb )
+	{
+		return bigger;
+	}
+	else if ( mainscreena < mainscreenb )
+	{
+		return smaller;
+	}
+	
+	// check area - larger screen should win
+	int areaa = (*A)->m_info.m_displayPixelWidth * (*A)->m_info.m_displayPixelHeight;
+	int areab = (*B)->m_info.m_displayPixelWidth * (*B)->m_info.m_displayPixelHeight;
+
+	if ( areaa > areab )
+	{	
+		return bigger;
+	}
+	else if ( areaa < areab )
+	{
+		return smaller;
+	}
+	
+	return 0;	// equal rank
+}
+
+void	GLMRendererInfo::PopulateDisplays( void )
+{
+	Assert( !m_display );
+	m_display = new GLMDisplayInfo;
+
+	// Populate display mode table.
+	m_display->PopulateModes();
+}
+
+void	GLMRendererInfo::Dump( int which )
+{
+	GLMPRINTF(("\n     #%d: GLMRendererInfo @ %08x, renderer-id=(%08x)  display-mask=%08x  vram=%dMB",
+		which, this,
+		m_info.m_rendererID,
+		m_info.m_displayMask,
+		m_info.m_vidMemory >> 20
+	));
+	GLMPRINTF(("\n       VendorID=%04x  DeviceID=%04x  Model=%s",
+		m_info.m_pciVendorID,
+		m_info.m_pciDeviceID,
+		m_info.m_pciModelString
+	));
+
+	m_display->Dump( which );
+}
+
+#else
 
 GLMRendererInfo::~GLMRendererInfo( void )
 {
@@ -606,6 +684,8 @@ void	GLMRendererInfo::Dump( int which )
 	}
 }
 
+
+#endif // TOGL_OSX
 
 //===============================================================================
 
@@ -845,11 +925,6 @@ void	GLMDisplayDB::PopulateRenderers( void )
 					cgl_err = CGLDescribeRenderer( cgl_rend, j,   kCGLRPSampleAlpha, &fields.m_sampleAlpha );		problems += (cgl_err != 0);
 					cgl_err = CGLDescribeRenderer( cgl_rend, j,   kCGLRPVideoMemory, &fields.m_vidMemory );			problems += (cgl_err != 0);
 					cgl_err = CGLDescribeRenderer( cgl_rend, j,   kCGLRPTextureMemory, &fields.m_texMemory );		problems += (cgl_err != 0);
-
-					// Make sure the renderer is attached to a display.
-					GLint online;
-					cgl_err = CGLDescribeRenderer( cgl_rend, j,   kCGLRPOnline, &online );					problems += (cgl_err != 0);
-					problems += ( online == 0 );
 
 					// decide if this renderer goes in the table.
 
@@ -1107,7 +1182,12 @@ void	GLMDisplayDB::PopulateRenderers( void )
 								{
 									case	0x27A6:	fields.m_intel95x = true;		break;	// GMA 950
 									case	0x2A02:	fields.m_intel3100 = true;		break;	// X3100
+#if defined( TOGL_OSX )
+									default:		if ( fields.m_pciDeviceID > 0x2A02 ) fields.m_intelNewer = true;	break;
+#endif
+#ifndef TOGL_OSX
 									case	0x0166: fields.m_intelHD4000 = true;	break;	// HD4000
+#endif
 								}
 							}
 							break;
@@ -1298,6 +1378,139 @@ bool	GLMDisplayDB::GetRendererInfo( int rendererIndex, GLMRendererInfoFields *in
 	return false;
 }
 
+#ifdef TOGL_OSX
+
+int		GLMDisplayDB::GetDisplayCount( int rendererIndex )
+{
+	if (rendererIndex >= GetRendererCount())
+		return 0; // fail
+	
+	return 1;
+}
+
+bool	GLMDisplayDB::GetDisplayInfo( int rendererIndex, int displayIndex, GLMDisplayInfoFields *infoOut )
+{
+	memset( infoOut, 0, sizeof( GLMDisplayInfoFields ) );
+	
+	if (rendererIndex >= GetRendererCount())
+		return true; // fail
+	
+	if (displayIndex >= GetDisplayCount(rendererIndex))
+		return true; // fail
+	
+	*infoOut = (*m_renderers)[rendererIndex]->m_display->m_info;
+
+	return false;
+}
+
+int		GLMDisplayDB::GetModeCount( int rendererIndex, int displayIndex )
+{
+	if (rendererIndex >= GetRendererCount())
+		return 0; // fail
+	
+	if (displayIndex >= GetDisplayCount(rendererIndex))
+		return 0; // fail
+		
+	return (*m_renderers)[rendererIndex]->m_display->m_modes->Count();
+}
+
+bool	GLMDisplayDB::GetModeInfo( int rendererIndex, int displayIndex, int modeIndex, GLMDisplayModeInfoFields *infoOut )
+{
+	memset( infoOut, 0, sizeof( GLMDisplayModeInfoFields ) );
+	
+	if (rendererIndex >= GetRendererCount())
+		return true; // fail
+	
+	if (displayIndex >= GetDisplayCount(rendererIndex))
+		return true; // fail
+	
+	if (modeIndex >= GetModeCount(rendererIndex,displayIndex))
+		return true; // fail
+	
+	GLMDisplayInfo *displayInfo = (*m_renderers)[rendererIndex]->m_display;
+	if (modeIndex>=0)
+	{
+		*infoOut = displayInfo->m_modes->Element( modeIndex )->m_info;
+	}
+	else
+	{
+		// passing modeIndex = -1 means "tell me about current mode"..
+		infoOut->m_modePixelWidth = displayInfo->m_info.m_displayPixelWidth;
+		infoOut->m_modePixelHeight = displayInfo->m_info.m_displayPixelHeight;
+		infoOut->m_modeRefreshHz = 0;
+	}
+
+	return false;
+}
+
+#else
+
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+#include "SDL.h"
+#include "tier1/convar.h"
+
+// Built-in panels report 0 Hz through the CGDisplayMode APIs.
+static int GLMDisplayRefreshHz( CGDirectDisplayID cgid, double flReportedHz )
+{
+	if ( flReportedHz > 0.0 )
+		return (int)( flReportedHz + 0.5 );
+
+	int nHz = 60;
+	@autoreleasepool
+	{
+		for ( NSScreen *screen in [NSScreen screens] )
+		{
+			NSNumber *screenNumber = [[screen deviceDescription] objectForKey:@"NSScreenNumber"];
+			if ( screenNumber && (CGDirectDisplayID)[screenNumber unsignedIntValue] == cgid )
+			{
+				if ( @available( macOS 12.0, * ) )
+				{
+					if ( [screen maximumFramesPerSecond] > 0 )
+						nHz = (int)[screen maximumFramesPerSecond];
+				}
+				break;
+			}
+		}
+	}
+	return nHz;
+}
+
+// The engine only queries fake adapter 0, which sorts to the main display. Swap it with the
+// display picked for fullscreen (sdl_displayindex) so its modes and refresh rate are used.
+static int GLMRemapDisplayIndex( CUtlVector< GLMDisplayInfo* > *pDisplays, int displayIndex )
+{
+	if ( !pDisplays || pDisplays->Count() < 2 || displayIndex < 0 || displayIndex >= pDisplays->Count() )
+		return displayIndex;
+
+	ConVarRef sdl_displayindex( "sdl_displayindex", true );
+	if ( !sdl_displayindex.IsValid() )
+		return displayIndex;
+
+	SDL_Rect rect;
+	if ( SDL_GetDisplayBounds( sdl_displayindex.GetInt(), &rect ) != 0 )
+		return displayIndex;
+
+	int nSelected = -1;
+	FOR_EACH_VEC( *pDisplays, i )
+	{
+		CGRect bounds = CGDisplayBounds( (*pDisplays)[i]->m_info.m_cgDisplayID );
+		if ( (int)bounds.origin.x == rect.x && (int)bounds.origin.y == rect.y )
+		{
+			nSelected = i;
+			break;
+		}
+	}
+
+	if ( nSelected <= 0 )
+		return displayIndex;
+	if ( displayIndex == 0 )
+		return nSelected;
+	if ( displayIndex == nSelected )
+		return 0;
+	return displayIndex;
+}
+#endif
+
 int		GLMDisplayDB::GetDisplayCount( int rendererIndex )
 {
 	if (rendererIndex >= GetRendererCount())
@@ -1317,6 +1530,10 @@ bool	GLMDisplayDB::GetDisplayInfo( int rendererIndex, int displayIndex, GLMDispl
 	
 	if (displayIndex >= GetDisplayCount(rendererIndex))
 		return true; // fail
+
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	displayIndex = GLMRemapDisplayIndex( (*m_renderers)[rendererIndex]->m_displays, displayIndex );
+#endif
 	
 	GLMDisplayInfo *displayInfo = (*(*m_renderers)[rendererIndex]->m_displays)[displayIndex];
 	*infoOut = displayInfo->m_info;
@@ -1331,6 +1548,10 @@ int		GLMDisplayDB::GetModeCount( int rendererIndex, int displayIndex )
 	
 	if (displayIndex >= GetDisplayCount(rendererIndex))
 		return 0; // fail
+
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	displayIndex = GLMRemapDisplayIndex( (*m_renderers)[rendererIndex]->m_displays, displayIndex );
+#endif
 		
 	GLMDisplayInfo *displayInfo = (*(*m_renderers)[rendererIndex]->m_displays)[displayIndex];
 
@@ -1349,6 +1570,10 @@ bool	GLMDisplayDB::GetModeInfo( int rendererIndex, int displayIndex, int modeInd
 	
 	if (modeIndex >= GetModeCount(rendererIndex,displayIndex))
 		return true; // fail
+
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	displayIndex = GLMRemapDisplayIndex( (*m_renderers)[rendererIndex]->m_displays, displayIndex );
+#endif
 	
 	if (modeIndex>=0)
 	{
@@ -1362,6 +1587,19 @@ bool	GLMDisplayDB::GetModeInfo( int rendererIndex, int displayIndex, int modeInd
 		GLMRendererInfo		*rendInfo = (*m_renderers)[ rendererIndex ];
 		GLMDisplayInfo		*dispinfo = (*rendInfo ->m_displays)[displayIndex];	
 		CGDirectDisplayID	cgid = dispinfo->m_info.m_cgDisplayID;
+
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+		// Desktop mode in points, matching SDL's display bounds and the mode list.
+		CGDisplayModeRef curMode = CGDisplayCopyDisplayMode( cgid );
+		if ( curMode )
+		{
+			infoOut->m_modePixelWidth = (uint)CGDisplayModeGetWidth( curMode );
+			infoOut->m_modePixelHeight = (uint)CGDisplayModeGetHeight( curMode );
+			infoOut->m_modeRefreshHz = GLMDisplayRefreshHz( cgid, CGDisplayModeGetRefreshRate( curMode ) );
+			CGDisplayModeRelease( curMode );
+			return false;
+		}
+#endif
 		
 		CFDictionaryRef		curModeDict = CGDisplayCurrentMode( cgid );
 		CFNumberRef			number;
@@ -1425,6 +1663,8 @@ bool	GLMDisplayDB::GetModeInfo( int rendererIndex, int displayIndex, int modeInd
 }
 
 
+#endif // TOGL_OSX
+
 void	GLMDisplayDB::Dump( void )
 {
 	GLMPRINTF(("\n GLMDisplayDB @ %08x ",this ));
@@ -1434,6 +1674,8 @@ void	GLMDisplayDB::Dump( void )
 		(*m_renderers)[i]->Dump(i);
 	}
 }
+
+#ifndef TOGL_OSX
 
 //===============================================================================
 
@@ -1500,6 +1742,56 @@ void	GLMDisplayInfo::PopulateModes( void )
 {
 	Assert( !m_modes );
 	m_modes = new CUtlVector< GLMDisplayMode* >;
+
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	// Point sizes, as SDL's fullscreen-desktop window and display bounds use them; the duplicate
+	// low-resolution modes include the panel's native 1x size.
+	const void *optionKeys[] = { kCGDisplayShowDuplicateLowResolutionModes };
+	const void *optionValues[] = { kCFBooleanTrue };
+	CFDictionaryRef options = CFDictionaryCreate( NULL, optionKeys, optionValues, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks );
+	CFArrayRef allModes = CGDisplayCopyAllDisplayModes( m_info.m_cgDisplayID, options );
+	if ( options )
+	{
+		CFRelease( options );
+	}
+
+	if ( allModes )
+	{
+		for ( CFIndex i = 0; i < CFArrayGetCount( allModes ); i++ )
+		{
+			CGDisplayModeRef mode = (CGDisplayModeRef)CFArrayGetValueAtIndex( allModes, i );
+			if ( !CGDisplayModeIsUsableForDesktopGUI( mode ) )
+				continue;
+
+			uint modeWidth = (uint)CGDisplayModeGetWidth( mode );
+			uint modeHeight = (uint)CGDisplayModeGetHeight( mode );
+			if ( ( modeHeight < 384 ) || ( modeWidth < 512 ) )
+				continue;
+
+			uint refreshrate = (uint)GLMDisplayRefreshHz( m_info.m_cgDisplayID, CGDisplayModeGetRefreshRate( mode ) );
+
+			bool bDuplicate = false;
+			FOR_EACH_VEC( *m_modes, j )
+			{
+				const GLMDisplayModeInfoFields &existing = (*m_modes)[j]->m_info;
+				if ( existing.m_modePixelWidth == modeWidth && existing.m_modePixelHeight == modeHeight && existing.m_modeRefreshHz == refreshrate )
+				{
+					bDuplicate = true;
+					break;
+				}
+			}
+
+			if ( !bDuplicate )
+			{
+				m_modes->AddToTail( new GLMDisplayMode( modeWidth, modeHeight, refreshrate ) );
+			}
+		}
+		CFRelease( allModes );
+	}
+
+	m_modes->Sort( DisplayModeSortFunction );
+	return;
+#endif
 	
 	CFArrayRef		modeList;
 //	CGDisplayErr	cgderr;
@@ -1581,3 +1873,5 @@ void	GLMDisplayInfo::Dump( int which )
 		(*m_modes)[i]->Dump(i);
 	}
 }
+
+#endif // !TOGL_OSX

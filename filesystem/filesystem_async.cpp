@@ -488,7 +488,7 @@ public:
 	{
 		if ( m_pData && m_bFreeMemory )
 		{
-			delete[] (char*)m_pData;
+			free( (void*) m_pData );
 		}
 	}
 
@@ -669,6 +669,7 @@ void CBaseFileSystem::InitAsync()
 		ThreadPoolStartParams_t params;
 		params.iThreadPriority = 0;
 		params.bIOThreads = true;
+		params.nThreadsMax = 4; // Limit count of IO threads to a maximum of 4.
 		if ( IsX360() )
 		{
 			// override defaults
@@ -678,13 +679,14 @@ void CBaseFileSystem::InitAsync()
 			params.bUseAffinityTable = true;
 			params.iAffinityTable[0] = XBOX_PROCESSOR_3;
 		}
-		else
+		else if( IsPC() )
 		{
-			params.nThreadsMax = MIN(params.nThreads, 4); // Limit count of IO threads to a maximum of 4.
-			params.nStackSize = 256*1024;
+			// override defaults
+			// maximum # of async I/O thread on PC is 2
+			params.nThreads = 1;
 		}
 
-		if ( !m_pThreadPool->Start( params, "IOJob" ) )
+		if ( !m_pThreadPool->Start( params ) )
 		{
 			SafeRelease( m_pThreadPool );
 		}
@@ -1011,6 +1013,9 @@ FSAsyncStatus_t CBaseFileSystem::AsyncAppendFile(const char *pAppendToFileName, 
 CThreadMutex g_AsyncFinishMutex;
 void CBaseFileSystem::AsyncFinishAll( int iToPriority )
 {
+	if ( m_nNoFinishAllOnSearchPaths )
+		return;
+
 	if ( m_pThreadPool)
 	{
 		AUTO_LOCK( g_AsyncFinishMutex );

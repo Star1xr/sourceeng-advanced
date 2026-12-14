@@ -66,6 +66,10 @@
 static ConVar cl_SetupAllBones( "cl_SetupAllBones", "0" );
 ConVar r_sequence_debug( "r_sequence_debug", "" );
 
+CLIENTEFFECT_REGISTER_BEGIN( PrecacheBaseAnimating )
+CLIENTEFFECT_MATERIAL( "sprites/fire" )
+CLIENTEFFECT_REGISTER_END()
+
 // If an NPC is moving faster than this, he should play the running footstep sound
 const float RUN_SPEED_ESTIMATE_SQR = 150.0f * 150.0f;
 
@@ -298,6 +302,20 @@ C_ClientRagdoll::C_ClientRagdoll( bool bRestoring )
 
 void C_ClientRagdoll::OnSave( void )
 {
+	C_EntityFlame *pFireChild = dynamic_cast<C_EntityFlame *>( GetEffectEntity() );
+
+	if ( pFireChild == NULL )
+		return;
+
+	for ( int i = 0; i < NUM_HITBOX_FIRES; i++ )
+	{
+		if ( pFireChild->m_pFireSmoke[i] != NULL )
+		{
+			m_flScaleEnd[i] = pFireChild->m_pFireSmoke[i]->m_flScaleEnd;
+			m_flScaleTimeStart[i] = pFireChild->m_pFireSmoke[i]->m_flScaleTimeStart;
+			m_flScaleTimeEnd[i] = pFireChild->m_pFireSmoke[i]->m_flScaleTimeEnd;
+		}
+	}
 }
 
 void C_ClientRagdoll::OnRestore( void )
@@ -677,7 +695,6 @@ C_BaseAnimating::C_BaseAnimating() :
 	m_pRagdoll		= NULL;
 	m_builtRagdoll = false;
 	m_hitboxBoneCacheHandle = 0;
-	m_nHitboxSet = 0;
 
 	int i;
 	for ( i = 0; i < ARRAYSIZE( m_flEncodedController ); i++ )
@@ -696,8 +713,6 @@ C_BaseAnimating::C_BaseAnimating() :
 
 	m_bStoreRagdollInfo = false;
 	m_pRagdollInfo = NULL;
-	m_pJiggleBones = NULL;
-	m_pBoneMergeCache = NULL;
 
 	m_flPlaybackRate = 1.0f;
 
@@ -961,7 +976,7 @@ void C_BaseAnimating::UnlockStudioHdr()
 			// Immediate-mode rendering, can unlock immediately
 			if ( pStudioHdr->GetVirtualModel() )
 			{
-				MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( m_pStudioHdr->GetRenderHdr()->VirtualModel() );
+				MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 				mdlcache->UnlockStudioHdr( hVirtualModel );
 			}
 			mdlcache->UnlockStudioHdr( m_hStudioHdr );
@@ -1766,7 +1781,7 @@ void C_BaseAnimating::MaintainSequenceTransitions( IBoneSetup &boneSetup, float 
 	if ( !boneSetup.GetStudioHdr() )
 		return;
 
-	if ( prediction->InPrediction() )
+	if ( prediction->InPrediction() || m_lifeState == LIFE_DYING )
 	{
 		m_nPrevNewSequenceParity = m_nNewSequenceParity;
 		return;

@@ -72,7 +72,6 @@
 #include "replay_internal.h"
 #endif
 
-#include "language.h"
 #include "igame.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -97,7 +96,12 @@ extern ConVar rcon_password;
 extern ConVar host_framerate;
 extern ConVar cl_clanid;
 
-ConVar sv_unlockedchapters( "sv_unlockedchapters", "1", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX, "Highest unlocked game chapter." );
+ConVar sv_unlockedchapters( "sv_unlockedchapters", "1", FCVAR_ARCHIVE, "Highest unlocked game chapter." );
+ConVar hl2_random_chapter_index( "hl2_random_chapter_index", "-1", 0 );
+ConVar hl2_expansion( "hl2_expansion", "", FCVAR_ARCHIVE );
+ConVar sv_unlockedchapters_hl2( "sv_unlockedchapters_hl2", "1", FCVAR_ARCHIVE );
+ConVar sv_unlockedchapters_episodic( "sv_unlockedchapters_episodic", "1", FCVAR_ARCHIVE );
+ConVar sv_unlockedchapters_ep2( "sv_unlockedchapters_ep2", "1", FCVAR_ARCHIVE );
 
 static ConVar tv_nochat	( "tv_nochat", "0", FCVAR_ARCHIVE | FCVAR_USERINFO, "Don't receive chat messages from other SourceTV spectators" );
 static ConVar cl_LocalNetworkBackdoor( "cl_localnetworkbackdoor", "1", 0, "Enable network optimizations for single player games." );
@@ -108,8 +112,6 @@ static ConVar cl_playback_screenshots( "cl_playback_screenshots", "0", 0, "Allow
 static ConVar cl_block_usercommand( "cl_block_usercommand", "0", FCVAR_CHEAT, "Force client to not send usercommand (for debugging)." );
 #endif // STAGING_ONLY || _DEBUG
 
-ConVar dev_loadtime_map_start( "dev_loadtime_map_start", "0.0", FCVAR_HIDDEN);
-ConVar dev_loadtime_map_elapsed( "dev_loadtime_map_elapsed", "0.0", FCVAR_HIDDEN );
 
 MovieInfo_t cl_movieinfo;
 
@@ -164,33 +166,7 @@ struct ResourceLocker
 	MaterialLock_t	m_MatLock;
 };
 
-// Reloads a list of files if they are still loaded
-void CL_ReloadFilesInList( IFileList *pFilesToReload )
-{
-	if ( !pFilesToReload )
-	{
-		return;
-	}
-
-	ResourceLocker crashPreventer;
-
-	// Handle materials..
-	materials->ReloadFilesInList( pFilesToReload );
-
-	// Handle models.. NOTE: this MUST come after materials->ReloadFilesInList because the
-	// models need to know which materials got flushed.
-	modelloader->ReloadFilesInList( pFilesToReload );
-
-	S_ReloadFilesInList( pFilesToReload );
-
-	// Let the client at it (for particles)
-	if ( g_ClientDLL )
-	{
-		g_ClientDLL->ReloadFilesInList( pFilesToReload );
-	}
-}
-
-void CL_HandlePureServerWhitelist( CPureServerWhitelist *pWhitelist, /* out */ IFileList *&pFilesToReload )
+void CL_HandlePureServerWhitelist( CPureServerWhitelist *pWhitelist )
 {
 	// Free the old whitelist and get the new one.
 	if ( cl.m_pPureServerWhitelist )
@@ -200,7 +176,29 @@ void CL_HandlePureServerWhitelist( CPureServerWhitelist *pWhitelist, /* out */ I
 	if ( cl.m_pPureServerWhitelist )
 		cl.m_pPureServerWhitelist->AddRef();
 
+	IFileList *pFilesToReload = NULL;
 	g_pFileSystem->RegisterFileWhitelist( pWhitelist, &pFilesToReload );
+	if ( pFilesToReload )
+	{
+		ResourceLocker crashPreventer;
+
+		// Handle materials..
+		materials->ReloadFilesInList( pFilesToReload );
+
+		// Handle models.. NOTE: this MUST come after materials->ReloadFilesInList because the
+		// models need to know which materials got flushed.
+		modelloader->ReloadFilesInList( pFilesToReload );
+
+		S_ReloadFilesInList( pFilesToReload );
+
+		// Let the client at it (for particles)
+		if ( g_ClientDLL )
+		{
+			g_ClientDLL->ReloadFilesInList( pFilesToReload );
+		}
+
+		pFilesToReload->Release();
+	}
 
 	// Now that we've flushed any files that shouldn't have been on disk, we should have a CRC
 	// set that we can check with the server.
@@ -308,14 +306,14 @@ void CL_InitHL2DemoFlag()
 	static bool initialized = false;
 	if ( !initialized )
 	{
-		if ( Steam3Client().SteamApps() && !Q_stricmp( COM_GetModDirectory(), "hl2" ) )
+		if ( SteamApps() && !Q_stricmp( COM_GetModDirectory(), "hl2" ) )
 		{
 			initialized = true;
 
 			// if user didn't buy HL2 yet, this must be the free demo
 			if ( VCRGetMode() != VCR_Playback )
 			{
-				s_bIsHL2Demo = !Steam3Client().SteamApps()->BIsSubscribedApp( GetAppSteamAppId( k_App_HL2 ) );
+				s_bIsHL2Demo = !SteamApps()->BIsSubscribedApp( GetAppSteamAppId( k_App_HL2 ) );
 			}
 #if !defined( NO_VCR )
 			VCRGenericValue( "e", &s_bIsHL2Demo, sizeof( s_bIsHL2Demo ) );
@@ -348,14 +346,14 @@ void CL_InitPortalDemoFlag()
 	static bool initialized = false;
 	if ( !initialized )
 	{
-		if ( Steam3Client().SteamApps() && !Q_stricmp( COM_GetModDirectory(), "portal" ) )
+		if ( SteamApps() && !Q_stricmp( COM_GetModDirectory(), "portal" ) )
 		{
 			initialized = true;
 		
 			// if user didn't buy Portal yet, this must be the free demo
 			if ( VCRGetMode() != VCR_Playback )
 			{
-				s_bIsPortalDemo = !Steam3Client().SteamApps()->BIsSubscribedApp( GetAppSteamAppId( k_App_PORTAL ) );
+				s_bIsPortalDemo = !SteamApps()->BIsSubscribedApp( GetAppSteamAppId( k_App_PORTAL ) );
 			}
 				
 #if !defined( NO_VCR )
@@ -581,9 +579,7 @@ void CL_ReadPackets ( bool bFinalTick )
 void CL_ClearState ( void )
 {
 	// clear out the current whitelist
-	IFileList *pFilesToReload = NULL;
-	CL_HandlePureServerWhitelist( NULL, pFilesToReload );
-	CL_ReloadFilesInList( pFilesToReload );
+	CL_HandlePureServerWhitelist( NULL );
 
 	CL_ResetEntityBits();
 
@@ -626,7 +622,6 @@ void CL_ClearState ( void )
 	Host_FreeStateAndWorld( false );
 	Host_FreeToLowMark( false );
 
-	PhonemeMP3Shutdown();
 
 	// Wipe the remainder of the structure.
 	cl.Clear();
@@ -863,9 +858,6 @@ void CL_Connect( const char *address, const char *pszSourceTag )
 		cl.Disconnect( "Connecting to local host", false );
 	}
 
-	// This happens as part of the load process anyway, but on slower systems it causes the server to timeout the
-	// connection.  Use the opportunity to flush anything before starting a new connection.
-	UpdateMaterialSystemConfig();
 
 	cl.Connect( address, pszSourceTag );
 
@@ -893,32 +885,9 @@ CON_COMMAND_F( connect, "Connect to specified server.", FCVAR_DONTRECORD )
 	{
 		ConMsg( "Usage:  connect <server>\n" );
 	}
-	vecArgs.PurgeAndDeleteElementsArray();
-}
-
-CON_COMMAND_F( redirect, "Redirect client to specified server.", FCVAR_DONTRECORD | FCVAR_SERVER_CAN_EXECUTE )
-{
-	if ( !CBaseClientState::ConnectMethodAllowsRedirects() )
-	{
-		ConMsg( "redirect: Current connection method does not allow silent redirects.\n");
-		return;
-	}
-
-	// Default command processing considers ':' a command separator,
-	// and we donly want spaces to count.  So we'll need to re-split the arg string
-	CUtlVector<char*> vecArgs;
-	V_SplitString( args.ArgS(), " ", vecArgs );
-
-	if ( vecArgs.Count() == 1  )
-	{
-		CL_Connect( vecArgs[0], "redirect" );
-	}
-	else
-	{
-		ConMsg( "Usage:  redirect <server>\n" );
-	}
 	vecArgs.PurgeAndDeleteElements();
 }
+
 
 //-----------------------------------------------------------------------------
 // Takes the map name, strips path and extension
@@ -964,14 +933,14 @@ CPureServerWhitelist* CL_LoadWhitelist( INetworkStringTable *pTable, const char 
 }
 
 
-void CL_CheckForPureServerWhitelist( /* out */ IFileList *&pFilesToReload )
+void CL_CheckForPureServerWhitelist()
 {
 #ifdef DISABLE_PURE_SERVER_STUFF
 	return;
 #endif
 
 	// Don't do sv_pure stuff in SP games or HLTV/replay
-	if ( cl.m_nMaxClients <= 1 || cl.ishltv || demoplayer->IsPlayingBack()
+	if ( cl.m_nMaxClients <= 1 || cl.ishltv
 #ifdef REPLAY_ENABLED
 		|| cl.isreplay
 #endif // ifdef REPLAY_ENABLED
@@ -983,7 +952,7 @@ void CL_CheckForPureServerWhitelist( /* out */ IFileList *&pFilesToReload )
 		pWhitelist = CL_LoadWhitelist( cl.m_pServerStartupTable, "PureServerWhitelist" );
 		
 	PrintSvPureWhitelistClassification( pWhitelist );
-	CL_HandlePureServerWhitelist( pWhitelist, pFilesToReload );
+	CL_HandlePureServerWhitelist( pWhitelist );
 	if ( pWhitelist )
 	{
 		pWhitelist->Release();
@@ -1062,12 +1031,6 @@ void CL_FullyConnected( void )
 
 	// We initialize this list before the load, but don't perform reloads until after flushes have happened to avoid
 	// unnecessary reloads of items that wont be used on this map.
-	if ( cl.m_pPendingPureFileReloads )
-	{
-		CL_ReloadFilesInList( cl.m_pPendingPureFileReloads );
-		cl.m_pPendingPureFileReloads->Release();
-		cl.m_pPendingPureFileReloads = NULL;
-	}
 
 	// ***************************************************************
 	// NO MORE PRELOAD DATA AVAILABLE PAST THIS POINT!!!
@@ -1139,9 +1102,9 @@ void CL_FullyConnected( void )
 			{
 				numIterations = 1;
 			}
-			char cmd[1024] = { 0 };
-			V_snprintf( cmd, sizeof( cmd ), "buildcubemaps %u\nquit\n", numIterations );
-			Cbuf_AddText( cmd );
+			extern void R_BuildCubemapSamples( int numIterations );
+			R_BuildCubemapSamples( numIterations );
+			Cbuf_AddText( "quit\n" );
 		}
 		else if( CommandLine()->FindParm( "-navanalyze" ) )
 		{
@@ -1212,15 +1175,6 @@ void CL_FullyConnected( void )
 
 	COM_TimestampedLog( "*** Map Load Complete" );
 
-	float map_loadtime_start = dev_loadtime_map_start.GetFloat();
-	if (map_loadtime_start > 0.0)
-	{
-		float elapsed = Plat_FloatTime() - map_loadtime_start;
-		dev_loadtime_map_elapsed.SetValue( elapsed );
-
-		// Clear this for next time so we know we did.
-		dev_loadtime_map_start.SetValue( 0.0f );
-	}
 }
 
 
@@ -2335,18 +2289,26 @@ bool CL_ShouldLoadBackgroundLevel( const CCommand &args )
 		{
 			// Adrian: Have to do this so the menu shows up if we ever call this while in a level.
 			Host_Disconnect( true );
-			// pc can't get into background maps fast enough, so just show main menu
-			return false;
+			return true;
 		}
 
 		if ( !Q_stricmp( args[1], "playendgamevid" ) )
 		{
 			// Bail back to the menu and play the end game video.
+			Host_Disconnect( true );
 			CommandLine()->AppendParm( "-endgamevid", NULL ); 
 			CommandLine()->RemoveParm( "-recapvid" );
 			game->PlayStartupVideos();
 			CommandLine()->RemoveParm( "-endgamevid" );
-			cl.Disconnect( "Finished playing end game videos", true );
+
+			// then go back to the background map
+			extern void CL_GetBackgroundLevelName( char *pszBackgroundName, int bufSize, bool bMapName );
+			char szBackgroundName[_MAX_PATH];
+			CL_GetBackgroundLevelName( szBackgroundName, sizeof( szBackgroundName ), true );
+			char szCommand[_MAX_PATH];
+			V_snprintf( szCommand, sizeof( szCommand ), "map_background %s\n", szBackgroundName );
+			Cbuf_AddText( szCommand );
+			Cbuf_Execute();
 			return false;
 		}
 
@@ -2364,11 +2326,7 @@ bool CL_ShouldLoadBackgroundLevel( const CCommand &args )
 	if (CommandLine()->CheckParm("-forcestartupmenu"))
 		return true;
 
-	// don't load the map in developer or console mode
-	if ( developer.GetInt() || 
-		CommandLine()->CheckParm("-console") || 
-		CommandLine()->CheckParm("-dev") ||
-		CommandLine()->CheckParm("-nobackgroundlevel") )
+	if ( CommandLine()->CheckParm("-nobackground") )
 		return false;
 
 	// don't load the map if we're going straight into a level
@@ -2378,28 +2336,21 @@ bool CL_ShouldLoadBackgroundLevel( const CCommand &args )
 		CommandLine()->CheckParm("+timedemo") ||
 		CommandLine()->CheckParm("+timedemoquit") ||
 		CommandLine()->CheckParm("+load") ||
-		CommandLine()->CheckParm("-makereslists"))
+		CommandLine()->CheckParm("-makereslists") ||
+		CommandLine()->CheckParm("+snd_buildcache"))
 		return false;
-
-#ifdef _X360
-	// check if we are accepting an invite
-	if ( XboxLaunch()->GetLaunchFlags() & LF_INVITERESTART )
-		return false;
-#endif
 
 	// nothing else is going on, so load the startup level
-
 	return true;
 }
 
 #define DEFAULT_BACKGROUND_NAME	"background01"
 
-int g_iRandomChapterIndex = -1;
 
 int CL_GetBackgroundLevelIndex( int nNumChapters )
 {
-	if ( g_iRandomChapterIndex != -1 )
-		return g_iRandomChapterIndex;
+	if ( hl2_random_chapter_index.GetInt() != -1 )
+		return hl2_random_chapter_index.GetInt();
 
 	int iChapterIndex = sv_unlockedchapters.GetInt();
 	if ( iChapterIndex <= 0 )
@@ -2408,10 +2359,24 @@ int CL_GetBackgroundLevelIndex( int nNumChapters )
 		iChapterIndex = 1;
 	}
 
-	if ( sv_unlockedchapters.GetInt() >= ( nNumChapters-1 ) )
+	// each expansion keeps its own unlocked chapter count
+	ConVarRef expansion( "hl2_expansion" );
+	if ( expansion.IsValid() && V_strlen( expansion.GetString() ) > 0 )
+	{
+		char szUnlockedChapters[128];
+		V_snprintf( szUnlockedChapters, sizeof( szUnlockedChapters ), "sv_unlockedchapters_%s", expansion.GetString() );
+		ConVarRef unlockedChapters( szUnlockedChapters );
+		if ( unlockedChapters.IsValid() )
+		{
+			iChapterIndex = unlockedChapters.GetInt();
+		}
+	}
+
+	if ( iChapterIndex >= ( nNumChapters-1 ) )
 	{
 		RandomSeed( Plat_MSTime() );
-		g_iRandomChapterIndex = iChapterIndex = RandomInt( 1, nNumChapters );
+		iChapterIndex = RandomInt( 1, nNumChapters );
+		hl2_random_chapter_index.SetValue( iChapterIndex );
 	}
 
 	return iChapterIndex;
@@ -2739,31 +2704,16 @@ static ConCommand startupmenu( "startupmenu", &CL_CheckToDisplayStartupMenus, "O
 ConVar cl_language( "cl_language", "english", FCVAR_USERINFO, "Language (from HKCU\\Software\\Valve\\Steam\\Language)" );
 void CL_InitLanguageCvar()
 {
-	Msg("CL_InitLanguageCvar\n");
-	if ( Steam3Client().SteamApps() )
+	if ( CommandLine()->CheckParm( "-language" ) )
 	{
-		cl_language.SetValue( Steam3Client().SteamApps()->GetCurrentGameLanguage() );
+		cl_language.SetValue( CommandLine()->ParmValue( "-language", "english" ) );
+	}
+	else if ( SteamUtils() )
+	{
+		cl_language.SetValue( SteamUtils()->GetSteamUILanguage() );
 	}
 	else
 	{
-		char *szLang = getenv("LANG");
-
-		if ( CommandLine()->CheckParm( "-language" ) )
-		{
-			cl_language.SetValue( CommandLine()->ParmValue( "-language", "english") );
-			return;
-		}
-		else if( szLang )
-		{
-			ELanguage lang = PchLanguageICUCodeToELanguage(szLang, k_Lang_English);
-			const char *szShortLang = GetLanguageShortName(lang);
-			if( Q_strncmp(szShortLang, "none", 4) != 0 )
-			{
-				cl_language.SetValue( szShortLang );
-				return;
-			}
-		}
-
 		cl_language.SetValue( "english" );
 	}
 }
@@ -2773,10 +2723,10 @@ ConVar cl_cloud_settings( "cl_cloud_settings", "1", FCVAR_HIDDEN, "Cloud enabled
 void CL_ChangeCloudSettingsCvar( IConVar *var, const char *pOldValue, float flOldValue )
 {
 	// !! bug do i need to do something linux-wise here.
-	if ( IsPC() && Steam3Client().SteamRemoteStorage() )
+	if ( IsPC() && SteamRemoteStorage() )
 	{
 		ConVarRef ref( var->GetName() );
-		Steam3Client().SteamRemoteStorage()->SetCloudEnabledForApp( ref.GetBool() );
+		SteamRemoteStorage()->SetCloudEnabledForApp( ref.GetBool() );
 		if ( cl_cloud_settings.GetInt() == STEAMREMOTESTORAGE_CLOUD_ON && flOldValue == STEAMREMOTESTORAGE_CLOUD_OFF )
 		{
 			// If we were just turned on, get our configuration from remote storage.
@@ -2789,10 +2739,10 @@ void CL_ChangeCloudSettingsCvar( IConVar *var, const char *pOldValue, float flOl
 
 void CL_InitCloudSettingsCvar()
 {
-	if ( IsPC()	&& Steam3Client().SteamRemoteStorage() )
+	if ( IsPC()	&& SteamRemoteStorage() )
 	{
 		int iCloudSettings = STEAMREMOTESTORAGE_CLOUD_OFF;
-		if ( Steam3Client().SteamRemoteStorage()->IsCloudEnabledForApp() )
+		if ( SteamRemoteStorage()->IsCloudEnabledForApp() )
 			iCloudSettings = STEAMREMOTESTORAGE_CLOUD_ON;
 		
 		cl_cloud_settings.SetValue( iCloudSettings );
@@ -2934,7 +2884,8 @@ CON_COMMAND_F( setinfo, "Adds a new user info value", FCVAR_CLIENTCMD_CAN_EXECUT
 	else
 	{
 		// cvar not found, create it now
-		char *pszString = V_strdup( name );
+		char *pszString = new char[ Q_strlen( name ) + 1 ];
+		Q_strcpy( pszString, name );
 
 		pCommand = new ConVar( pszString, "", FCVAR_USERINFO, "Custom user info value" );
 	}

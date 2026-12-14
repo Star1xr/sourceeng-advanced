@@ -2743,7 +2743,7 @@ void RVA_ConstructDelays( float *rgd, float *rgf, int m, int *D, int *a, int *b,
 		// D[i] = MSEC_TO_SAMPS(d + ((i/3) * RVA_MIN_SEPARATION));		// (i/3) counts 0,0,0 1,1,1 2,2,2 ... separate all reverbs by 5ms
 
 		// feedback - due to wall/floor/ceiling reflectivity
-		a[i] = (int) min (0.999 * PMAX, (double)PMAX * r);
+		a[i] = (int) min (0.999 * PMAX, PMAX * r);
 
 		if (bpredelay)
 			a[i] = -a[i];		// flag delay as predelay
@@ -2882,13 +2882,13 @@ rva_t * RVA_Params ( prc_t *pprc )
 			{
 				// set feedback for smallest delay
 
-				a[i] = (int) min (0.999 * PMAX, (double)PMAX * feedback );
+				a[i] = (int) min (0.999 * PMAX, PMAX * feedback );
 			}
 			else
 			{
 				// adjust feedback down for larger delays so that decay time is constant
 
-				a[i] = (int) min (0.999 * PMAX, (double)PMAX * DLY_NormalizeFeedback( D[0], feedback, D[i] ) );
+				a[i] = (int) min (0.999 * PMAX, PMAX * DLY_NormalizeFeedback( D[0], feedback, D[i] ) );
 			}
 			
 			b[i] = (int) ((float)(gain * PMAX) / (float)m);
@@ -8345,6 +8345,8 @@ inline void DSP_Process5To1(dsp_t *pdsp, portable_samplepair_t *pbfront, portabl
 
 // Helper: called only from DSP_Process
 // DSP_Process quad + center in to quad + center out
+
+void _bm_dead_snd_dsp_0() {}
 
 inline void DSP_Process5To5(dsp_t *pdsp, portable_samplepair_t *pbfront, portable_samplepair_t *pbrear, portable_samplepair_t *pbcenter, int sampleCount, bool bcrossfading )
 {

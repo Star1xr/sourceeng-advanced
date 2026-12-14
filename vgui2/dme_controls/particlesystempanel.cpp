@@ -172,7 +172,7 @@ void CParticleSystemPanel::OnTick()
 
 	if ( !bIsInvalid )
 	{
-		m_pParticleSystem->Simulate( flDt, false );
+		m_pParticleSystem->Simulate( flDt );
 	}
 
 	if ( m_pParticleSystem->IsFinished() || bIsInvalid )

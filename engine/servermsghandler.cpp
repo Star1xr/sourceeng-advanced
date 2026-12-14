@@ -119,7 +119,7 @@ void CClientState::ConnectionCrashed( const char * reason )
 
 		COM_ExplainDisconnection( true, "Disconnect: %s.\n", reason );
 		SCR_EndLoadingPlaque();
-		Host_EndGame ( true, "%s", reason );
+		Host_EndGame ( true, reason );
 	}
 }
 
@@ -308,7 +308,7 @@ bool CClientState::ProcessTick( NET_Tick *msg )
 
 bool CClientState::ProcessStringCmd( NET_StringCmd *msg )
 {
-	return CBaseClientState::ProcessStringCmd( msg );
+	return InternalProcessStringCmd( msg, ishltv );
 }
 
 
@@ -455,13 +455,6 @@ bool CClientState::ProcessSetPause( SVC_SetPause *msg )
 	return true;
 }
 
-bool CClientState::ProcessSetPauseTimed( SVC_SetPauseTimed *msg )
-{
-	CBaseClientState::ProcessSetPauseTimed( msg );
-
-	return true;
-}
-
 bool CClientState::ProcessVoiceInit( SVC_VoiceInit *msg )
 {
 #if !defined( NO_VOICE )//#ifndef _XBOX
@@ -471,7 +464,7 @@ bool CClientState::ProcessVoiceInit( SVC_VoiceInit *msg )
 	}
 	else
 	{
-		Voice_Init( msg->m_szVoiceCodec, msg->m_nSampleRate );
+		Voice_Init( msg->m_szVoiceCodec );
 	}
 #endif
 	return true;
@@ -831,6 +824,8 @@ bool CClientState::ProcessEntityMessage(SVC_EntityMessage *msg)
 
 bool CClientState::ProcessPacketEntities( SVC_PacketEntities *msg )
 {
+	CL_PreprocessEntities(); // setup client prediction
+
 	if ( !msg->m_bIsDelta )
 	{
 		// Delta too old or is initial message
@@ -852,9 +847,6 @@ bool CClientState::ProcessPacketEntities( SVC_PacketEntities *msg )
 			return true;
 		}
 
-		// Preprocessing primarily does client prediction. So if we're processing deltas--do it
-		// otherwise, we're about to be told exactly what the state of everything is--so skip it.
-		CL_PreprocessEntities(); // setup client prediction
 	}
 	
 	TRACE_PACKET(( "CL Receive (%d <-%d)\n", m_nCurrentSequence, msg->m_nDeltaFrom ));

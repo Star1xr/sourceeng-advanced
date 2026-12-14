@@ -608,8 +608,7 @@ bool DispInfo_LoadDisplacements( model_t *pWorld, bool bRestoring )
 	DispInfo_ReleaseMaterialSystemObjects( pWorld );
 	
 	// load the displacement info structures into temporary space
-	// using heap storage, because ddispinfo_t is large and MAX_MAP_DISPINFO
-	// is too big for a stack array (especially on Android).
+	// using temporary storage that is not the stack for compatibility with console stack
 	CUtlMemory< ddispinfo_t > m_DispInfoBuf( 0, MAX_MAP_DISPINFO );
 	ddispinfo_t *tempDisps = m_DispInfoBuf.Base();
 	ErrorIfNot( 

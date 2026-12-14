@@ -13,6 +13,7 @@
 #include "common.h"
 #include "quakedef.h"
 #include "vengineserver_impl.h"
+#include "modelloader.h"
 #include "tier1/strtools.h"
 #include "tier0/icommandline.h"
 #include <ctype.h>
@@ -160,9 +161,7 @@ bool BuildGeneralMapList( CUtlVector<maplist_map_t> *aMaps, bool bUseMapListFile
 		if ( CommandLine()->CheckParm( "+map", &pMapName ) && pMapName )
 		{
 			// ensure validity
-			char szMapFile[64] = { 0 };
-			V_snprintf( szMapFile, sizeof( szMapFile ), "maps/%s.bsp", pMapName );
-			if (g_pVEngineServer->IsMapValid( szMapFile ))
+			if (g_pVEngineServer->IsMapValid( pMapName ))
 			{
 				// add to list
 				maplist_map_t newMap;
@@ -200,9 +199,7 @@ bool BuildGeneralMapList( CUtlVector<maplist_map_t> *aMaps, bool bUseMapListFile
 				findfn = Sys_FindNext( NULL, 0  );
 
 				// ensure validity
-				char szMapFile[64] = { 0 };
-				V_snprintf( szMapFile, sizeof( szMapFile ), "maps/%s.bsp", sz );
-				if (!g_pVEngineServer->IsMapValid( szMapFile ))
+				if (!g_pVEngineServer->IsMapValid( sz ))
 					continue;
 
 				// add to list
@@ -245,9 +242,7 @@ bool BuildGeneralMapList( CUtlVector<maplist_map_t> *aMaps, bool bUseMapListFile
 							Q_strncpy(szMap, com_token, sizeof(szMap));
 
 							// ensure validity
-							char szMapFile[64] = { 0 };
-							V_snprintf( szMapFile, sizeof( szMapFile ), "maps/%s.bsp", szMap );
-							if (!g_pVEngineServer->IsMapValid( szMapFile ))
+							if (!g_pVEngineServer->IsMapValid( szMap ))
 								continue;
 
 							// Any more tokens on this line?

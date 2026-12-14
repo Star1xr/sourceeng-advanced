@@ -317,7 +317,7 @@ bool CMatchmaking::ProcessVoiceData( CLC_VoiceData *pVoice )
 {
 	char chReceived[4096];
 	DWORD dwLength = pVoice->m_nLength;
-	pVoice->m_DataIn.ReadBits( chReceived, dwLength );
+	pVoice->m_DataIn.ReadBitsClamped( chReceived, dwLength );
 
 	if ( m_Session.IsHost() )
 	{

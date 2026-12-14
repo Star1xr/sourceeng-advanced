@@ -73,8 +73,8 @@ itemFlags_t g_ItemFlags[8] =
 extern itemFlags_t g_ItemFlags[7];
 #endif
 
-
-static CUtlDict< FileWeaponInfo_t*, unsigned short > m_WeaponInfoDatabase;
+#define m_WeaponInfoDatabase NOV2024_ONLY( g_WeaponInfoDatabase ) OCT2024_ONLY( m_WeaponInfoDatabase )
+static CUtlDict< FileWeaponInfo_t*, unsigned short > m_WeaponInfoDatabase; NOV2024_ONLY( static CUtlString g_strModWeaponInfoCached; )
 
 #ifdef _DEBUG
 // used to track whether or not two weapons have been mistakenly assigned the wrong slot
@@ -122,12 +122,12 @@ static FileWeaponInfo_t gNullWeaponInfo;
 //-----------------------------------------------------------------------------
 FileWeaponInfo_t *GetFileWeaponInfoFromHandle( WEAPON_FILE_INFO_HANDLE handle )
 {
-	if ( handle < 0 || handle >= m_WeaponInfoDatabase.Count() )
+	if ( NOV2024_ONLY( !m_WeaponInfoDatabase.IsValidIndex( handle ) ) OCT2024_ONLY( handle < 0 || handle >= m_WeaponInfoDatabase.Count() ) )
 	{
 		return &gNullWeaponInfo;
 	}
 
-	if ( handle == m_WeaponInfoDatabase.InvalidIndex() )
+	if ( OCT2024_ONLY( handle == m_WeaponInfoDatabase.InvalidIndex() ) NOV2024_ONLY( false ) )
 	{
 		return &gNullWeaponInfo;
 	}
@@ -144,12 +144,14 @@ WEAPON_FILE_INFO_HANDLE GetInvalidWeaponInfoHandle( void )
 	return (WEAPON_FILE_INFO_HANDLE)m_WeaponInfoDatabase.InvalidIndex();
 }
 
-#if 0
+#ifdef HL2_ANNIVERSARY_NOV2024
 void ResetFileWeaponInfoDatabase( void )
 {
-	int c = m_WeaponInfoDatabase.Count(); 
-	for ( int i = 0; i < c; ++i )
+	for ( unsigned short i = m_WeaponInfoDatabase.First(); m_WeaponInfoDatabase.IsValidIndex( i ); i = m_WeaponInfoDatabase.Next( i ) )
 	{
+#ifdef CLIENT_DLL
+		gWR.UnloadWeaponSprites( i );
+#endif
 		delete m_WeaponInfoDatabase[ i ];
 	}
 	m_WeaponInfoDatabase.RemoveAll();
@@ -162,8 +164,22 @@ void ResetFileWeaponInfoDatabase( void )
 
 void PrecacheFileWeaponInfoDatabase( IFileSystem *filesystem, const unsigned char *pICEKey )
 {
+#ifdef HL2_ANNIVERSARY_NOV2024
+	char szExpansion[16];
+	bool bExpansion = g_pFullFileSystem->GetCurrentGameExpansionId( szExpansion, sizeof( szExpansion ) );
+	if ( bExpansion && V_strlen( szExpansion ) > 0 && V_stricmp( g_strModWeaponInfoCached.String(), szExpansion ) )
+	{
+		ResetFileWeaponInfoDatabase();
+	}
+#endif
 	if ( m_WeaponInfoDatabase.Count() )
 		return;
+#ifdef HL2_ANNIVERSARY_NOV2024
+	if ( bExpansion )
+	{
+		g_strModWeaponInfoCached = szExpansion;
+	}
+#endif
 
 	KeyValues *manifest = new KeyValues( "weaponscripts" );
 	if ( manifest->LoadFromFile( filesystem, "scripts/weapon_manifest.txt", "GAME" ) )
@@ -349,10 +365,6 @@ FileWeaponInfo_t::FileWeaponInfo_t()
 	m_bBuiltRightHanded = true;
 }
 
-#ifdef CLIENT_DLL
-extern ConVar hud_fastswitch;
-#endif
-
 void FileWeaponInfo_t::Parse( KeyValues *pKeyValuesData, const char *szWeaponName )
 {
 	// Okay, we tried at least once to look this up...
@@ -368,17 +380,8 @@ void FileWeaponInfo_t::Parse( KeyValues *pKeyValuesData, const char *szWeaponNam
 	Q_strncpy( szAnimationPrefix, pKeyValuesData->GetString( "anim_prefix" ), MAX_WEAPON_PREFIX );
 	iSlot = pKeyValuesData->GetInt( "bucket", 0 );
 	iPosition = pKeyValuesData->GetInt( "bucket_position", 0 );
-	
-	// Use the console (X360) buckets if hud_fastswitch is set to 2.
-#ifdef CLIENT_DLL
-	if ( hud_fastswitch.GetInt() == 2 )
-#else
-	if ( IsX360() )
-#endif
-	{
-		iSlot = pKeyValuesData->GetInt( "bucket_360", iSlot );
-		iPosition = pKeyValuesData->GetInt( "bucket_position_360", iPosition );
-	}
+	iSlotConsole = pKeyValuesData->GetInt( "bucket_360", iSlot );
+	iPositionConsole = pKeyValuesData->GetInt( "bucket_position_360", iPosition );
 	iMaxClip1 = pKeyValuesData->GetInt( "clip_size", WEAPON_NOCLIP );					// Max primary clips gun can hold (assume they don't use clips by default)
 	iMaxClip2 = pKeyValuesData->GetInt( "clip2_size", WEAPON_NOCLIP );					// Max secondary clips gun can hold (assume they don't use clips by default)
 	iDefaultClip1 = pKeyValuesData->GetInt( "default_clip", iMaxClip1 );		// amount of primary ammo placed in the primary clip when it's picked up

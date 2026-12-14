@@ -15,6 +15,7 @@
 #include "tier0/threadtools.h"
 //#include "tier0/vcrmode.h"
 #include "ivoicerecord.h"
+extern int Voice_SamplesPerSec();
 
 
 #define kNumSecAudioBuffer	1.0f
@@ -38,7 +39,7 @@ public:
 	
 	// Initialize. The format of the data we expect from the provider is
 	// 8-bit signed mono at the specified sample rate.
-	virtual bool		Init( int nSampleRate );
+	virtual bool		Init();
 
 	virtual void		Idle();
 	
@@ -93,6 +94,8 @@ m_nSampleRate( 0 ), m_AudioUnit( NULL ), m_SampleBufferSize(0), m_SampleBuffer(N
 m_SampleBufferReadPos(0), m_SampleBufferWritePos(0), m_bRecordingAudio(false), m_hThread( NULL ), m_bFirstInit( true )
 {
 	ClearInterfaces();
+	m_nSampleRate = Voice_SamplesPerSec();
+	Init();
 }
 
 
@@ -121,7 +124,7 @@ uintp StartAudio( void *pRecorder )
 	}
 	//printf( "StartAudio thread done\n" );
 
-	return 0;
+	return 1;
 }
 
 bool VoiceRecord_AudioQueue::RecordStart()
@@ -416,16 +419,8 @@ bool VoiceRecord_AudioQueue::InitalizeInterfaces()
 	return true;
 }
 
-bool VoiceRecord_AudioQueue::Init( int nSampleRate )
+bool VoiceRecord_AudioQueue::Init()
 {
-	if ( m_AudioUnit && m_nSampleRate != nSampleRate )
-	{
-		// Need to recreate interfaces with different sample rate
-		ReleaseInterfaces();
-		ClearInterfaces();
-	}
-	m_nSampleRate = nSampleRate;
-
 	// Re-initialize the capture buffer if neccesary
 	if ( !m_AudioUnit )
 	{
@@ -434,7 +429,6 @@ bool VoiceRecord_AudioQueue::Init( int nSampleRate )
 
 	m_SampleBufferReadPos = m_SampleBufferWritePos = 0;
 
-	//printf( "VoiceRecord_AudioQueue::Init()\n" );
 	// Initialise
 	OSStatus status = AudioUnitInitialize( m_AudioUnit );
 	if ( status != noErr )
@@ -516,7 +510,7 @@ int VoiceRecord_AudioQueue::GetRecordedData(short *pOut, int nSamples )
 VoiceRecord_AudioQueue g_AudioQueueVoiceRecord;
 IVoiceRecord* CreateVoiceRecord_AudioQueue( int sampleRate )
 {
-	if ( g_AudioQueueVoiceRecord.Init( sampleRate ) )
+	if ( g_AudioQueueVoiceRecord.Init() )
 	{
 		return &g_AudioQueueVoiceRecord;
 	}

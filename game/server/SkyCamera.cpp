@@ -52,9 +52,14 @@ BEGIN_DATADESC( CSkyCamera )
 	DEFINE_KEYFIELD( m_skyboxData.fog.dirPrimary,		FIELD_VECTOR, "fogdir" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.colorPrimary,		FIELD_COLOR32, "fogcolor" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.colorSecondary,	FIELD_COLOR32, "fogcolor2" ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	DEFINE_KEYFIELD( m_skyboxData.fog.colorPrimaryHDR,	FIELD_COLOR32, "fogcolor_hdr" ),
+	DEFINE_KEYFIELD( m_skyboxData.fog.colorSecondaryHDR,	FIELD_COLOR32, "fogcolor2_hdr" ),
+#endif
 	DEFINE_KEYFIELD( m_skyboxData.fog.start,			FIELD_FLOAT, "fogstart" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.end,				FIELD_FLOAT, "fogend" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.maxdensity,		FIELD_FLOAT, "fogmaxdensity" ),
+	DEFINE_KEYFIELD( m_skyboxData.fog.radial,			FIELD_BOOLEAN, "fogradial" ),
 
 END_DATADESC()
 
@@ -93,6 +98,7 @@ CSkyCamera::CSkyCamera()
 {
 	g_SkyList.Insert( this );
 	m_skyboxData.fog.maxdensity = 1.0f;
+	m_skyboxData.fog.radial = false;
 }
 
 CSkyCamera::~CSkyCamera()

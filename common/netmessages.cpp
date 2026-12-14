@@ -20,9 +20,6 @@
 
 // XXX(JohnS): This is no longer used, but we're keeping it so we can check if old network streams set it to work around
 //             missing information in the older SVC_VoiceInit packet. See SVC_VoiceInit::ReadFromBuffer
-ConVar sv_use_steam_voice( "sv_use_steam_voice", "0", FCVAR_HIDDEN | FCVAR_REPLICATED,
-                           "Deprecated - placeholder convar for handling old network streams that "
-                           "had an incomplete SVC_VoiceInit packet.  Use \"sv_voicecodec steam\"" );
 
 static char s_text[1024];
 
@@ -587,7 +584,7 @@ bool Base_CmdKeyValues::ReadFromBuffer( bf_read &buffer )
 	m_pKeyValues->Clear();
 
 	int numBytes = buffer.ReadLong();
-	if ( numBytes <= 0 || numBytes > buffer.GetNumBytesLeft() )
+	if ( numBytes > buffer.GetNumBytesLeft() )
 	{
 		return false; // don't read past the end of the buffer
 	}
@@ -938,9 +935,8 @@ const char *SVC_CrosshairAngle::ToString(void) const
 bool SVC_VoiceInit::WriteToBuffer( bf_write &buffer )
 {
 	buffer.WriteUBitLong( GetType(), NETMSG_TYPE_BITS );
-	buffer.WriteString( m_szVoiceCodec );
-	buffer.WriteByte( /* Legacy Quality Field */ 255 );
-	buffer.WriteShort( m_nSampleRate );
+	buffer.WriteString( m_szVoiceCodec ? m_szVoiceCodec : "svc_voiceinit NULL" );
+	buffer.WriteByte( m_nQuality );
 	return !buffer.IsOverflowed();
 }
 
@@ -948,45 +944,15 @@ bool SVC_VoiceInit::ReadFromBuffer( bf_read &buffer )
 {
 	VPROF( "SVC_VoiceInit::ReadFromBuffer" );
 
-	buffer.ReadString( m_szVoiceCodec, sizeof(m_szVoiceCodec) );
-	unsigned char nLegacyQuality = buffer.ReadByte();
-	if ( nLegacyQuality == 255 )
-	{
-		// v2 packet
-		m_nSampleRate = buffer.ReadShort();
-	}
-	else
-	{
-		// v1 packet
-		//
-		// Hacky workaround for v1 packets not actually indicating if we were using steam voice -- we've kept the steam
-		// voice separate convar that was in use at the time as replicated&hidden, and if whatever network stream we're
-		// interpreting sets it, lie about the subsequent voice init's codec & sample rate.
-		if ( sv_use_steam_voice.GetBool() )
-		{
-			Msg( "Legacy SVC_VoiceInit - got a set for sv_use_steam_voice convar, assuming Steam voice\n" );
-			V_strncpy( m_szVoiceCodec, "steam", sizeof( m_szVoiceCodec ) );
-			// Legacy steam voice can always be parsed as auto sample rate.
-			m_nSampleRate = 0;
-		}
-		else if ( V_strncasecmp( m_szVoiceCodec, "vaudio_celt", sizeof( m_szVoiceCodec ) ) == 0 )
-		{
-			// Legacy rate vaudio_celt always selected during v1 packet era
-			m_nSampleRate = 22050;
-		}
-		else
-		{
-			// Legacy rate everything but CELT always selected during v1 packet era
-			m_nSampleRate = 11025;
-		}
-	}
-
+	m_szVoiceCodec = m_szVoiceCodecBuffer;
+	buffer.ReadString( m_szVoiceCodecBuffer, sizeof(m_szVoiceCodecBuffer) );
+	m_nQuality = buffer.ReadByte();
 	return !buffer.IsOverflowed();
 }
 
 const char *SVC_VoiceInit::ToString(void) const
 {
-	Q_snprintf( s_text, sizeof(s_text), "%s: codec \"%s\", sample rate %i", GetName(), m_szVoiceCodec, m_nSampleRate );
+	Q_snprintf( s_text, sizeof(s_text), "%s: codec \"%s\", qualitty %i", GetName(), m_szVoiceCodec, m_nQuality );
 	return s_text;
 }
 
@@ -1110,29 +1076,6 @@ const char *SVC_SetPause::ToString(void) const
 	return s_text;
 }
 
-bool SVC_SetPauseTimed::WriteToBuffer( bf_write &buffer )
-{
-	buffer.WriteUBitLong( GetType(), NETMSG_TYPE_BITS );
-	buffer.WriteOneBit( m_bPaused ? 1 : 0 );
-	buffer.WriteFloat( m_flExpireTime );
-	return !buffer.IsOverflowed();
-}
-
-bool SVC_SetPauseTimed::ReadFromBuffer( bf_read &buffer )
-{
-	VPROF( "SVC_SetPauseTimed::ReadFromBuffer" );
-
-	m_bPaused = buffer.ReadOneBit() != 0;
-	m_flExpireTime = buffer.ReadFloat();
-	return !buffer.IsOverflowed();
-}
-
-const char *SVC_SetPauseTimed::ToString( void ) const
-{
-	Q_snprintf( s_text, sizeof( s_text ), "%s: %s", GetName(), m_bPaused ? "paused" : "unpaused" );
-	return s_text;
-}
-
 bool NET_SetConVar::WriteToBuffer( bf_write &buffer )
 {
 	buffer.WriteUBitLong( GetType(), NETMSG_TYPE_BITS );
@@ -1158,6 +1101,7 @@ bool NET_SetConVar::ReadFromBuffer( bf_read &buffer )
 
 	int numvars = buffer.ReadByte();
 
+	if ( numvars > 0 )
 	m_ConVars.RemoveAll();
 
 	for (int i=0; i< numvars; i++ )
@@ -1173,9 +1117,10 @@ bool NET_SetConVar::ReadFromBuffer( bf_read &buffer )
 
 const char *NET_SetConVar::ToString(void) const
 {
-	Q_snprintf(s_text, sizeof(s_text), "%s: %i cvars, \"%s\"=\"%s\"", 
-		GetName(), m_ConVars.Count(), 
-		m_ConVars[0].name, m_ConVars[0].value );
+	if ( m_ConVars.Count() )
+		Q_snprintf(s_text, sizeof(s_text), "%s: %i cvars, \"%s\"=\"%s\"", GetName(), m_ConVars.Count(), m_ConVars[0].name, m_ConVars[0].value );
+	else
+		Q_snprintf(s_text, sizeof(s_text), "%s: %i cvars", GetName(), m_ConVars.Count() );
 	return s_text;
 }
 

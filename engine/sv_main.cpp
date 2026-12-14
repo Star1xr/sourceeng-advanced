@@ -72,7 +72,6 @@
 #include "cl_rcon.h"
 #include "host_state.h"
 #include "voice.h"
-#include "cbenchmark.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -80,8 +79,8 @@
 
 extern CNetworkStringTableContainer *networkStringTableContainerServer;
 extern CNetworkStringTableContainer *networkStringTableContainerClient;
-static void OnHibernateWhenEmptyChanged( IConVar *var, const char *pOldValue, float flOldValue );
-ConVar sv_hibernate_when_empty( "sv_hibernate_when_empty", "1", 0, "Puts the server into extremely low CPU usage mode when no clients connected", OnHibernateWhenEmptyChanged );
+//void OnHibernateWhenEmptyChanged( IConVar *var, const char *pOldValue, float flOldValue );
+//ConVar sv_hibernate_when_empty( "sv_hibernate_when_empty", "1", 0, "Puts the server into extremely low CPU usage mode when no clients connected", OnHibernateWhenEmptyChanged );
 //ConVar sv_hibernate_ms( "sv_hibernate_ms", "20", 0, "# of milliseconds to sleep per frame while hibernating" );
 //ConVar sv_hibernate_ms_vgui( "sv_hibernate_ms_vgui", "20", 0, "# of milliseconds to sleep per frame while hibernating but running the vgui dedicated server frontend" );
 //static ConVar sv_hibernate_postgame_delay( "sv_hibernate_postgame_delay", "5", 0, "# of seconds to wait after final client leaves before hibernating.");
@@ -115,76 +114,85 @@ static void SV_CheatsChanged_f( IConVar *pConVar, const char *pOldString, float 
 	}
 }
 
-static bool g_sv_pure_waiting_on_reload = false;
-static int g_sv_pure_mode = 0;
+static int g_sv_pure_mode = -2;
+
+static int GetSvPureCommandLine()
+{
+	if ( CommandLine()->CheckParm( "+sv_pure" ) )
+		return CommandLine()->ParmValue( "+sv_pure", 1 );
+	else if ( CommandLine()->CheckParm( "-sv_pure" ) )
+		return CommandLine()->ParmValue( "-sv_pure", 1 );
+	else
+		return 0;
+}
+
 int GetSvPureMode()
 {
+	if ( g_sv_pure_mode == -2 )
+		g_sv_pure_mode = GetSvPureCommandLine();
 	return g_sv_pure_mode;
 }
 
 static void SV_Pure_f( const CCommand &args )
 {
-    int pure_mode = -2;
-    if ( args.ArgC() == 2 )
-    {
-        pure_mode = atoi( args[1] );
-    }
-
-    Msg( "--------------------------------------------------------\n" );
-    if ( pure_mode >= -1 && pure_mode <= 2 )
-    {
-        // Not changing?
-        if ( pure_mode == GetSvPureMode() )
-        {
-            Msg( "sv_pure value unchanged (current value is %d).\n", GetSvPureMode() );
-        }
-        else
-        {
-
-			// Set the value.
-            g_sv_pure_mode = pure_mode;
-            Msg( "sv_pure set to %d.\n", g_sv_pure_mode );
-
-            if ( sv.IsActive() )
-            {
-				g_sv_pure_waiting_on_reload = true;
-            }
-        }
-    }
-    else
-    {
-        Msg( "sv_pure: Only allow client to use certain files.\n"
-			"\n"
-            "  -1 - Do not apply any rules or restrict which files the client may load.\n"
-            "   0 - Apply rules in cfg/pure_server_minimal.txt only.\n"
-            "   1 - Apply rules in cfg/pure_server_full.txt and then cfg/pure_server_whitelist.txt.\n"
-            "   2 - Apply rules in cfg/pure_server_full.txt.\n"
-            "\n"
-            "   See cfg/pure_server_whitelist_example.txt for more details.\n"
-		);
-    }
-
-    if ( pure_mode == -2 )
-    {
-        // If we're a client on a server with sv_pure = 1, display the current whitelist.
-#ifndef DEDICATED
-        if ( cl.IsConnected() )
-        {
-            Msg( "\n\n" );
-            extern void CL_PrintWhitelistInfo(); // from cl_main.cpp
-            CL_PrintWhitelistInfo();
-        }
-        else
-#endif
-        {
-            Msg( "\nCurrent sv_pure value is %d.\n", GetSvPureMode() );
-        }
-    }
-	if ( sv.IsActive() && g_sv_pure_waiting_on_reload )
+	int pure_mode = -2;
+	if ( args.ArgC() == 2 )
 	{
-		Msg( "Note: Waiting for the next changelevel to apply the current value.\n" );
+		pure_mode = atoi( args[1] );
 	}
-    Msg( "--------------------------------------------------------\n" );
+
+	Msg( "--------------------------------------------------------\n" );
+	if ( pure_mode >= -1 && pure_mode <= 2 )
+	{
+		if ( GetSvPureCommandLine() <= 0 && pure_mode > 0 )
+		{
+			Msg( "sv_pure must be specified on the command line to function properly. sv_pure mode not changed\n" );
+			return;
+		}
+		else if ( pure_mode == GetSvPureMode() )
+		{
+			Msg( "sv_pure value unchanged (current value is %d).\n", GetSvPureMode() );
+		}
+		else
+		{
+			g_sv_pure_mode = pure_mode;
+			Msg( "sv_pure set to %d.\n", g_sv_pure_mode );
+
+			if ( sv.IsActive() )
+			{
+				Msg( "Note: Changes to sv_pure take effect when the next map is loaded.\n" );
+			}
+		}
+	}
+	else
+	{
+		Msg( "sv_pure: Only allow client to use certain files.\n"
+			"\n"
+			"  -1 - Do not apply any rules or restrict which files the client may load.\n"
+			"   0 - Apply rules in cfg/pure_server_minimal.txt only.\n"
+			"   1 - Apply rules in cfg/pure_server_full.txt and then cfg/pure_server_whitelist.txt.\n"
+			"   2 - Apply rules in cfg/pure_server_full.txt.\n"
+			"\n"
+			"   See cfg/pure_server_whitelist_example.txt for more details.\n"
+		);
+	}
+
+	if ( pure_mode == -2 )
+	{
+#ifndef DEDICATED
+		if ( cl.IsConnected() )
+		{
+			Msg( "\n\n" );
+			extern void CL_PrintWhitelistInfo(); // from cl_main.cpp
+			CL_PrintWhitelistInfo();
+		}
+		else
+#endif
+		{
+			Msg( "\nCurrent sv_pure value is %d.\n", GetSvPureMode() );
+		}
+	}
+	Msg( "--------------------------------------------------------\n" );
 }
 
 static ConCommand sv_pure( "sv_pure", SV_Pure_f, "Show user data." );
@@ -210,16 +218,8 @@ static ConVar sv_consistency( "sv_consistency", "1", FCVAR_REPLICATED, "Legacy v
 
 /// XXX(JohnS): When steam voice gets ugpraded to Opus we will probably default back to steam.  At that time we should
 ///             note that Steam voice is the highest quality codec below.
-static ConVar sv_voicecodec( "sv_voicecodec", "vaudio_opus", 0,
-                             "Specifies which voice codec to use. Valid options are:\n"
-                             "vaudio_speex - Legacy Speex codec (lowest quality)\n"
-                             "vaudio_celt - Newer CELT codec\n"
-							 "vaudio_opus - Latest Opus codec (highest quality, comes by default)\n"
-                             "steam - Use Steam voice API" );
-
-
-ConVar  sv_mincmdrate( "sv_mincmdrate", "20", FCVAR_REPLICATED, "This sets the minimum value for cl_cmdrate. 0 == unlimited." );
-ConVar  sv_maxcmdrate( "sv_maxcmdrate", "100", FCVAR_REPLICATED, "(If sv_mincmdrate is > 0), this sets the maximum value for cl_cmdrate." );
+ConVar  sv_mincmdrate( "sv_mincmdrate", "10", FCVAR_REPLICATED, "This sets the minimum value for cl_cmdrate. 0 == unlimited." );
+ConVar  sv_maxcmdrate( "sv_maxcmdrate", "66", FCVAR_REPLICATED, "(If sv_mincmdrate is > 0), this sets the maximum value for cl_cmdrate." );
 ConVar  sv_client_cmdrate_difference( "sv_client_cmdrate_difference", "20", FCVAR_REPLICATED, 
 	"cl_cmdrate is moved to within sv_client_cmdrate_difference units of cl_updaterate before it "
 	"is clamped between sv_mincmdrate and sv_maxcmdrate." );
@@ -388,7 +388,6 @@ void CGameServer::Clear( void )
 	
 	num_edicts = 0;
 	max_edicts = 0;
-	free_edicts = 0;
 	edicts = NULL;
 	
 	// Clear the instance baseline indices in the ServerClasses.
@@ -867,7 +866,7 @@ void SV_InitGameDLL( void )
 	} 
 
 	// check permissions
-	if ( Steam3Client().SteamApps() && !CL_IsHL2Demo() && !CL_IsPortalDemo() )
+	if ( SteamApps() && !CL_IsHL2Demo() && !CL_IsPortalDemo() )
 	{
 		bool bVerifiedMod = false;
 
@@ -877,7 +876,7 @@ void SV_InitGameDLL( void )
 			if ( !Q_stricmp( COM_GetModDirectory(), g_ModDirPermissions[i].m_pchGameDir ) )
 			{
 				// we've found the mod, make sure we own the app
-				if (  Steam3Client().SteamApps()->BIsSubscribedApp( g_ModDirPermissions[i].m_iAppID ) )
+				if (  SteamApps()->BIsSubscribedApp( g_ModDirPermissions[i].m_iAppID ) )
 				{
 					bVerifiedMod = true;
 				}
@@ -894,7 +893,7 @@ void SV_InitGameDLL( void )
 		if ( !bVerifiedMod )
 		{
 			// make sure they can run the Source engine
-			if ( ! Steam3Client().SteamApps()->BIsSubscribedApp( 215  ) )
+			if ( ! SteamApps()->BIsSubscribedApp( 215  ) )
 			{
 				Error( "A Source engine game is required to run mods\n" );
 				return;
@@ -1227,7 +1226,7 @@ void SV_DetermineMulticastRecipients( bool usepas, const Vector& origin, CBitVec
 		serverGameClients->ClientEarPosition( pClient->edict, &vecEarPosition );
 
 		int iBitNumber = CM_LeafCluster( CM_PointLeafnum( vecEarPosition ) );
-		if ( iBitNumber < 0 || !(pMask[iBitNumber>>3] & (1<<(iBitNumber&7)) ) )
+		if ( !(pMask[iBitNumber>>3] & (1<<(iBitNumber&7)) ) )
 			continue;
 
 		playerbits.Set( i );
@@ -1391,7 +1390,6 @@ bool CGameServer::FinishCertificateCheck( netadr_t &adr, int nAuthProtocol, cons
 		if ( AllowDebugDedicatedServerOutsideSteam() )
 			return true;
 
-/*
 		if ( !Host_IsSinglePlayerGame() || sv.IsDedicated()) // PROTOCOL_HASHEDCDKEY isn't allowed for multiplayer servers
 		{
 			RejectConnection( adr, clientChallenge, "#GameUI_ServerCDKeyAuthInvalid" );
@@ -1402,7 +1400,7 @@ bool CGameServer::FinishCertificateCheck( netadr_t &adr, int nAuthProtocol, cons
 		{
 			RejectConnection( adr, clientChallenge, "#GameUI_ServerInvalidCDKey" );
 			return false;
-		}*/
+		}
 
 		int nHashCount = 0;
 
@@ -1541,70 +1539,21 @@ CPureServerWhitelist * CGameServer::GetPureServerWhitelist() const
 	return m_pPureServerWhitelist;
 }
 
-static void OnHibernateWhenEmptyChanged( IConVar *var, const char *pOldValue, float flOldValue )
-{
-	// We only need to do something special if we were preventing hibernation
-	// with sv_hibernate_when_empty but we would otherwise have been hibernating.
-	// In that case, punt all connected clients.
-	sv.UpdateHibernationState( );
-}
 
 static bool s_bExitWhenEmpty = false;
-static ConVar sv_memlimit(  "sv_memlimit", "0", 0, 
-	"If set, whenever a game ends, if the total memory used by the server is "
+static ConVar sv_memlimit(  "sv_memlimit", "0", FCVAR_CHEAT, 
+	"If set, whenever the server is empty, if the total memory used by the server is "
 	"greater than this # of megabytes, the server will exit."	);
-static ConVar sv_minuptimelimit(  "sv_minuptimelimit", "0", 0, 
-	"If set, whenever a game ends, if the server uptime is less than "
-	"this number of hours, the server will continue running regardless of sv_memlimit."	);
-static ConVar sv_maxuptimelimit(  "sv_maxuptimelimit", "0", 0, 
-	"If set, whenever a game ends, if the server uptime exceeds "
-	"this number of hours, the server will exit."	);
-
-#if 0
-static void sv_WasteMemory( void )
-{
-	uint8 *pWastedRam = new uint8[ 100 * 1024 * 1024 ];
-	memset( pWastedRam, 0xff, 100 * 1024 * 1024 );			// make sure it gets committed
-	Msg( "waste 100mb. using %dMB with an sv_memory_limit of %dMB\n", ApproximateProcessMemoryUsage() / ( 1024 * 1024 ), sv_memlimit.GetInt() );
-}
-
-static ConCommand sv_wastememory( "sv_wastememory", sv_WasteMemory, "Causes the server to allocate 100MB of ram and never free it", FCVAR_CHEAT );
-#endif
-
-
-static void sv_ShutDownCancel( void )
-{
-	if ( s_bExitWhenEmpty || ( s_timeForceShutdown > 0.0 ) )
-	{
-		ConMsg( "sv_shutdown canceled.\n" );
-	}
-	else
-	{
-		ConMsg( "sv_shutdown not pending.\n" );
-	}
-
-	s_bExitWhenEmpty = false;
-	s_timeForceShutdown = 0.0;
-}
-
-static ConCommand sv_shutdown_cancel( "sv_shutdown_cancel", sv_ShutDownCancel, "Cancels pending sv_shutdown command" );
-
 
 static void sv_ShutDown( void )
 {
-	if ( !sv.IsDedicated() )
-	{
-		Warning( "sv_shutdown only works on dedicated servers.\n" );
-		return;
-	}
-
 	s_bExitWhenEmpty = true;
 	Warning( "sv_shutdown command received.\n" );
 
 	double timeCurrent = Plat_FloatTime();
-	if ( sv.IsHibernating() || !sv.IsActive() )
+	if ( sv.IsHibernating() )
 	{
-		Warning( "Server is inactive or hibernating. Shutting down right now\n" );
+		Warning( "Server is hibernating. Shutting down right now\n" );
 		s_timeForceShutdown = timeCurrent + 5.0; // don't forget!
 		HostState_Shutdown();
 	}
@@ -1636,12 +1585,9 @@ bool CGameServer::IsHibernating() const
 
 void CGameServer::SetHibernating( bool bHibernating )
 {
-	static double s_flPlatFloatTimeBeginUptime = Plat_FloatTime();
-
 	if ( m_bHibernating != bHibernating )
 	{
 		m_bHibernating = bHibernating;
-		Msg( m_bHibernating ? "Server is hibernating\n" : "Server waking up from hibernation\n" );
 		if ( m_bHibernating )
 		{
 			// see if we have any other connected bot clients
@@ -1658,55 +1604,21 @@ void CGameServer::SetHibernating( bool bHibernating )
 			SetPaused( false );
 
 			// if we are hibernating, and we want to quit, quit
-			bool bExit = false;
 			if ( s_bExitWhenEmpty )
 			{
-				bExit = true;
 				Warning( "Server shutting down because sv_shutdown was requested and a server is empty.\n" );
-			}
-			else
-			{
-				if ( sv_memlimit.GetInt() )
-				{
-					if ( ApproximateProcessMemoryUsage() > 1024 * 1024 * sv_memlimit.GetInt() )
-					{
-						if ( ( sv_minuptimelimit.GetFloat() > 0 ) &&
-							( ( Plat_FloatTime() - s_flPlatFloatTimeBeginUptime ) / 3600.0 < sv_minuptimelimit.GetFloat() ) )
-						{
-							Warning( "Server is using %dMB with an sv_memory_limit of %dMB, but will not shutdown because sv_minuptimelimit is %.3f hr while current uptime is %.3f\n",
-								ApproximateProcessMemoryUsage() / ( 1024 * 1024 ), sv_memlimit.GetInt(),
-								sv_minuptimelimit.GetFloat(), ( Plat_FloatTime() - s_flPlatFloatTimeBeginUptime ) / 3600.0 );
-						}
-						else
-						{
-							Warning( "Server shutting down because of using %dMB with an sv_memory_limit of %dMB\n", ApproximateProcessMemoryUsage() / ( 1024 * 1024 ), sv_memlimit.GetInt() );
-							bExit = true;
-						}
-					}
-				}
-
-				if ( ( sv_maxuptimelimit.GetFloat() > 0 ) &&
-					( ( Plat_FloatTime() - s_flPlatFloatTimeBeginUptime ) / 3600.0 > sv_maxuptimelimit.GetFloat() ) )
-				{
-					Warning( "Server will shutdown because sv_maxuptimelimit is %.3f hr while current uptime is %.3f, using %dMB with an sv_memory_limit of %dMB\n",
-						sv_maxuptimelimit.GetFloat(), ( Plat_FloatTime() - s_flPlatFloatTimeBeginUptime ) / 3600.0,
-						ApproximateProcessMemoryUsage() / ( 1024 * 1024 ), sv_memlimit.GetInt() );
-					bExit = true;
-				}
-			}
-			
-//#ifdef _LINUX
-//			// if we are a child process running forked, we want to exit now. We want to "really" exit. no destructors, no nothing
-//			if ( IsChildProcess() )							// are we a subprocess?
-//			{
-//				syscall( SYS_exit_group, 0 );	// we are not going to perform a normal c++ exit. We _dont_ want to run destructors, etc.
-//			}
-//#endif
-			if ( bExit )
-			{
 				HostState_Shutdown();
 			}
-//			ResetGameConVarsToDefaults();
+			else if ( s_timeForceShutdown > 0.0 && s_timeForceShutdown < Plat_FloatTime() )
+			{
+				Warning( "Server shutting down because sv_shutdown was requested and timeout has expired.\n" );
+				HostState_Shutdown();
+			}
+			else if ( sv_memlimit.GetInt() && ApproximateProcessMemoryUsage() > 1024 * 1024 * sv_memlimit.GetInt() )
+			{
+				Warning( "Server shutting down because of using %dMB with an sv_memory_limit of %dMB\n", ApproximateProcessMemoryUsage() / ( 1024 * 1024 ), sv_memlimit.GetInt() );
+				HostState_Shutdown();
+			}
 		}
 
 		if ( g_iServerGameDLLVersion >= 8 )
@@ -1716,10 +1628,6 @@ void CGameServer::SetHibernating( bool bHibernating )
 
 		// Heartbeat ASAP
 		Steam3Server().SendUpdatedServerDetails();
-		if ( Steam3Server().SteamGameServer() )
-		{
-			Steam3Server().SteamGameServer()->ForceHeartbeat();
-		}
 	}
 }
 
@@ -1745,15 +1653,7 @@ void CGameServer::UpdateHibernationState()
 
 	bool hibernateFromGCServer = ( g_iServerGameDLLVersion < 8 ) || !serverGameDLL->GetServerGCLobby() || serverGameDLL->GetServerGCLobby()->ShouldHibernate();
 
-	// If a restart was requested and we're supposed to reboot after XX amount of time, reboot the server.
-	if ( !bHaveAnyClients && ( sv_maxuptimelimit.GetFloat() > 0.0f ) &&
-		 Steam3Server().SteamGameServer() && Steam3Server().SteamGameServer()->WasRestartRequested() )
-	{
-		hibernateFromGCServer = true;
-		s_bExitWhenEmpty = true;
-	}
-
-	SetHibernating( sv_hibernate_when_empty.GetBool() && hibernateFromGCServer && !bHaveAnyClients );
+	SetHibernating( hibernateFromGCServer && !bHaveAnyClients );
 }
 
 void CGameServer::FinishRestore()
@@ -1827,7 +1727,7 @@ void CGameServer::CopyTempEntities( CFrameSnapshot* pSnapshot )
 //   are running many instances anyway. It's off in Dota and CSGO dedicated servers.
 //
 // Bruce also had a patch to disable this in //ValveGames/staging/game/tf/cfg/unencrypted/print_instance_config.py
-static ConVar sv_parallel_sendsnapshot( "sv_parallel_sendsnapshot", "0" );
+static ConVar sv_parallel_sendsnapshot( "sv_parallel_sendsnapshot", "1" );
 
 static void SV_ParallelSendSnapshot( CGameClient *& pClient )
 {
@@ -1966,9 +1866,8 @@ void SV_WriteVoiceCodec(bf_write &pBuf)
 {
 	// Only send in multiplayer. Otherwise, we don't want voice.
 
-	const char *pCodec = sv.IsMultiplayer() ? sv_voicecodec.GetString() : NULL;
-	int nSampleRate = pCodec ? Voice_GetDefaultSampleRate( pCodec ) : 0;
-	SVC_VoiceInit voiceinit( pCodec, nSampleRate );
+	const char *pCodec = sv.IsMultiplayer() ? "vaudio_speex" : "";
+	SVC_VoiceInit voiceinit( pCodec, 5 );
 	voiceinit.WriteToBuffer( pBuf );
 }
 
@@ -2139,18 +2038,6 @@ void SV_CreateBaseline (void)
 //-----------------------------------------------------------------------------
 // Purpose: Ensure steam context is initialized for multiplayer gameservers. Idempotent.
 //-----------------------------------------------------------------------------
-void SV_InitGameServerSteam()
-{
-	if ( sv.IsMultiplayer() )
-	{
-		Steam3Server().Activate( CSteam3Server::eServerTypeNormal );
-		sv.SetQueryPortFromSteamServer();
-		if ( serverGameDLL && g_iServerGameDLLVersion >= 6 )
-		{
-			serverGameDLL->GameServerSteamAPIActivated();
-		}
-	}
-}
 
 //-----------------------------------------------------------------------------
 // Purpose:
@@ -2294,15 +2181,19 @@ bool SV_ActivateServer()
 		modelloader->PurgeUnusedModels();
 	}
 
-	SV_InitGameServerSteam();
+	if ( sv.IsMultiplayer() )
+	{
+		Steam3Server().Activate();
+		sv.SetQueryPortFromSteamServer();
+		if ( serverGameDLL && g_iServerGameDLLVersion >= 6 )
+		{
+			serverGameDLL->GameServerSteamAPIActivated();
+		}
+	}
 	networkStringTableContainerServer->Lock( bPrevState );
 
 	// Heartbeat the master server in case we turned SrcTV on or off.
 	Steam3Server().SendUpdatedServerDetails();
-	if ( Steam3Server().SteamGameServer() )
-	{
-		Steam3Server().SteamGameServer()->ForceHeartbeat();
-	}
 
 	COM_TimestampedLog( "SV_ActivateServer(finished)" );
 
@@ -2322,9 +2213,7 @@ static void SV_AllocateEdicts()
 	{
 		new( &sv.edicts[i] ) edict_t;
 		sv.edicts[i].m_EdictIndex = i;
-		sv.edicts[i].freetime = 0;
 	}
-	ED_ClearFreeEdictList();
 
 	sv.edictchangeinfo = (IChangeInfoAccessor *)Hunk_AllocName( sv.max_edicts * sizeof( IChangeInfoAccessor ), "edictchangeinfo" );
 }
@@ -2340,11 +2229,17 @@ void CGameServer::ReloadWhitelist( const char *pMapName )
 		m_pPureServerWhitelist = NULL;
 	}
 
-	g_sv_pure_waiting_on_reload = false;
 
 	// Don't do sv_pure stuff in SP games.
 	if ( GetMaxClients() <= 1 )
 		return;
+
+	// Get rid of the old whitelist.
+	if ( m_pPureServerWhitelist )
+	{
+		m_pPureServerWhitelist->Release();
+		m_pPureServerWhitelist = NULL;
+	}
 
 	// Don't use the whitelist if sv_pure is not set.
 	if ( GetSvPureMode() < 0 )
@@ -2353,7 +2248,7 @@ void CGameServer::ReloadWhitelist( const char *pMapName )
 	// There's a magic number we use in the steam.inf in P4 that we don't update.
 	// We can use this to detect if they are running out of P4, and if so, don't use the whitelist
 	const char *pszVersionInP4 = "2000";
-	if ( !Q_strcmp( GetSteamInfIDVersionInfo().szVersionString, pszVersionInP4 ) )
+	if ( !Q_strcmp( gpszVersionString, pszVersionInP4 ) )
 		return;
 
 	m_pPureServerWhitelist = CPureServerWhitelist::Create( g_pFileSystem );
@@ -2388,7 +2283,7 @@ SV_SpawnServer
 This is called at the start of each level
 ================
 */
-bool CGameServer::SpawnServer( const char *szMapName, const char *szMapFile, const char *startspot )
+bool CGameServer::SpawnServer( char *szMapName, char *szMapFile, char *startspot )
 {
 	int		i;
 
@@ -2679,8 +2574,7 @@ bool CGameServer::SpawnServer( const char *szMapName, const char *szMapFile, con
 
 	InitializeEntityDLLFields( edicts );
 
-	// Clear the free bit on the world edict (entindex: 0).
-	ED_ClearFreeFlag( &edicts[0] );
+	edicts->ClearFree();
 
 	if (coop.GetFloat())
 	{
@@ -2811,21 +2705,13 @@ bool SV_HasPlayers()
 void SV_Think( bool bIsSimulating )
 {
 	VPROF( "SV_Physics" );
-	tmZone( TELEMETRY_LEVEL1, TMZF_NONE, "SV_Think(%s)", bIsSimulating ? "simulating" : "not simulating" );
+	tmZoneFiltered( TELEMETRY_LEVEL1, g_Telemetry.ZoneFilterVal, TMZF_NONE, "SV_Think(%s)", bIsSimulating ? "simulating" : "not simulating" );
 	
 // @FD The staging branch already did away with "frames" and wakes on tick
 // optimally.  Currently the hibernating flag essentially means "is empty
 // and available to host a game," which is used for the GC matchmaking.
 	sv.UpdateHibernationState();
 
-	if ( s_timeForceShutdown > 0.0 )
-	{
-		if ( s_timeForceShutdown < Plat_FloatTime() )
-		{
-			Warning( "Server shutting down because sv_shutdown was requested and timeout has expired.\n" );
-			HostState_Shutdown();
-		}
-	}
 //	if ( sv.IsDedicated() )
 //	{
 //		sv.UpdateReservedState();
@@ -2854,8 +2740,6 @@ void SV_Think( bool bIsSimulating )
 
 	g_pServerPluginHandler->GameFrame( bIsSimulating );
 
-	if( bIsSimulating )
-		GetBenchResultsMgr()->Frame();
 }
 
 //-----------------------------------------------------------------------------

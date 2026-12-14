@@ -128,9 +128,7 @@ float GetScreenAspect( )
 	if ( r_aspectratio.GetFloat() > 0.0f )
 		return r_aspectratio.GetFloat();
 
-	// mikesart: This is just sticking in unnecessary BeginRender/EndRender calls to the queue.
-	//   CMatRenderContextPtr pRenderContext( materials );
-	IMatRenderContext *pRenderContext = g_pMaterialSystem->GetRenderContext();
+	CMatRenderContextPtr pRenderContext( materials );
 
 	int width, height;
 	pRenderContext->GetRenderTargetDimensions( width, height );
@@ -967,7 +965,7 @@ void CRender::ViewDrawFade( byte *color, IMaterial* pFadeMaterial )
 	CMeshBuilder meshBuilder;
 	meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
 	
-	float flOffset = 0.5f;
+	float flOffset = IsOSX() ? 0.0f : 0.5f;
 
 	// Note - the viewport has already adjusted the origin
 	float x1=0.0f - flOffset;

@@ -19,7 +19,6 @@
 #include <vgui/IVGui.h>
 
 #include "tier1/utlvector.h"
-#include "tier1/utlstring.h"
 #include "tier1/utlrbtree.h"
 #include "tier1/utldict.h"
 #include "VGUI_Border.h"
@@ -38,33 +37,10 @@ using namespace vgui;
 //-----------------------------------------------------------------------------
 // Purpose: Implementation of global scheme interface
 //-----------------------------------------------------------------------------
-// Fonts the menus use (merged episodes): never redefined when a single scheme file is re-read for the HUD.
-static const char *s_pMenuFonts[] =
-{
-	"ClientTitleFont", "BetaFont", "TitleFont", "MainMenuFont", "MenuLarge",
-	"MenuTitle", "ChapterTitle", "GameUIButtons"
-};
-
-static bool IsMenuFontName( const char *pName )
-{
-	for ( int i = 0; i < ARRAYSIZE( s_pMenuFonts ); i++ )
-	{
-		if ( !Q_stricmp( s_pMenuFonts[i], pName ) )
-			return true;
-	}
-	return false;
-}
-
 class CScheme : public IScheme
 {
 public:
 	CScheme();
-
-	// re-read scheme data (fonts keep their handles, so cached HFonts in panels stay valid)
-	void ReloadFromKeys( KeyValues *pKeys );
-	KeyValues *GetRawData() const { return m_pData; }
-	void SetProtectMenuFonts( bool b ) { m_bProtectMenuFonts = b; }
-	bool m_bProtectMenuFonts = false;
 
 	// gets a string from the default settings section
 	virtual const char *GetResourceString(const char *stringName);
@@ -112,11 +88,15 @@ public:
 	// Get color data
 	virtual const KeyValues *GetColorData() const;
 
+	// returns NULL rather than the base border when borderName isn't found
+	virtual IBorder *GetBorder2(const char *borderName);
+	void ReloadFonts();
+	void LoadFonts();
+	void LoadBorders();
+
 private:
 	const char *LookupSchemeSetting(const char *pchSetting);
 	const char *GetMungedFontName( const char *fontName, const char *scheme, bool proportional);
-	void LoadFonts();
-	void LoadBorders();
 	HFont FindFontInAliasList( const char *fontName );
 	int GetMinimumFontHeightForCurrentLanguage();
 
@@ -140,6 +120,7 @@ private:
 #pragma pack(1)
 	struct fontalias_t
 	{
+		CUtlSymbol _fontName;
 		CUtlSymbol _trueFontName;
 		unsigned short _font : 15;
 		unsigned short m_bProportional : 1;
@@ -147,17 +128,18 @@ private:
 #pragma pack()
 	friend struct fontalias_t;
 
-	CUtlDict< fontalias_t, int >	m_FontAliases;
+	CUtlVector< fontalias_t >	m_FontAliases;
 	VPANEL m_SizingPanel;
 	int			m_nScreenWide;
 	int			m_nScreenTall;
 
 	struct fontrange_t
 	{
+		CUtlSymbol _fontName;
 		int _min;
 		int _max;
 	};
-	CUtlDict< fontrange_t, int >	m_FontRanges;
+	CUtlVector< fontrange_t >	m_FontRanges;
 };
 
 
@@ -180,7 +162,6 @@ public:
 	// reloads the schemes from the file
 	virtual void ReloadSchemes();
 	virtual void ReloadFonts();
-	virtual bool ReloadSchemeFile( const char *fileName );
 
 	// returns a handle to the default (first loaded) scheme
 	virtual HScheme GetDefaultScheme();
@@ -208,6 +189,9 @@ public:
 
 	virtual bool DeleteImage( const char *pImageName );
 
+	// reloads the borders of all loaded schemes
+	virtual void UpdateBorders();
+
 	// gets the proportional coordinates for doing screen-size independant panel layouts
 	// use these for font, image and panel size scaling (they all use the pixel height of the display for scaling)
 	int GetProportionalScaledValueEx( CScheme *pScheme, int normalizedValue );
@@ -232,6 +216,9 @@ private:
 	};
 	static bool BitmapHandleSearchFunc(const CachedBitmapHandle_t &, const CachedBitmapHandle_t &);
 	CUtlRBTree<CachedBitmapHandle_t, int> m_Bitmaps;
+
+	bool m_bReloadingSchemes;
+	HScheme m_hReloadingScheme;
 };
 
 const char *CSchemeManager::s_pszSearchString = NULL;
@@ -274,6 +261,9 @@ CON_COMMAND( vgui_spew_fonts, "" )
 //-----------------------------------------------------------------------------
 CSchemeManager::CSchemeManager()
 {
+	m_bReloadingSchemes = false;
+	m_hReloadingScheme = 0;
+
 	// 0th element is null, since that would be an invalid handle
 	CScheme *nullScheme = new CScheme();
 	m_Schemes.AddToTail(nullScheme);
@@ -311,7 +301,7 @@ void CSchemeManager::ReloadFonts()
 {
 	for (int i = 1; i < m_Schemes.Count(); i++)
 	{
-		m_Schemes[i]->ReloadFontGlyphs();
+		m_Schemes[i]->ReloadFonts();
 	}
 }
 
@@ -387,16 +377,27 @@ CScheme::CScheme()
 // first scheme loaded becomes the default scheme, and all subsequent loaded scheme are derivitives of that
 HScheme  CSchemeManager::LoadSchemeFromFileEx( VPANEL sizingPanel, const char *fileName, const char *tag)
 {
-	// Look to see if we've already got this scheme...
-	HScheme hScheme = FindLoadedScheme(fileName);
-	if (hScheme != 0)
+	HScheme hScheme = 0;
+	if ( m_bReloadingSchemes )
 	{
-		CScheme *pScheme = static_cast< CScheme * >( GetIScheme( hScheme ) );
-		if ( IsPC() && pScheme )
+		hScheme = m_hReloadingScheme;
+	}
+	else
+	{
+		// Look to see if we've already got this scheme...
+		hScheme = FindLoadedScheme(fileName);
+		if (hScheme != 0)
 		{
-			pScheme->ReloadFontGlyphs();
+			CScheme *pScheme = static_cast< CScheme * >( GetIScheme( hScheme ) );
+			if ( pScheme->GetSizingPanel() == sizingPanel )
+			{
+				if ( IsPC() && pScheme )
+				{
+					pScheme->ReloadFontGlyphs();
+				}
+				return hScheme;
+			}
 		}
-		return hScheme;
 	}
 
 	KeyValues *data;
@@ -418,10 +419,6 @@ HScheme  CSchemeManager::LoadSchemeFromFileEx( VPANEL sizingPanel, const char *f
 		return 0;
 	}
 	
-	if ( IsX360() )
-	{
-		data->ProcessResolutionKeys( g_pSurface->GetResolutionKey() );
-	}
 	if ( IsPC() )
 	{
 		ConVarRef cl_hud_minmode( "cl_hud_minmode", true );
@@ -430,15 +427,32 @@ HScheme  CSchemeManager::LoadSchemeFromFileEx( VPANEL sizingPanel, const char *f
 			data->ProcessResolutionKeys( "_minmode" );
 		}
 	}
+	data->ProcessResolutionKeys( g_pSurface->GetResolutionKey() );
 	if( g_pIVgui->GetVRMode() )
 	{
 		data->ProcessResolutionKeys( "_vrmode" );
 	}
 
-	CScheme *newScheme = new CScheme();
-	newScheme->LoadFromFile( sizingPanel, fileName, tag, data );
+	CScheme *newScheme;
+	if ( m_bReloadingSchemes )
+	{
+		newScheme = static_cast< CScheme * >( GetIScheme( hScheme ) );
+	}
+	else
+	{
+		newScheme = new CScheme();
+	}
 
-	return m_Schemes.AddToTail(newScheme);
+	if ( newScheme )
+	{
+		newScheme->LoadFromFile( sizingPanel, fileName, tag, data );
+		if ( !m_bReloadingSchemes )
+		{
+			hScheme = m_Schemes.AddToTail( newScheme );
+		}
+	}
+
+	return hScheme;
 }
 
 //-----------------------------------------------------------------------------
@@ -663,12 +677,14 @@ void CScheme::LoadFromFile( VPANEL sizingPanel, const char *inFilename, const ch
 //-----------------------------------------------------------------------------
 bool CScheme::GetFontRange( const char *fontname, int &nMin, int &nMax )
 {
-	int i = m_FontRanges.Find( fontname );
-	if ( i != m_FontRanges.InvalidIndex() )
+	for ( int i = 0 ; i < m_FontRanges.Count(); i++ )
 	{
-		nMin = m_FontRanges[i]._min;
-		nMax = m_FontRanges[i]._max;
-		return true;
+		if ( Q_stricmp( m_FontRanges[i]._fontName.String(), fontname ) == 0 )
+		{
+			nMin = m_FontRanges[i]._min;
+			nMax = m_FontRanges[i]._max;
+			return true;
+		}
 	}
 
 	return false;
@@ -679,17 +695,20 @@ bool CScheme::GetFontRange( const char *fontname, int &nMin, int &nMax )
 //-----------------------------------------------------------------------------
 void CScheme::SetFontRange( const char *fontname, int nMin, int nMax )
 {
-	int i = m_FontRanges.Find( fontname );
-	if ( i != m_FontRanges.InvalidIndex() )
+	for ( int i = 0 ; i < m_FontRanges.Count(); i++ )
 	{
-		m_FontRanges[i]._min = nMin;
-		m_FontRanges[i]._max = nMax;
-		return;
+		if ( Q_stricmp( m_FontRanges[i]._fontName.String(), fontname ) == 0 )
+		{
+			m_FontRanges[i]._min = nMin;
+			m_FontRanges[i]._max = nMax;
+			return;
+		}
 	}
 
 	// not already in our list
-	int iNew = m_FontRanges.Insert( fontname );
+	int iNew = m_FontRanges.AddToTail();
 	
+	m_FontRanges[iNew]._fontName = fontname;
 	m_FontRanges[iNew]._min = nMin;
 	m_FontRanges[iNew]._max = nMax;
 }
@@ -795,30 +814,54 @@ void CScheme::LoadFonts()
 		}
 	}
 
-	// create the fonts
-	for (KeyValues *kv = m_pData->FindKey("Fonts", true)->GetFirstSubKey(); kv != NULL; kv = kv->GetNextKey())
+	// create the fonts; when reloading, the aliases already exist and only the glyphs are rebuilt
+	if ( m_FontAliases.Count() == 0 )
 	{
-		for ( int i = 0; i < 2; i++ )
+		for (KeyValues *kv = m_pData->FindKey("Fonts", true)->GetFirstSubKey(); kv != NULL; kv = kv->GetNextKey())
 		{
-			// create the base font
-			bool proportionalFont = static_cast<bool>( i );
-			const char *fontName = GetMungedFontName( kv->GetName(), tag, proportionalFont ); // first time it adds a normal font, and then a proportional one
-			int j = m_FontAliases.Find( fontName );
-			if ( j != m_FontAliases.InvalidIndex() )
+			for ( int i = 0; i < 2; i++ )
 			{
-				// reload: keep the existing handle so panels holding it stay valid
-				continue;
+				// create the base font
+				bool proportionalFont;
+
+				// "isproportional" "only" skips the non-proportional version
+				const char *pszProportional = kv->GetString( "isproportional", "" );
+				if ( pszProportional && pszProportional[0] && !strcmp( pszProportional, "only" ) )
+				{
+					if ( i == 0 )
+						continue;
+
+					proportionalFont = true;
+				}
+				else
+				{
+					// unused: clang places a literal at its first mention, and retail's "no" is created here
+					const char *pszNotProportional = "no";
+					proportionalFont = static_cast<bool>( i );
+				}
+
+				const char *fontName = GetMungedFontName( kv->GetName(), tag, proportionalFont ); // first time it adds a normal font, and then a proportional one
+				HFont font = g_pSurface->CreateFont();
+
+				int j = m_FontAliases.AddToTail();
+				m_FontAliases[j]._fontName = fontName;
+				m_FontAliases[j]._trueFontName = kv->GetName();
+				m_FontAliases[j]._font = font;
+				m_FontAliases[j].m_bProportional = proportionalFont;
 			}
-			HFont font = g_pSurface->CreateFont();
-			j = m_FontAliases.Insert( fontName );
-			m_FontAliases[j]._trueFontName = kv->GetName();
-			m_FontAliases[j]._font = font;
-			m_FontAliases[j].m_bProportional = proportionalFont;
 		}
 	}
 
 	// load in the font glyphs
 	ReloadFontGlyphs();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Reloads the fonts, for a resolution change
+//-----------------------------------------------------------------------------
+void CScheme::ReloadFonts()
+{
+	LoadFonts();
 }
 
 //-----------------------------------------------------------------------------
@@ -843,17 +886,18 @@ void CScheme::ReloadFontGlyphs()
 
 	// add the data to all the fonts
 	KeyValues *fonts = m_pData->FindKey("Fonts", true);
-	FOR_EACH_DICT_FAST( m_FontAliases, i )
+	for (int i = 0; i < m_FontAliases.Count(); i++)
 	{
-		// merged episodes: menu fonts keep the glyph sets they already have
-		if ( m_bProtectMenuFonts && IsMenuFontName( m_FontAliases[i]._trueFontName.String() ) )
-			continue;
-
 		KeyValues *kv = fonts->FindKey( m_FontAliases[i]._trueFontName.String(), true );
 	
 		// walk through creating adding the first matching glyph set to the font
 		for (KeyValues *fontdata = kv->GetFirstSubKey(); fontdata != NULL; fontdata = fontdata->GetNextKey())
 		{
+			// "isproportional" is a setting of the font, not a glyph set
+			static int nIsProportional = KeyValuesSystem()->GetSymbolForString( "isproportional" );
+			if ( fontdata->GetNameSymbol() == nIsProportional )
+				continue;
+
 			// skip over fonts not meant for this resolution
 			int fontYResMin = 0, fontYResMax = 0;
 			sscanf(fontdata->GetString("yres", ""), "%d %d", &fontYResMin, &fontYResMax);
@@ -923,17 +967,24 @@ void CScheme::ReloadFontGlyphs()
 			// only grow this font if it doesn't have a resolution filter specified
 			if ( ( !fontYResMin && !fontYResMax ) && m_FontAliases[i].m_bProportional )
 			{
+				int nUnscaledTall = tall;
 				tall = g_Scheme.GetProportionalScaledValueEx( this, tall );
 				blur = g_Scheme.GetProportionalScaledValueEx( this, blur );
 				scanlines = g_Scheme.GetProportionalScaledValueEx( this, scanlines ); 
 				scalex = g_Scheme.GetProportionalScaledValueEx( this, scalex * 10000.0f ) * 0.0001f;
 				scaley = g_Scheme.GetProportionalScaledValueEx( this, scaley * 10000.0f ) * 0.0001f;
+
+				// rescaled glyphs need antialiasing
+				if ( nUnscaledTall != tall )
+				{
+					flags |= ISurface::FONTFLAG_ANTIALIAS;
+				}
 			}
 
 			// clip the font size so that fonts can't be too big
-			if ( tall > 127 )
+			if ( tall > 256 )
 			{
-				tall = 127;
+				tall = 256;
 			}
 
 			// check our minimum font height
@@ -955,15 +1006,17 @@ void CScheme::ReloadFontGlyphs()
 			else
 			{
 				int nRangeMin, nRangeMax;
+				int weight = fontdata->GetInt( "weight" );
+				const char *pszFontName = fontdata->GetString( "name" );
 
-				if ( GetFontRange( fontdata->GetString( "name" ), nRangeMin, nRangeMax ) )
+				if ( GetFontRange( pszFontName, nRangeMin, nRangeMax ) )
 				{
 					// add the new set
 					g_pSurface->SetFontGlyphSet(
 						m_FontAliases[i]._font,
-						fontdata->GetString( "name" ), 
+						pszFontName, 
 						tall, 
-						fontdata->GetInt( "weight" ), 
+						weight, 
 						blur,
 						scanlines,
 						flags,
@@ -975,9 +1028,9 @@ void CScheme::ReloadFontGlyphs()
 					// add the new set
 					g_pSurface->SetFontGlyphSet(
 						m_FontAliases[i]._font,
-						fontdata->GetString( "name" ), 
+						pszFontName, 
 						tall, 
-						fontdata->GetInt( "weight" ), 
+						weight, 
 						blur,
 						scanlines,
 						flags);
@@ -1006,39 +1059,48 @@ void CScheme::LoadBorders()
 		}
 		else
 		{
-			int i = m_BorderList.AddToTail();
-
-			IBorder *border = NULL;
-			const char *pszBorderType = kv->GetString( "bordertype", NULL );
-			if ( pszBorderType && pszBorderType[0] )
+			// UpdateBorders reapplies settings to borders we already have
+			IBorder *pExistingBorder = GetBorder( kv->GetName() );
+			if ( pExistingBorder )
 			{
-				if ( !stricmp(pszBorderType,"image") )
-				{
-					border = new ImageBorder();
-				}
-				else if ( !stricmp(pszBorderType,"scalable_image") )
-				{
-					border = new ScalableImageBorder();
-				}
-				else
-				{
-					Assert(0);
-					// Fall back to the base border type. See below.
-					pszBorderType = NULL;
-				}
+				pExistingBorder->ApplySchemeSettings( this, kv );
 			}
-
-			if ( !pszBorderType || !pszBorderType[0] )
+			else
 			{
-				border = new Border();
+				int i = m_BorderList.AddToTail();
+
+				IBorder *border = NULL;
+				const char *pszBorderType = kv->GetString( "bordertype", NULL );
+				if ( pszBorderType && pszBorderType[0] )
+				{
+					if ( !stricmp(pszBorderType,"image") )
+					{
+						border = new ImageBorder();
+					}
+					else if ( !stricmp(pszBorderType,"scalable_image") )
+					{
+						border = new ScalableImageBorder();
+					}
+					else
+					{
+						Assert(0);
+						// Fall back to the base border type. See below.
+						pszBorderType = NULL;
+					}
+				}
+
+				if ( !pszBorderType || !pszBorderType[0] )
+				{
+					border = new Border();
+				}
+
+				border->SetName(kv->GetName());
+				border->ApplySchemeSettings(this, kv);
+
+				m_BorderList[i].border = border;
+				m_BorderList[i].bSharedBorder = false;
+				m_BorderList[i].borderSymbol = kv->GetNameSymbol();
 			}
-
-			border->SetName(kv->GetName());
-			border->ApplySchemeSettings(this, kv);
-
-			m_BorderList[i].border = border;
-			m_BorderList[i].bSharedBorder = false;
-			m_BorderList[i].borderSymbol = kv->GetNameSymbol();
 		}
 	}}
 
@@ -1066,14 +1128,14 @@ void CScheme::LoadBorders()
 void CScheme::SpewFonts( void )
 {
 	Msg( "Scheme: %s (%s)\n", GetName(), GetFileName() );
-	FOR_EACH_DICT_FAST( m_FontAliases, i )
+	for ( int i = 0; i < m_FontAliases.Count(); i++ )
 	{
 		const fontalias_t& FontAlias = m_FontAliases[ i ];
 		uint32 Font = FontAlias._font;
 		const char *szFontName = g_pSurface->GetFontName( Font );
 		const char *szFontFamilyName = g_pSurface->GetFontFamilyName( Font );
 		const char *szTrueFontName = FontAlias._trueFontName.String();
-		const char *szFontAlias = m_FontAliases.GetElementName( i );
+		const char *szFontAlias = FontAlias._fontName.String();
 
 		Msg( "  %2d: HFont:0x%8.8x, %s, %s, font:%s, tall:%d(%d). %s\n", 
 			i, 
@@ -1093,160 +1155,17 @@ void CScheme::SpewFonts( void )
 void CSchemeManager::ReloadSchemes()
 {
 	int count = m_Schemes.Count();
-	Shutdown( false );
-
-	// really re-read the scheme files (they may differ now, e.g. after the mounted game changed)
+	m_bReloadingSchemes = true;
+	
+	// reload the schemes in place
 	for (int i = 1; i < count; i++)
 	{
-		CScheme *pScheme = static_cast< CScheme * >( m_Schemes[i] );
-
-		KeyValues *data = new KeyValues("Scheme");
-		data->UsesEscapeSequences( true );
-
-		bool result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), "GAME" );
-		if ( !result )
-			result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), NULL );
-		if ( !result )
-		{
-			data->deleteThis();
-			continue;
-		}
-
-		if ( IsPC() )
-		{
-			ConVarRef cl_hud_minmode( "cl_hud_minmode", true );
-			if ( cl_hud_minmode.IsValid() && cl_hud_minmode.GetBool() )
-				data->ProcessResolutionKeys( "_minmode" );
-		}
-		if ( g_pIVgui->GetVRMode() )
-			data->ProcessResolutionKeys( "_vrmode" );
-
-		pScheme->ReloadFromKeys( data );
-	}
-}
-
-// Reloads a single scheme file. ReloadSchemes() re-reads every scheme, which also swaps the data of the
-// scheme the menus use; merged episodes only wants the HUD scheme (ClientScheme.res) to follow the game.
-bool CSchemeManager::ReloadSchemeFile( const char *fileName )
-{
-	HScheme hScheme = FindLoadedScheme( fileName );
-	if ( hScheme == 0 )
-		return false;
-
-	CScheme *pScheme = static_cast< CScheme * >( m_Schemes[hScheme] );
-
-	KeyValues *data = new KeyValues( "Scheme" );
-	data->UsesEscapeSequences( true );
-
-	bool result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), "GAME" );
-	if ( !result )
-		result = data->LoadFromFile( g_pFullFileSystem, pScheme->GetFileName(), NULL );
-	if ( !result )
-	{
-		data->deleteThis();
-		return false;
+		m_hReloadingScheme = i;
+		LoadSchemeFromFileEx( m_Schemes[i]->GetSizingPanel(), m_Schemes[i]->GetFileName(), m_Schemes[i]->GetName() );
 	}
 
-	if ( IsPC() )
-	{
-		ConVarRef cl_hud_minmode( "cl_hud_minmode", true );
-		if ( cl_hud_minmode.IsValid() && cl_hud_minmode.GetBool() )
-			data->ProcessResolutionKeys( "_minmode" );
-	}
-	if ( g_pIVgui->GetVRMode() )
-		data->ProcessResolutionKeys( "_vrmode" );
-
-	// Fonts the menus use keep the definition they had (Half-Life 2's): copy them from the data the
-	// scheme is running on into the freshly read data. Everything else (HUD fonts, weapon icons...)
-	// comes from the mounted game.
-	KeyValues *pOldFonts = pScheme->GetRawData() ? pScheme->GetRawData()->FindKey( "Fonts" ) : NULL;
-	if ( pOldFonts )
-	{
-		KeyValues *pNewFonts = data->FindKey( "Fonts", true );
-		for ( int i = 0; i < ARRAYSIZE( s_pMenuFonts ); i++ )
-		{
-			KeyValues *pOld = pOldFonts->FindKey( s_pMenuFonts[i] );
-			if ( !pOld )
-				continue;
-			KeyValues *pNew = pNewFonts->FindKey( s_pMenuFonts[i] );
-			if ( pNew )
-				pNewFonts->RemoveSubKey( pNew ), pNew->deleteThis();
-			pNewFonts->AddSubKey( pOld->MakeCopy() );
-		}
-	}
-
-	// Custom font files are registered by their full path, resolved through the search paths. After a
-	// merged_switch "resource/HALFLIFE2.ttf" would resolve to the episode's copy and register a second font
-	// with the same family name, changing the Half-Life 2 title text (size, spacing, shape). Files that
-	// were already registered under the same name are not registered again.
-	static CUtlVector< CUtlString > s_KnownFontFiles;
-	KeyValues *pOldFiles = pScheme->GetRawData() ? pScheme->GetRawData()->FindKey( "CustomFontFiles" ) : NULL;
-	KeyValues *pNewFiles = data->FindKey( "CustomFontFiles" );
-	if ( pNewFiles )
-	{
-		// what the running data already registered counts as known
-		for ( KeyValues *old = pOldFiles ? pOldFiles->GetFirstSubKey() : NULL; old != NULL; old = old->GetNextKey() )
-		{
-			const char *pOldFile = old->GetString();
-			if ( !pOldFile || !*pOldFile )
-				pOldFile = old->GetString( "font" );
-			if ( !pOldFile || !*pOldFile )
-				continue;
-			bool bHave = false;
-			FOR_EACH_VEC( s_KnownFontFiles, k )
-				bHave = bHave || !Q_stricmp( s_KnownFontFiles[k], pOldFile );
-			if ( !bHave )
-				s_KnownFontFiles.AddToTail( pOldFile );
-		}
-
-		KeyValues *pNext = NULL;
-		for ( KeyValues *kv = pNewFiles->GetFirstSubKey(); kv != NULL; kv = pNext )
-		{
-			pNext = kv->GetNextKey();
-
-			const char *pNewFile = kv->GetString();
-			if ( !pNewFile || !*pNewFile )
-				pNewFile = kv->GetString( "font" );	// block form
-			if ( !pNewFile || !*pNewFile )
-				continue;
-
-			bool bKnown = false;
-			FOR_EACH_VEC( s_KnownFontFiles, k )
-				bKnown = bKnown || !Q_stricmp( s_KnownFontFiles[k], pNewFile );
-
-			if ( bKnown )
-			{
-				pNewFiles->RemoveSubKey( kv );
-				kv->deleteThis();
-			}
-			else
-			{
-				s_KnownFontFiles.AddToTail( pNewFile );
-			}
-		}
-	}
-
-	pScheme->Shutdown( false );
-	pScheme->SetProtectMenuFonts( true );
-	pScheme->ReloadFromKeys( data );
-	pScheme->SetProtectMenuFonts( false );
-	return true;
-}
-
-void CScheme::ReloadFromKeys( KeyValues *pKeys )
-{
-	char szFile[ sizeof( fileName ) ];
-	char szTag[ sizeof( tag ) ];
-	Q_strncpy( szFile, fileName, sizeof( szFile ) );
-	Q_strncpy( szTag, tag, sizeof( szTag ) );
-
-	if ( m_pData )
-		m_pData->deleteThis();
-	m_pData = NULL;
-	m_pkvBaseSettings = NULL;
-	m_pkvColors = NULL;
-
-	LoadFromFile( m_SizingPanel, szFile, szTag, pKeys );
+	m_hReloadingScheme = 0;
+	m_bReloadingSchemes = false;
 }
 
 //-----------------------------------------------------------------------------
@@ -1391,6 +1310,17 @@ int CSchemeManager::GetProportionalNormalizedValueEx( HScheme scheme, int scaled
 	return GetProportionalNormalizedValueEx( p, scaledValue );
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: reloads the borders of all schemes
+//-----------------------------------------------------------------------------
+void CSchemeManager::UpdateBorders()
+{
+	for (int i = 1; i < m_Schemes.Count(); i++)
+	{
+		m_Schemes[i]->LoadBorders();
+	}
+}
+
 void CSchemeManager::SpewFonts( void )
 {
 	for ( int i = 1; i < m_Schemes.Count(); i++ )
@@ -1432,7 +1362,7 @@ IImage *CSchemeManager::GetImage(const char *imageName, bool hardwareFiltered)
 	//}
 	//else
 	{
-		if ( Q_stristr( imageName, ".pic" ) )
+		if ( Q_stristr( imageName, "vgui/" ) || Q_stristr( imageName, ".pic" ) )
 		{
 			Q_snprintf( szFileName, sizeof(szFileName), "%s", imageName );
 		}
@@ -1513,6 +1443,18 @@ bool CSchemeManager::DeleteImage( const char *pImageName )
 //-----------------------------------------------------------------------------
 IBorder *CScheme::GetBorder(const char *borderName)
 {
+	IBorder *border = GetBorder2( borderName );
+	if ( border )
+		return border;
+
+	return m_pBaseBorder;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: finds a border, or NULL if the scheme doesn't have it
+//-----------------------------------------------------------------------------
+IBorder *CScheme::GetBorder2(const char *borderName)
+{
 	int symbol = KeyValuesSystem()->GetSymbolForString(borderName);
 	for (int i = 0; i < m_BorderList.Count(); i++)
 	{
@@ -1522,7 +1464,7 @@ IBorder *CScheme::GetBorder(const char *borderName)
 		}
 	}
 
-	return m_pBaseBorder;
+	return NULL;
 }
 
 //-----------------------------------------------------------------------------
@@ -1549,10 +1491,15 @@ IBorder *CScheme::GetBorderAtIndex( int iIndex )
 //-----------------------------------------------------------------------------
 HFont CScheme::FindFontInAliasList( const char *fontName )
 {
-	int i = m_FontAliases.Find( fontName );
-	if ( i != m_FontAliases.InvalidIndex() )
+	// FIXME: Slow!!!
+	for (int i = m_FontAliases.Count(); --i >= 0; )
 	{
-		return m_FontAliases[i]._font;
+		const char *name = m_FontAliases[i]._fontName.String();
+		Assert( name );
+		if (!Q_strnicmp(fontName, name, FONT_ALIAS_NAME_LENGTH ))
+		{
+			return m_FontAliases[i]._font;
+		}
 	}
 
 	// No dice

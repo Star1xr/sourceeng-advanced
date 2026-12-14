@@ -101,6 +101,8 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+// retail predates the bounded copies
+#define V_strcpy_safe( dest, src )	Q_strcpy( dest, src )
 
 #define DENY_SOUND		"common/bugreporter_failed"
 #define SUCCEED_SOUND	"common/bugreporter_succeeded"
@@ -429,7 +431,7 @@ private:
 //-----------------------------------------------------------------------------
 CBugReportUploadProgressDialog::CBugReportUploadProgressDialog(Panel *parent, const char *name, const char *title, const char *message) : Frame(parent, name)
 {
-	SetSize(300, 160);
+	SetSize( PROPORTIONAL_VALUE( 300 ), PROPORTIONAL_VALUE( 160 ) );
 	SetSizeable(false);
 	MoveToFront();
 	SetTitle(title, true);
@@ -494,7 +496,7 @@ private:
 //-----------------------------------------------------------------------------
 CBugReportFinishedDialog::CBugReportFinishedDialog(Panel *parent, const char *name, const char *title, const char *message) : Frame(parent, name)
 {
-	SetSize(300, 160);
+	SetSize( PROPORTIONAL_VALUE( 300 ), PROPORTIONAL_VALUE( 160 ) );
 	SetSizeable(false);
 	MoveToFront();
 	SetTitle(title, true);
@@ -939,9 +941,9 @@ bool CBugUIPanel::Init()
 		m_pIncludedFiles->SetVisible( false );
 		m_pSubmitter->SetVisible( false );
 
-		if ( Steam3Client().SteamUser() )
+		if ( SteamUser() )
 		{
-			m_pSubmitterLabel->SetText( Steam3Client().SteamUser()->GetSteamID().Render() );
+			m_pSubmitterLabel->SetText( SteamUser()->GetSteamID().Render() );
 		}
 		else
 		{
@@ -1858,7 +1860,7 @@ void CBugUIPanel::OnSubmit()
 		extern CGlobalVars g_ServerGlobalVariables;
 		char misc2[ 256 ];
 
-		time_t mapfiletime = g_pFileSystem->GetFileTime( modelloader->GetName( host_state.worldmodel ), "GAME" );
+		long mapfiletime = g_pFileSystem->GetFileTime( modelloader->GetName( host_state.worldmodel ), "GAME" );
 		if ( !isPublic && mapfiletime != 0L )
 		{
 			char filetimebuf[ 64 ];
@@ -2851,19 +2853,19 @@ bool CBugUIPanel::AutoFillToken( char const *token, bool partial )
 
 void CBugUIPanel::CheckContinueQueryingSteamForCSERList()
 {
-	if ( !m_bQueryingSteamForCSER || !Steam3Client().SteamUtils() )
-	{
-		return;
-	}
-	
-	uint32 unIP;
-	uint16 usPort;
-	Steam3Client().SteamUtils()->GetCSERIPPort( &unIP, &usPort );
-	if ( unIP )
-	{
-		m_cserIP.SetIPAndPort( unIP, usPort );
-		m_bQueryingSteamForCSER = false;
-	}
+
+
+
+
+
+
+
+
+
+
+
+
+
 }
 
 static CBugUIPanel *g_pBugUI = NULL;

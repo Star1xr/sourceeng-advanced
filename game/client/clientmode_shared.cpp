@@ -9,8 +9,6 @@
 
 
 #include "cbase.h"
-#include "VGuiMatSurface/IMatSystemSurface.h"
-#include "cdll_client_int.h"
 #include "clientmode_shared.h"
 #include "iinput.h"
 #include "view_shared.h"
@@ -20,9 +18,6 @@
 #include <vgui/IVGui.h>
 #include <vgui/Cursor.h>
 #include <vgui/IPanel.h>
-#include <vgui/ISurface.h>
-#include <vgui/IScheme.h>
-#include <vgui_controls/Controls.h>
 #include <vgui/IInput.h>
 #include "engine/IEngineSound.h"
 #include <KeyValues.h>
@@ -150,32 +145,6 @@ CON_COMMAND( hud_reloadscheme, "Reloads hud layout and animation scripts." )
 	mode->ReloadScheme();
 }
 
-// merged episodes: queued by merged_switch. The menus keep their Half-Life 2 fonts (their schemes are not
-// touched); only the HUD scheme (ClientScheme.res: weapon icon fonts, ep2 additions...) follows the game.
-CON_COMMAND( merged_hud_refresh, "" )
-{
-	vgui::scheme()->ReloadSchemeFile( "resource/ClientScheme.res" );
-	// only the glyph textures are dropped (keyed by font handle); fonts themselves are not rebuilt, so the
-	// menus keep their look and nothing re-enters the vgui frame
-	if ( g_pMatSystemSurface )
-		g_pMatSystemSurface->ClearFontGlyphTextures();
-
-	ClientModeShared *mode = ( ClientModeShared * )GetClientModeNormal();
-	if ( mode )
-		mode->ReloadScheme();
-}
-
-CON_COMMAND( messagemode, "Opens chat dialog" )
-{
-	ClientModeShared *mode = ( ClientModeShared * )GetClientModeNormal();
-	mode->StartMessageMode( MM_SAY );
-}
-
-CON_COMMAND( messagemode2, "Opens chat dialog" )
-{
-	ClientModeShared *mode = ( ClientModeShared * )GetClientModeNormal();
-	mode->StartMessageMode( MM_SAY_TEAM );
-}
 
 #ifdef _DEBUG
 CON_COMMAND_F( crash, "Crash the client. Optional parameter -- type of crash:\n 0: read from NULL\n 1: write to NULL\n 2: DmCrashDump() (xbox360 only)", FCVAR_CHEAT )
@@ -665,6 +634,27 @@ int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCu
 	if ( engine->Con_IsVisible() )
 		return 1;
 	
+	// Should we start typing a message?
+	if ( pszCurrentBinding &&
+		( Q_strcmp( pszCurrentBinding, "messagemode" ) == 0 ||
+		  Q_strcmp( pszCurrentBinding, "say" ) == 0 ) )
+	{
+		if ( down )
+		{
+			StartMessageMode( MM_SAY );
+		}
+		return 0;
+	}
+	else if ( pszCurrentBinding &&
+				( Q_strcmp( pszCurrentBinding, "messagemode2" ) == 0 ||
+				  Q_strcmp( pszCurrentBinding, "say_team" ) == 0 ) )
+	{
+		if ( down )
+		{
+			StartMessageMode( MM_SAY_TEAM );
+		}
+		return 0;
+	}
 	// If we're voting...
 #ifdef VOTING_ENABLED
 	CHudVote *pHudVote = GET_HUDELEMENT( CHudVote );
@@ -907,7 +897,7 @@ void ClientModeShared::Disable()
 	m_pViewport->SetVisible( false );
 }
 
-
+#ifndef CLIENTMODE_LAYOUT_FORCE
 void ClientModeShared::Layout()
 {
 	vgui::VPANEL pRoot = VGui_GetClientDLLRootPanel();
@@ -929,6 +919,50 @@ void ClientModeShared::Layout()
 		}
 	}
 }
+#else
+static void HudAspectRatioChanged( IConVar *var, const char *pOldValue, float flOldValue )
+{
+	g_pClientMode->Layout( true );
+}
+
+ConVar hud_aspect( "hud_aspect", "0", FCVAR_ARCHIVE, "Force the aspect ratio of the hud. 0 to disable.", HudAspectRatioChanged );
+
+void ClientModeShared::Layout( bool bForce )
+{
+	vgui::VPANEL pRoot = VGui_GetClientDLLRootPanel();
+	int wide, tall;
+
+	// Make the viewport fill the root panel.
+	if( pRoot != 0 )
+	{
+		vgui::ipanel()->GetSize(pRoot, wide, tall);
+
+		bool changed = bForce || wide != m_nRootSize[ 0 ] || tall != m_nRootSize[ 1 ];
+		m_nRootSize[ 0 ] = wide;
+		m_nRootSize[ 1 ] = tall;
+
+		int x = 0;
+		float flAspect = hud_aspect.GetFloat();
+		if ( flAspect != 0.0f && flAspect < (float)wide / (float)tall )
+		{
+			int newWide = (int)( tall * flAspect );
+			x = ( wide - newWide ) / 2;
+			wide = newWide;
+		}
+
+		m_pViewport->SetBounds( x, 0, wide, tall );
+		if ( changed )
+		{
+			ReloadScheme();
+		}
+	}
+}
+
+void ClientModeShared::Layout()
+{
+	Layout( false );
+}
+#endif
 
 float ClientModeShared::GetViewModelFOV( void )
 {

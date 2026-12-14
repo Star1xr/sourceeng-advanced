@@ -141,11 +141,6 @@ CAudioMixer *CreateWaveMixer( IWaveData *data, int format, int nChannels, int bi
 //-----------------------------------------------------------------------------
 CAudioMixerWave::CAudioMixerWave( IWaveData *data ) : m_pData(data)
 {
-	CAudioSource *pSource = GetSource();
-	if ( pSource )
-	{
-		pSource->ReferenceAdd( this );
-	}
 
 	m_fsample_index = 0;
 	m_sample_max_loaded = 0;

@@ -17,8 +17,6 @@
 #include "vgui/ILocalize.h"
 #include "vgui/IPanel.h"
 #include "vgui/ISurface.h"
-#include "vgui/IScheme.h"
-#include "vgui_controls/Controls.h"
 #include "vgui/ISystem.h"
 #include "vgui/IVGui.h"
 #include "filesystem.h"
@@ -30,6 +28,7 @@
 #include "materialsystem/imaterialsystem.h"
 #include "sourcevr/isourcevirtualreality.h"
 #include "VGuiMatSurface/IMatSystemSurface.h"
+#include "gameui_proportional.h"
 
 using namespace vgui;
 
@@ -39,6 +38,9 @@ using namespace vgui;
 #include "IGameUIFuncs.h"
 #include "LoadingDialog.h"
 #include "BackgroundMenuButton.h"
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+#include "WorkshopDialog.h"
+#endif
 #include "vgui_controls/AnimationController.h"
 #include "vgui_controls/ImagePanel.h"
 #include "vgui_controls/Label.h"
@@ -77,6 +79,7 @@ using namespace vgui;
 #include "game/client/IGameClientExports.h"
 
 #include "OptionsSubAudio.h"
+#include "OptionsSubVideo.h"
 #include "hl2orange.spa.h"
 #include "CustomTabExplanationDialog.h"
 #if defined( _X360 )
@@ -88,6 +91,7 @@ using namespace vgui;
 #include "../engine/imatchmaking.h"
 #include "tier1/utlstring.h"
 #include "steam/steam_api.h"
+#include "iworkshop.h"
 
 #ifdef ANDROID
 #include <SDL_misc.h>
@@ -102,6 +106,7 @@ using namespace vgui;
 #define MAIN_MENU_INDENT_X360 10
 
 ConVar vgui_message_dialog_modal( "vgui_message_dialog_modal", "1", FCVAR_ARCHIVE );
+ConVar workshop_playing_campaign( "workshop_playing_campaign", "0", FCVAR_HIDDEN );
 
 extern vgui::DHANDLE<CLoadingDialog> g_hLoadingDialog;
 static CBasePanel	*g_pBasePanel = NULL;
@@ -123,21 +128,6 @@ CBasePanel *BasePanel()
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: merged episodes: after merged_switch the mounted game (and so ClientScheme.res / fonts)
-//			has changed. Re-read the schemes, throw away the font glyph cache and make every panel
-//			pick up the new HFonts. Same sequence as ctrl+shift+alt+R in vgui_controls/Frame.cpp,
-//			plus the font cache reset. Queued by merged_switch.
-//-----------------------------------------------------------------------------
-CON_COMMAND( merged_gameui_refresh, "" )
-{
-	vgui::scheme()->ReloadSchemes();
-	vgui::surface()->ResetFontCaches();
-
-	if ( g_pBasePanel )
-		g_pBasePanel->InvalidateLayout( false, true );
-}
-
-//-----------------------------------------------------------------------------
 // Purpose: hack function to give the module loader access to the main panel handle
 //			only used in VguiSystemModuleLoader
 //-----------------------------------------------------------------------------
@@ -155,27 +145,28 @@ void CGameMenuItem::ApplySchemeSettings(IScheme *pScheme)
 {
 	BaseClass::ApplySchemeSettings(pScheme);
 
+	vgui::HFont hMainMenuFont = pScheme->GetFont( "MainMenuFont", IsProportional() );
+
 	// make fully transparent
 	SetFgColor(GetSchemeColor("MainMenu.TextColor", pScheme));
 	SetBgColor(Color(0, 0, 0, 0));
 	SetDefaultColor(GetSchemeColor("MainMenu.TextColor", pScheme), Color(0, 0, 0, 0));
+
+	if ( !hMainMenuFont )
+	{
+		hMainMenuFont = pScheme->GetFont( "MenuLarge", IsProportional() );
+	}
+
 	SetArmedColor(GetSchemeColor("MainMenu.ArmedTextColor", pScheme), Color(0, 0, 0, 0));
 	SetDepressedColor(GetSchemeColor("MainMenu.DepressedTextColor", pScheme), Color(0, 0, 0, 0));
-	SetContentAlignment(Label::a_west);
 	SetBorder(NULL);
 	SetDefaultBorder(NULL);
 	SetDepressedBorder(NULL);
 	SetKeyFocusBorder(NULL);
 
-	vgui::HFont hMainMenuFont = pScheme->GetFont( "MainMenuFont", IsProportional() );
-
 	if ( hMainMenuFont )
 	{
 		SetFont( hMainMenuFont );
-	}
-	else
-	{
-		SetFont( pScheme->GetFont( "MenuLarge", IsProportional() ) );
 	}
 	SetTextInset(0, 0);
 	SetArmedSound("UI/buttonrollover.wav");
@@ -193,6 +184,10 @@ void CGameMenuItem::ApplySchemeSettings(IScheme *pScheme)
 	{
 		SetContentAlignment(Label::a_east);
 	}
+	else
+	{
+		SetContentAlignment(Label::a_west);
+	}
 }
 
 void CGameMenuItem::PaintBackground()
@@ -208,9 +203,6 @@ void CGameMenuItem::PaintBackground()
 
 		int wide, tall;
 		GetSize( wide, tall );
-
-		DrawBoxFade( 0, 0, wide, tall, GetButtonBgColor(), 1.0f, 255, 0, true );
-		DrawBoxFade( 2, 2, wide - 4, tall - 4, Color( 0, 0, 0, 96 ), 1.0f, 255, 0, true );
 	}
 }
 
@@ -321,6 +313,8 @@ public:
 
 	CGameMenu(vgui::Panel *parent, const char *name) : BaseClass(parent, name) 
 	{
+		SetProportional( true );
+
 		if ( GameUI().IsConsoleUI() )
 		{
 			// shows graphic button hints
@@ -356,14 +350,16 @@ public:
 	{
 		BaseClass::ApplySchemeSettings(pScheme);
 
-		int height = atoi(pScheme->GetResourceString("MainMenu.MenuItemHeight"));
-		// a notch smaller (the merged game list is longer than the stock menu)
-		height = height * 88 / 100;
-		if( IsProportional() )
-			height = scheme()->GetProportionalScaledValue( height );
+		int nHeight = atoi( pScheme->GetResourceString( "MainMenu.MenuItemHeight" ) );
+		nHeight = QuickPropScale( nHeight );
+		int nMaxHeight = atoi( pScheme->GetResourceString( "MainMenu.MaxPropMenuItemHeight" ) );
+		if ( nMaxHeight )
+		{
+			nHeight = Min( nMaxHeight, nHeight );
+		}
 
 		// make fully transparent
-		SetMenuItemHeight(height);
+		SetMenuItemHeight( nHeight );
 		SetBgColor(Color(0, 0, 0, 0));
 		SetBorder(NULL);
 	}
@@ -417,15 +413,6 @@ public:
 		return BaseClass::AddMenuItem(item);
 	}
 
-	virtual int AddMenuItem(const char *itemName, wchar_t *itemText, const char *command, Panel *target, KeyValues *userData = NULL)
-	{
-		MenuItem *item = new CGameMenuItem(this, itemName);
-		item->AddActionSignalTarget(target);
-		item->SetCommand(command);
-		item->SetText(itemText);
-		item->SetUserData(userData);
-		return BaseClass::AddMenuItem(item);
-	}
 
 	virtual int AddMenuItem(const char *itemName, const char *itemText, KeyValues *command, Panel *target, KeyValues *userData = NULL)
 	{
@@ -517,17 +504,19 @@ public:
 			}
 		}
 
+		ButtonCode_t nButtonCode = GetBaseButtonCode( code );
 		m_KeyRepeat.KeyDown( code );
 
 		int nDir = 0;
 
-		switch ( code )
+		switch ( nButtonCode )
 		{
 		case KEY_XBUTTON_UP:
 		case KEY_XSTICK1_UP:
 		case KEY_XSTICK2_UP:
 		case KEY_UP:
 		case STEAMCONTROLLER_DPAD_UP:
+		case STEAMCONTROLLER_LEFT_PAD_UP:
 			nDir = -1;
 			break;
 
@@ -536,6 +525,7 @@ public:
 		case KEY_XSTICK2_DOWN:
 		case KEY_DOWN:
 		case STEAMCONTROLLER_DPAD_DOWN:
+		case STEAMCONTROLLER_LEFT_PAD_DOWN:
 			nDir = 1;
 			break;
 		}
@@ -551,7 +541,7 @@ public:
 				return;
 			}
 		}
-		else if ( code == KEY_XBUTTON_A || code == STEAMCONTROLLER_A )
+		else if ( nButtonCode == KEY_XBUTTON_A || nButtonCode == STEAMCONTROLLER_A )
 		{
 			CUtlSortVector< SortedPanel_t, CSortedPanelYLess > vecSortedButtons;
 			VguiPanelGetSortedChildButtonList( this, (void*)&vecSortedButtons );
@@ -569,10 +559,10 @@ public:
 		BaseClass::OnKeyCodePressed( code );
 
 		// HACK: Allow F key bindings to operate even here
-		if ( IsPC() && code >= KEY_F1 && code <= KEY_F12 )
+		if ( IsPC() && nButtonCode >= KEY_F1 && nButtonCode <= KEY_F12 )
 		{
 			// See if there is a binding for the FKey
-			const char *binding = gameuifuncs->GetBindingForButtonCode( code );
+			const char *binding = gameuifuncs->GetBindingForButtonCode( nButtonCode );
 			if ( binding && binding[0] )
 			{
 				// submit the entry as a console commmand
@@ -627,6 +617,23 @@ public:
 		}
 	}
 
+	void SetMenuCategory( const char *pszMenuCategory )
+	{
+		m_strMenuCategory.Set( pszMenuCategory );
+		for ( int i = 0; i < GetChildCount(); i++ )
+		{
+			Panel *pChild = GetChild( i );
+			CGameMenuItem *pMenuItem = dynamic_cast<CGameMenuItem *>( pChild );
+			if ( !pMenuItem )
+				continue;
+
+			if ( !pMenuItem->m_strMenuCategory.Length() )
+				continue;
+		}
+
+		InvalidateLayout();
+	}
+
 	void UpdateMenuItemState( bool isInGame, bool isMultiplayer, bool isInReplay, bool isVREnabled, bool isVRActive )
 	{
 		bool isSteam = IsPC() && ( CommandLine()->FindParm("-steam") != 0 );
@@ -636,7 +643,7 @@ public:
 		for (int i = 0; i < GetChildCount(); i++)
 		{
 			Panel *child = GetChild(i);
-			MenuItem *menuItem = dynamic_cast<MenuItem *>(child);
+			CGameMenuItem *menuItem = dynamic_cast<CGameMenuItem *>(child);
 			if (menuItem)
 			{
 				bool shouldBeVisible = true;
@@ -681,11 +688,41 @@ public:
 				{
 					shouldBeVisible = false;
 				}
+				else if ( isInGame && kv->GetInt( "NotInGame" ) )
+				{
+					shouldBeVisible = false;
+				}
 
 				// If we're playing back a replay, hide everything else
 				if ( isInReplay && !kv->GetInt("OnlyInReplay") )
 				{
 					shouldBeVisible = false;
+				}
+
+				const char *pszMenuMod = kv->GetString( "MenuMod", "" );
+				if ( Q_strlen( pszMenuMod ) > 0 && V_stricmp( pszMenuMod, "hl2" ) )
+				{
+					shouldBeVisible = false;
+				}
+
+				const char *pszMenuCategory = kv->GetString( "MenuCategory", "" );
+				if ( Q_strlen( pszMenuCategory ) > 0 )
+				{
+					const char *pszCurrentCategory = GetMenuCategory();
+					if ( V_stricmp( pszMenuCategory, pszCurrentCategory ) )
+					{
+						shouldBeVisible = false;
+					}
+				}
+
+				const char *pszExcludeFromMenuCategory = kv->GetString( "ExcludeFromMenuCategory", "" );
+				if ( Q_strlen( pszExcludeFromMenuCategory ) )
+				{
+					const char *pszCurrentCategory = GetMenuCategory();
+					if ( V_stristr( pszExcludeFromMenuCategory, pszCurrentCategory ) )
+					{
+						shouldBeVisible = false;
+					}
 				}
 
 				menuItem->SetVisible( shouldBeVisible );
@@ -694,10 +731,8 @@ public:
 
 		if ( !isInGame )
 		{
-			// Sort them into their original order.
-			// (Counts the items, not the child panels: the separator panels of the merged
-			// game list are children too and used to push the ids past the last item.)
-			for ( int j = 0; j < GetItemCount() - 1; j++ )
+			// Sort them into their original order
+			for ( int j = 0; j < GetChildCount() - 2; j++ )
 			{
 				MoveMenuItem( j, j + 1 );
 			}
@@ -705,9 +740,9 @@ public:
 		else
 		{
 			// Sort them into their in game order
-			for ( int i = 0; i < GetItemCount(); i++ )
+			for ( int i = 0; i < GetChildCount(); i++ )
 			{
-				for ( int j = i; j < GetItemCount() - 1; j++ )
+				for ( int j = i; j < GetChildCount() - 2; j++ )
 				{
 					int iID1 = GetMenuID( j );
 					int iID2 = GetMenuID( j + 1 );
@@ -718,8 +753,6 @@ public:
 					KeyValues *kv1 = menuItem1->GetUserData();
 					KeyValues *kv2 = menuItem2->GetUserData();
 
-					if( !kv1 || !kv2 )
-						continue;
 
 					if ( kv1->GetInt("InGameOrder") > kv2->GetInt("InGameOrder") )
 						MoveMenuItem( iID2, iID1 );
@@ -727,6 +760,7 @@ public:
 			}
 		}
 
+		ForceCalculateWidth();
 		InvalidateLayout();
 
 		if ( m_pConsoleFooter )
@@ -751,9 +785,19 @@ public:
 		}
 	}
 
-    MESSAGE_FUNC_HANDLE( OnCursorEnteredMenuItem, "CursorEnteredMenuItem", menuItem);
+	const char *GetMenuCategory()
+	{
+		return ( workshop_playing_campaign.GetInt() && engine->IsInGame() ) ? "workshop" : m_strMenuCategory.String();
+	}
+
+#ifdef PLATFORM_64BITS
+	MESSAGE_FUNC_HANDLE( OnCursorEnteredMenuItem, "CursorEnteredMenuItem", menuItem);
+#else
+	MESSAGE_FUNC_INT( OnCursorEnteredMenuItem, "CursorEnteredMenuItem", VPanel);
+#endif
 
 private:
+	CUtlString		m_strMenuCategory;
 	CFooterPanel *m_pConsoleFooter;
 	vgui::CKeyRepeatHandler	m_KeyRepeat;
 	vgui::VPANEL	m_hMainMenuOverridePanel;
@@ -762,8 +806,14 @@ private:
 //-----------------------------------------------------------------------------
 // Purpose: Respond to cursor entering a menuItem.
 //-----------------------------------------------------------------------------
+#ifdef PLATFORM_64BITS
 void CGameMenu::OnCursorEnteredMenuItem(VPANEL menuItem)
 {
+#else
+void CGameMenu::OnCursorEnteredMenuItem(int VPanel)
+{
+	VPANEL menuItem = (VPANEL)VPanel;
+#endif
 	MenuItem *item = static_cast<MenuItem *>(ipanel()->GetPanel(menuItem, GetModuleName()));
 	KeyValues *pCommand = item->GetCommand();
 	if ( !pCommand->GetFirstSubKey() )
@@ -772,85 +822,21 @@ void CGameMenu::OnCursorEnteredMenuItem(VPANEL menuItem)
 	if ( !pszCmd || !pszCmd[0] )
 		return;
 
+#ifdef PLATFORM_64BITS
 	BaseClass::OnCursorEnteredMenuItem( menuItem );
+#else
+	BaseClass::OnCursorEnteredMenuItem( VPanel );
+#endif
 }
 
 static CBackgroundMenuButton* CreateMenuButton( CBasePanel *parent, const char *panelName, const wchar_t *panelText )
 {
 	CBackgroundMenuButton *pButton = new CBackgroundMenuButton( parent, panelName );
+	pButton->SetProportional(true);
 	pButton->SetCommand("OpenGameMenu");
 	pButton->SetText(panelText);
 
 	return pButton;
-}
-
-// Merged episodes: title / title2 of a game, read from its own gameinfo.txt
-static bool Merged_ReadTitles( const char *pGame, wchar_t *pTitle, int nTitleSize, wchar_t *pTitle2, int nTitle2Size )
-{
-	char szDir[MAX_PATH], szInfo[MAX_PATH];
-	Q_strncpy( szDir, engine->GetGameDirectory(), sizeof( szDir ) );
-	Q_StripTrailingSlash( szDir );
-	Q_StripLastDir( szDir, sizeof( szDir ) );
-	Q_snprintf( szInfo, sizeof( szInfo ), "%s%s%c%s", szDir, pGame, CORRECT_PATH_SEPARATOR, "gameinfo.txt" );
-	Q_FixSlashes( szInfo );
-
-	KeyValues *kv = new KeyValues( "GameInfo" );
-	bool bOk = kv->LoadFromFile( g_pFullFileSystem, szInfo, NULL );
-	if ( bOk )
-	{
-		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title", "" ), pTitle, nTitleSize * sizeof( wchar_t ) );
-		g_pVGuiLocalize->ConvertANSIToUnicode( kv->GetString( "title2", "" ), pTitle2, nTitle2Size * sizeof( wchar_t ) );
-		// title2 is shown in a plain font: upper case, and the logo font's "=" decoration becomes a single line
-		wchar_t *pOut = pTitle2;
-		for ( const wchar_t *c = pTitle2; *c; c++ )
-		{
-			wchar_t ch = *c;
-			if ( ch >= L'a' && ch <= L'z' )
-				ch = ch - L'a' + L'A';
-			else if ( ch == L'=' )
-			{
-				// a run of "=" (like "==") becomes one line
-				while ( c[1] == L'=' )
-					c++;
-				ch = 0x2014;
-			}
-			*pOut++ = ch;
-		}
-		*pOut = 0;
-
-		// letter spacing (the font has no tracking): a space between letters, a wide gap between words
-		wchar_t wszSpaced[256];
-		int n = 0;
-		for ( const wchar_t *c = pTitle2; *c && n < 250; c++ )
-		{
-			if ( *c == L' ' )
-			{
-				wszSpaced[n++] = L' ';
-				wszSpaced[n++] = L' ';
-				continue;
-			}
-			wszSpaced[n++] = *c;
-			if ( c[1] && c[1] != L' ' )
-				wszSpaced[n++] = L' ';
-		}
-		wszSpaced[n] = 0;
-		if ( n < nTitle2Size )
-			wcscpy( pTitle2, wszSpaced );
-	}
-	kv->deleteThis();
-	return bOk;
-}
-
-static void CBasePanel_SetMergedTitles( CUtlVector< CBackgroundMenuButton * > &buttons, const char *pGame )
-{
-	wchar_t wszTitle[128], wszTitle2[128];
-	if ( buttons.Count() >= 2 && Merged_ReadTitles( pGame, wszTitle, 128, wszTitle2, 128 ) )
-	{
-		buttons[0]->SetText( wszTitle );
-		buttons[1]->SetText( wszTitle2 );
-		buttons[0]->InvalidateLayout();
-		buttons[1]->InvalidateLayout();
-	}
 }
 
 bool g_bIsCreatingNewGameMenuForPreFetching = false;
@@ -860,8 +846,6 @@ bool g_bIsCreatingNewGameMenuForPreFetching = false;
 //-----------------------------------------------------------------------------
 CBasePanel::CBasePanel() : Panel(NULL, "BaseGameUIPanel")
 {
-	if( NeedProportional() )
-		SetProportional( true );
 
 	g_pBasePanel = this;
 	m_bLevelLoading = false;
@@ -882,6 +866,7 @@ CBasePanel::CBasePanel() : Panel(NULL, "BaseGameUIPanel")
 	m_pConsoleControlSettings = NULL;
 	m_bCopyFrameBuffer = false;
 	m_bUseRenderTargetImage = false;
+	m_bDrawingBackgroundImage = false;
 	m_ExitingFrameCount = 0;
 	m_bXUIVisible = false;
 	m_bUseMatchmaking = false;
@@ -896,11 +881,15 @@ CBasePanel::CBasePanel() : Panel(NULL, "BaseGameUIPanel")
 	m_iStorageID = XBX_INVALID_STORAGE_ID;
 	m_pAsyncJob = NULL;
 	m_pStorageDeviceValidatedNotify = NULL;
+	m_iSwitchModState = 0;
 
 	m_iRenderTargetImageID = -1;
 	m_iBackgroundImageID = -1;
 	m_iProductImageID = -1;
 	m_iLoadingImageID = -1;
+
+	Q_memset( m_hGameTitleFont, 0, sizeof( m_hGameTitleFont ) );
+	m_hWorkshopTitleFont = 0;
 
 	if ( GameUI().IsConsoleUI() )
 	{
@@ -923,8 +912,16 @@ CBasePanel::CBasePanel() : Panel(NULL, "BaseGameUIPanel")
 #endif
 	}
 
-	m_pGameMenuButtons.AddToTail( CreateMenuButton( this, "GameMenuButton", ModInfo().GetGameTitle() ) );
-	m_pGameMenuButtons.AddToTail( CreateMenuButton( this, "GameMenuButton2", ModInfo().GetGameTitle2() ) );
+	if ( !IsSteamDeck() )
+	{
+		m_pGameMenuButtons.AddToTail( CreateMenuButton( this, "GameMenuButton", ModInfo().GetGameTitle() ) );
+		m_pGameMenuButtons.AddToTail( CreateMenuButton( this, "GameMenuButton2", ModInfo().GetGameTitle2() ) );
+
+		for ( int i = 0; i < m_pGameMenuButtons.Count(); i++ )
+		{
+			m_pGameMenuButtons[i]->SetMouseInputEnabled( false );
+		}
+	}
 #ifdef CS_BETA
 	if ( !ModInfo().NoCrosshair() ) // hack to not show the BETA for HL2 or HL1Port
 	{
@@ -933,7 +930,6 @@ CBasePanel::CBasePanel() : Panel(NULL, "BaseGameUIPanel")
 #endif // CS_BETA
 
 	m_pGameMenu = NULL;
-	m_pGameLogo = NULL;
 	m_hMainMenuOverridePanel = NULL;
 
 	if ( SteamClient() )
@@ -975,6 +971,11 @@ CBasePanel::CBasePanel() : Panel(NULL, "BaseGameUIPanel")
 		
 		ArmFirstMenuItem();
 		m_pConsoleAnimationController->StartAnimationSequence( "InitializeUILayout" );
+	}
+
+	if ( IsSteamDeck() )
+	{
+		ArmFirstMenuItem();
 	}
 
 	// Record data used for rich presence updates
@@ -1072,10 +1073,66 @@ CBasePanel::~CBasePanel()
 	}
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: steps the expansion switch started by SwitchExpansion()
+//-----------------------------------------------------------------------------
+void CBasePanel::OnThink()
+{
+	if ( m_iSwitchModState && !m_strSwitchMod.IsEmpty() )
+	{
+		switch ( m_iSwitchModState )
+		{
+		case 1:
+			if ( m_flSwitchModTransition >= 1.0f )
+			{
+				SetMenuAlpha( 0 );
+				for ( int i = 0; i < m_pGameMenuButtons.Count(); ++i )
+				{
+					m_pGameMenuButtons[i]->SetVisible( false );
+				}
+
+				const char *pszMenuCategory = m_strSwitchMod.String();
+				m_pGameMenu->SetMenuCategory( pszMenuCategory );
+				if ( engine->IsConnected() )
+				{
+					m_iSwitchModState = 2;
+
+					CFmtStr strCommand( "disconnect\n" );
+					engine->ClientCmd_Unrestricted( strCommand );
+				}
+				else
+				{
+					m_iSwitchModState = 3;
+				}
+			}
+			break;
+
+		case 3:
+			{
+				CFmtStr strCommand( "launchmod %s\nstartupmenu force", m_strSwitchMod.Get() );
+				engine->ClientCmd_Unrestricted( strCommand );
+				m_iSwitchModState = 4;
+			}
+			break;
+
+		case 5:
+			for ( int i = 0; i < m_pGameMenuButtons.Count(); ++i )
+			{
+				m_pGameMenuButtons[i]->SetVisible( true );
+			}
+			UpdateGameMenus();
+			SetMenuAlpha( 0 );
+			m_iSwitchModState = 0;
+			break;
+		}
+	}
+
+	BaseClass::OnThink();
+}
+
 static const char *g_rgValidCommands[] =
 {
 	"OpenGameMenu",
-	"OpenConsole",
 	"OpenPlayerListDialog",
 	"OpenNewGameDialog",
 	"OpenLoadGameDialog",
@@ -1093,6 +1150,7 @@ static const char *g_rgValidCommands[] =
 	"QuitNoConfirm",
 	"ResumeGame",
 	"Disconnect",
+	"OpenMainMenuDialog",
 };
 
 static void CC_GameMenuCommand( const CCommand &args )
@@ -1111,6 +1169,8 @@ static void CC_GameMenuCommand( const CCommand &args )
 
 	vgui::ivgui()->PostMessage( g_pBasePanel->GetVPanel(), new KeyValues("Command", "command", args[1] ), NULL);
 }
+
+static bool UtlStringLessFunc( const CUtlString &lhs, const CUtlString &rhs );
 
 static int CC_GameMenuCompletionFunc( char const *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
 {
@@ -1167,16 +1227,28 @@ static ConCommand gamemenucommand( "gamemenucommand", CC_GameMenuCommand, "Issue
 //-----------------------------------------------------------------------------
 void CBasePanel::PaintBackground()
 {
+	bool bDrawingBackgroundImage;
 	if ( !GameUI().IsInLevel() || g_hLoadingDialog.Get() || m_ExitingFrameCount )
 	{
 		// not in the game or loading dialog active or exiting, draw the ui background
+		bDrawingBackgroundImage = true;
 		DrawBackgroundImage();
 	}
-	else if ( IsX360() )
+	else
 	{
-		// only valid during loading from level to level
-		m_bUseRenderTargetImage = false;
+		bDrawingBackgroundImage = false;
+		if ( IsSteamDeck() )
+		{
+			// only valid during loading from level to level
+			m_bUseRenderTargetImage = false;
+		}
 	}
+
+	if ( m_bDrawingBackgroundImage != bDrawingBackgroundImage )
+	{
+		UpdateBackgroundImages();
+	}
+	m_bDrawingBackgroundImage = bDrawingBackgroundImage;
 
 	if ( m_flBackgroundFillAlpha )
 	{
@@ -1205,12 +1277,31 @@ void CBasePanel::UpdateBackgroundState()
 	{
 		SetBackgroundRenderState( BACKGROUND_LEVEL );
 	}
+	else if ( m_iSwitchModState )
+	{
+		SetBackgroundRenderState( BACKGROUND_SWITCHMOD );
+	}
 	else if ( GameUI().IsInBackgroundLevel() && !m_bLevelLoading )
 	{
 		// 360 guarantees a progress bar
 		// level loading is truly completed when the progress bar is gone, then transition to main menu
 		if ( IsPC() || ( IsX360() && !g_hLoadingDialog.Get() ) )
 		{
+			char szExpansion[16];
+			if ( g_pFullFileSystem->GetCurrentGameExpansionId( szExpansion, sizeof( szExpansion ) ) )
+			{
+				ConVarRef hl2_expansion_transition( "hl2_expansion_transition" );
+				if ( hl2_expansion_transition.IsValid() )
+				{
+					CUtlString strTransition( hl2_expansion_transition.GetString() );
+					if ( strTransition.Length() )
+					{
+						hl2_expansion_transition.SetValue( "" );
+						SwitchExpansion( strTransition.Get() );
+					}
+				}
+			}
+
 			SetBackgroundRenderState( BACKGROUND_MAINMENU );
 		}
 	}
@@ -1223,7 +1314,7 @@ void CBasePanel::UpdateBackgroundState()
 		SetBackgroundRenderState( BACKGROUND_DISCONNECTED );
 	}
 
-	if ( GameUI().IsConsoleUI() )
+	if ( GameUI().IsConsoleUI() || IsSteamDeck() )
 	{
 		if ( !m_ExitingFrameCount && !m_bLevelLoading && !g_hLoadingDialog.Get() && GameUI().IsInLevel() )
 		{
@@ -1299,7 +1390,7 @@ void CBasePanel::UpdateBackgroundState()
 
 	// check to see if the game title should be dimmed
 	// don't transition on level change
-	if ( m_bLevelLoading )
+	if ( m_bLevelLoading || m_iSwitchModState )
 		return;
 
 	bool bNeedDarkenedTitleText = bHaveActiveDialogs;
@@ -1347,15 +1438,6 @@ void CBasePanel::SetBackgroundRenderState(EBackgroundState state)
 	// apply state change transition
 	float frametime = engine->Time();
 
-	if ( m_eBackgroundState == BACKGROUND_INITIAL && ( state == BACKGROUND_DISCONNECTED || state == BACKGROUND_MAINMENU ) )
-	{
-		ConVar* dev_loadtime_mainmenu = cvar->FindVar( "dev_loadtime_mainmenu" );
-		if (dev_loadtime_mainmenu) {
-			dev_loadtime_mainmenu->SetValue( frametime );
-		}
-	}
-
-
 	m_bRenderingBackgroundTransition = false;
 	m_bFadingInMenus = false;
 
@@ -1396,7 +1478,7 @@ void CBasePanel::SetBackgroundRenderState(EBackgroundState state)
 	}
 	else if ( state == BACKGROUND_LOADING )
 	{
-		if ( GameUI().IsConsoleUI() )
+		if ( GameUI().IsConsoleUI() || IsSteamDeck() )
 		{
 			RunAnimationWithCallback( this, "InstantHideMainMenu", new KeyValues( "LoadMap" ) );
 		}
@@ -1459,7 +1541,7 @@ void CBasePanel::OnLevelLoadingStarted()
 		m_hMatchmakingBasePanel->OnCommand( "LevelLoadingStarted" );
 	}
 
-	if ( IsX360() && m_eBackgroundState == BACKGROUND_LEVEL )
+	if ( IsSteamDeck() && m_eBackgroundState == BACKGROUND_LEVEL )
 	{
 		// already in a level going to another level
 		// frame buffer is about to be cleared, copy it off for ui backing purposes
@@ -1470,8 +1552,76 @@ void CBasePanel::OnLevelLoadingStarted()
 //-----------------------------------------------------------------------------
 // Purpose: notification
 //-----------------------------------------------------------------------------
+void CBasePanel::OnDisconnectFromServer( uint8 eSteamLoginFailure )
+{
+	if ( m_iSwitchModState == 2 )
+	{
+		m_iSwitchModState = 3;
+	}
+
+	char szExpansion[16];
+	if ( g_pFullFileSystem->GetCurrentGameExpansionId( szExpansion, sizeof( szExpansion ) ) )
+	{
+		bool bExpansion = true;
+		if ( m_pGameMenu )
+		{
+			const char *pszMenuCategory = m_pGameMenu->GetMenuCategory();
+			if ( pszMenuCategory )
+			{
+				if ( !V_stricmp( pszMenuCategory, "main" ) )
+				{
+					bExpansion = false;
+				}
+			}
+		}
+		UpdateTitleText( bExpansion );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: notification
+//-----------------------------------------------------------------------------
 void CBasePanel::OnLevelLoadingFinished()
 {
+	if ( ModInfo().IsHL2Complete() )
+	{
+		if ( m_iSwitchModState == 4 )
+		{
+			m_iSwitchModState = 5;
+			UpdateBackgroundImages();
+		}
+
+		bool bExpansion = true;
+		if ( m_pGameMenu )
+		{
+			const char *pszMenuCategory = m_pGameMenu->GetMenuCategory();
+			if ( pszMenuCategory )
+			{
+				if ( !V_stricmp( pszMenuCategory, "main" ) )
+				{
+					bExpansion = false;
+				}
+			}
+		}
+		UpdateTitleText( bExpansion );
+
+		const char *pszExpansion = NULL;
+		ConVarRef hl2_expansion( "hl2_expansion" );
+		if ( hl2_expansion.IsValid() )
+		{
+			pszExpansion = hl2_expansion.GetString();
+		}
+		if ( V_strlen( pszExpansion ) == 0 )
+		{
+			pszExpansion = "hl2";
+		}
+
+		if ( V_stricmp( pszExpansion, m_strCurrentGame.Get() ) )
+		{
+			m_strCurrentGame = pszExpansion;
+		}
+	}
+
 	m_bLevelLoading = false;
 
 	if ( m_hMatchmakingBasePanel.Get() )
@@ -1481,11 +1631,110 @@ void CBasePanel::OnLevelLoadingFinished()
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: sets the title buttons for the current expansion or workshop campaign
+//-----------------------------------------------------------------------------
+void CBasePanel::UpdateTitleText( bool bExpansion )
+{
+	const char *pszGame = NULL;
+	if ( bExpansion )
+	{
+		ConVarRef hl2_expansion( "hl2_expansion" );
+		if ( hl2_expansion.IsValid() )
+		{
+			pszGame = hl2_expansion.GetString();
+		}
+	}
+	else
+	{
+		pszGame = m_strStartupGame.Get();
+	}
+
+	if ( V_strlen( pszGame ) == 0 )
+	{
+		pszGame = "hl2";
+	}
+
+	if ( m_pGameMenuButtons.Count() < 2 )
+		return;
+
+	for ( int i = 0; i < 2; i++ )
+	{
+		if ( !m_hGameTitleFont[i] )
+		{
+			m_hGameTitleFont[i] = m_pGameMenuButtons[i]->GetFont();
+		}
+	}
+
+	if ( !m_hWorkshopTitleFont )
+	{
+		IScheme *pScheme = vgui::scheme()->GetIScheme( vgui::scheme()->GetScheme( "SourceScheme" ) );
+		m_hWorkshopTitleFont = pScheme->GetFont( "WorkshopLogo", true );
+	}
+
+	if ( !V_stricmp( pszGame, "episodic" ) )
+	{
+		m_pGameMenuButtons[0]->SetText( "HALF-LIFE'" );
+		m_pGameMenuButtons[1]->SetText( "== episode one ==" );
+	}
+	else if ( !V_stricmp( pszGame, "ep2" ) )
+	{
+		m_pGameMenuButtons[0]->SetText( "HALF-LIFE'" );
+		m_pGameMenuButtons[1]->SetText( "== episode two ==" );
+	}
+	else
+	{
+		m_pGameMenuButtons[0]->SetText( "" );
+		m_pGameMenuButtons[1]->SetText( "HALF-LIFE'" );
+	}
+
+	if ( workshop_playing_campaign.GetInt() && engine->IsInGame() )
+	{
+		CUtlVector< PublishedFileId_t > items;
+		PublishedFileId_t nCampaignID = 0;
+		workshop->GetCurrentCampaign( items, nCampaignID );
+
+		WorkshopItem_t *pItem = workshop->GetItem( nCampaignID );
+		if ( pItem )
+		{
+			const char *pszTitle = pItem->m_Details.m_rgchTitle;
+			const char *pszOverride = pItem->m_pCampaignData->GetString( "TitleOverride", "" );
+			if ( pszOverride && pszOverride[0] )
+			{
+				pszTitle = pszOverride;
+			}
+
+			wchar_t wszTitle[ k_cchPublishedDocumentTitleMax ];
+			wszTitle[0] = L'\0';
+			g_pVGuiLocalize->ConvertANSIToUnicode( pszTitle, wszTitle, sizeof( wszTitle ) );
+			wszTitle[ ARRAYSIZE( wszTitle ) - 1 ] = L'\0';
+
+			m_pGameMenuButtons[0]->SetText( "" );
+			m_pGameMenuButtons[1]->SetText( wszTitle );
+			m_pGameMenuButtons[1]->SetFont( m_hWorkshopTitleFont );
+		}
+	}
+	else
+	{
+		for ( int i = 0; i < 2; i++ )
+		{
+			m_pGameMenuButtons[i]->SetFont( m_hGameTitleFont[i] );
+		}
+	}
+
+	for ( int i = 0; i < m_pGameMenuButtons.Count(); ++i )
+	{
+		m_pGameMenuButtons[i]->SizeToContents();
+	}
+}
+
+void BasePanel_RetailDeadSlot2() {}
+
+//-----------------------------------------------------------------------------
 // Draws the background image.
 //-----------------------------------------------------------------------------
 void CBasePanel::DrawBackgroundImage()
 {
-	if ( IsX360() && m_bCopyFrameBuffer )
+	if ( IsSteamDeck() && m_bCopyFrameBuffer )
 	{
 		// force the engine to do an image capture ONCE into this image's render target
 		char filename[MAX_PATH];
@@ -1510,6 +1759,13 @@ void CBasePanel::DrawBackgroundImage()
 		alpha = clamp( alpha, 0, 255 );
 	}
 
+	// fade the menus out while switching expansions
+	if ( m_iSwitchModState )
+	{
+		alpha = clamp( Floor2Int( m_flSwitchModTransition * 255.0f ), 0, 255 );
+		SetMenuAlpha( clamp( 255 - alpha, 0, 255 ) );
+	}
+
 	// an exiting process needs to opaquely cover everything
 	if ( m_ExitingFrameCount )
 	{
@@ -1519,7 +1775,7 @@ void CBasePanel::DrawBackgroundImage()
 	}
 
 	int iImageID = m_iBackgroundImageID;
-	if ( IsX360() )
+	if ( IsSteamDeck() )
 	{
 		if ( m_ExitingFrameCount )
 		{
@@ -1558,7 +1814,7 @@ void CBasePanel::DrawBackgroundImage()
 	}
 
 	// 360 always use the progress bar, TCR Requirement, and never this loading plaque
-	if ( IsPC() && ( m_bRenderingBackgroundTransition || m_eBackgroundState == BACKGROUND_LOADING ) )
+	if ( !IsSteamDeck() && ( m_bRenderingBackgroundTransition || m_eBackgroundState == BACKGROUND_LOADING ) )
 	{
 		// draw the loading image over the top
 		surface()->DrawSetColor(255, 255, 255, alpha);
@@ -1581,7 +1837,7 @@ void CBasePanel::DrawBackgroundImage()
 			// goes from [0..255]
 			alpha = (frametime - m_flFadeMenuStartTime) / (m_flFadeMenuEndTime - m_flFadeMenuStartTime) * 255;
 			alpha = clamp( alpha, 0, 255 );
-			m_pGameMenu->SetAlpha( alpha );
+			SetMenuAlpha( alpha );
 			if ( alpha == 255 )
 			{
 				m_bFadingInMenus = false;
@@ -1595,15 +1851,30 @@ void CBasePanel::DrawBackgroundImage()
 //-----------------------------------------------------------------------------
 void CBasePanel::CreateGameMenu()
 {
+	const char *pszGame = CommandLine()->ParmValue( "-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
+	bool bHL2Complete = ModInfo().IsHL2Complete();
+	CUtlString strGame( pszGame );
+	if ( bHL2Complete )
+	{
+		ConVarRef hl2_expansion( "hl2_expansion" );
+		if ( hl2_expansion.IsValid() )
+		{
+			strGame = hl2_expansion.GetString();
+		}
+
+		if ( !strGame.Length() )
+		{
+			strGame = "hl2";
+		}
+	}
+
+	m_strStartupGame = pszGame;
+	m_strCurrentGame = m_strStartupGame;
+
 	// load settings from config file
 	KeyValues *datafile = new KeyValues("GameMenu");
 	datafile->UsesEscapeSequences( true );	// VGUI uses escape sequences
-	{
-		ConVarRef merged( "merged_games", true );
-		m_bMerged = merged.IsValid() && merged.GetBool() && !GameUI().IsConsoleUI();
-		if ( m_bMerged )
-			CBasePanel_SetMergedTitles( m_pGameMenuButtons, "hl2" );	// title2 formatting from the start
-	}
+	m_pGameMenu = NULL;
 	if (datafile->LoadFromFile( g_pFullFileSystem, "Resource/GameMenu.res" ) )
 	{
 		m_pGameMenu = RecursiveLoadGameMenu(datafile);
@@ -1618,20 +1889,9 @@ void CBasePanel::CreateGameMenu()
 		// start invisible
 		SETUP_PANEL( m_pGameMenu );
 		m_pGameMenu->SetAlpha( 0 );
-		Msg( "GameUI: game menu has %d items (merged=%d)\n", m_pGameMenu->GetItemCount(), (int)m_bMerged );
 	}
 
-	if ( m_bMerged )
-	{
-		// keep the script, the game page is rebuilt from it on every page change
-		if ( m_pGameMenuData )
-			m_pGameMenuData->deleteThis();
-		m_pGameMenuData = datafile;
-	}
-	else
-	{
-		datafile->deleteThis();
-	}
+	datafile->deleteThis();
 }
 
 //-----------------------------------------------------------------------------
@@ -1645,16 +1905,12 @@ void CBasePanel::CreateGameLogo()
 
 		if ( m_pGameLogo )
 		{
-			SETUP_PANEL( m_pGameLogo );
+			SETUP_PANEL( m_pGameLogo.Get() );
 			m_pGameLogo->InvalidateLayout( true, true );
 
 			// start invisible
 			m_pGameLogo->SetAlpha( 0 );
 		}
-	}
-	else
-	{
-		m_pGameLogo = NULL;
 	}
 }
 
@@ -1686,14 +1942,6 @@ void CBasePanel::UpdateGameMenus()
 	bool isVREnabled = materials->GetCurrentConfigForVideoCard().m_nVRModeAdapter == materials->GetCurrentAdapter();
 	bool isVRActive = UseVR();
 
-	// a level started without going through the chooser (console, save game...)
-	if ( m_bMerged && isInGame && m_nMergedPage == 0 )
-	{
-		m_nMergedPage = 1;
-		RebuildMergedPage();
-		m_pGameMenu->InvalidateLayout( true, true );
-	}
-
 	// iterate all the menu items
 	m_pGameMenu->UpdateMenuItemState( isInGame, isMulti, isInReplay, isVREnabled, isVRActive );
 
@@ -1708,6 +1956,33 @@ void CBasePanel::UpdateGameMenus()
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: fades out the menus and relaunches into another expansion
+//-----------------------------------------------------------------------------
+void CBasePanel::SwitchExpansion( const char *pszExpansion )
+{
+	if ( m_iSwitchModState )
+		return;
+
+	char szExpansion[16];
+	if ( !g_pFullFileSystem->GetCurrentGameExpansionId( szExpansion, sizeof( szExpansion ) ) || V_strlen( pszExpansion ) <= 0 )
+		return;
+
+	if ( !V_stricmp( pszExpansion, szExpansion ) )
+	{
+		m_pGameMenu->SetMenuCategory( pszExpansion );
+		UpdateGameMenus();
+		UpdateTitleText( V_stricmp( pszExpansion, "main" ) != 0 );
+	}
+	else
+	{
+		m_strSwitchMod = pszExpansion;
+		m_iSwitchModState = 1;
+		m_flSwitchModTransition = 0.0f;
+		vgui::GetAnimationController()->RunAnimationCommand( this, "m_flSwitchModTransition", 1.0f, 0.0f, 0.65f, AnimationController::INTERPOLATOR_ACCEL );
+	}
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: sets up the game menu from the keyvalues
 //			the game menu is hierarchial, so this is recursive
 //-----------------------------------------------------------------------------
@@ -1715,44 +1990,9 @@ CGameMenu *CBasePanel::RecursiveLoadGameMenu(KeyValues *datafile)
 {
 	CGameMenu *menu = new CGameMenu(this, datafile->GetName());
 
-	// Items have to exist before SETUP_PANEL applies the scheme to the menu, exactly like the stock menu
-	if ( !m_bMerged )
-	{
-		FillGameMenu( menu, datafile, false );
-	}
-	else
-	{
-		menu->SetSeparatorGap( vgui::scheme()->GetProportionalScaledValue( 10 ) );
-		m_nMergedPage = 0;
-		FillMergedChooser( menu );
-	}
+	int menuWide, menuTall;
+	menu->GetSize( menuWide, menuTall );
 
-	return menu;
-}
-
-void CBasePanel::FillGameMenu( CGameMenu *menu, KeyValues *datafile, bool bBackItem )
-{
-	wchar_t *pString = g_pVGuiLocalize->Find( "#GameUI_Console" );
-
-	if( pString )
-		menu->AddMenuItem("Console", V_wcsupr(pString), "OpenConsole", this);
-	else
-		menu->AddMenuItem("Console", "CONSOLE", "OpenConsole", this);
-
-	bool bFoundServerBrowser = false;
-
-	for (KeyValues *dat = datafile->GetFirstSubKey(); dat != NULL; dat = dat->GetNextKey())
-	{
-		const char *label = dat->GetString("label", "<unknown>");
-		const char *cmd = dat->GetString("command", NULL);
-		const char *name = dat->GetString("name", label);
-
-		if( cmd && Q_strcmp(cmd, "OpenServerBrowser") == 0 )
-			bFoundServerBrowser = true;
-	}
-
-	if( !bFoundServerBrowser && !ModInfo().IsSinglePlayerOnly() )
-		menu->AddMenuItem("AntiM*dG*yButton", "#GameUI_GameMenu_FindServers", "OpenServerBrowser", this);
 
 	// loop through all the data adding items to the menu
 	for (KeyValues *dat = datafile->GetFirstSubKey(); dat != NULL; dat = dat->GetNextKey())
@@ -1761,62 +2001,19 @@ void CBasePanel::FillGameMenu( CGameMenu *menu, KeyValues *datafile, bool bBackI
 		const char *cmd = dat->GetString("command", NULL);
 		const char *name = dat->GetString("name", label);
 
-		if ( cmd && (!Q_stricmp( cmd, "OpenFriendsDialog" )
-			|| !Q_stricmp( cmd, "engine bug" )) )
+		if ( cmd && !Q_stricmp( cmd, "OpenFriendsDialog" ) && bSteamCommunityFriendsVersion )
 			continue;
 
-		if ( bBackItem && cmd && !Q_stricmp( cmd, "Quit" ) )
+		int iItem = menu->AddMenuItem(name, label, cmd, this, dat);
+		if ( dat->GetInt( "Caps", 0 ) == 1 )
 		{
-			// Outside of a level BACK takes the place of QUIT (the game list has the one universal QUIT).
-			// "OnlyInGame" keeps it for a running level. The script is only ever used for this menu.
-			dat->SetInt( "OnlyInGame", 1 );
+			menu->SetItemUppercase( iItem, true );
 		}
-
-		menu->AddMenuItem(name, label, cmd, this, dat);
 	}
 
-	if ( bBackItem )
-	{
-		// only outside of a running game ("notsingle" hides it in a single player level)
-		KeyValues *pUserData = new KeyValues( "BackItem", "notsingle", 1 );
-		menu->AddMenuItem( "MergedBack", "#Merged_Back", "MergedBack", this, pUserData );
-	}
-}
+	menu->SetMenuCategory( "main" );
 
-// The three games, a small gap, then the shared entries.
-void CBasePanel::FillMergedChooser( CGameMenu *menu )
-{
-	menu->AddMenuItem( "MergedHL2", "HALF-LIFE 2", "MergedGame hl2", this );
-	menu->AddMenuItem( "MergedEP1", "HL:2 EPISODE ONE", "MergedGame episodic", this );
-	menu->AddMenuItem( "MergedEP2", "HL:2 EPISODE TWO", "MergedGame ep2", this );
-	menu->AddSeparator();
-	menu->AddMenuItem( "MergedExtras", "#Merged_Extras", "OpenAchievementsDialog", this );
-	menu->AddMenuItem( "MergedOptions", "#GameUI_GameMenu_Options", "OpenOptionsDialog", this );
-	menu->AddMenuItem( "MergedQuit", "#GameUI_GameMenu_Quit", "Quit", this );
-}
-
-void CBasePanel::RebuildMergedPage()
-{
-	if ( !m_bMerged || !m_pGameMenu )
-		return;
-
-	m_pGameMenu->DeleteAllItems();
-	if ( m_nMergedPage == 0 )
-		FillMergedChooser( m_pGameMenu );
-	else
-		FillGameMenu( m_pGameMenu, m_pGameMenuData, true );
-}
-
-void CBasePanel::SetMergedPage( int page )
-{
-	if ( !m_bMerged || m_nMergedPage == page )
-		return;
-
-	m_nMergedPage = page;
-	RebuildMergedPage();
-	// new items need the scheme (fonts, colors) applied again
-	m_pGameMenu->InvalidateLayout( true, true );
-	ArmFirstMenuItem();
+	return menu;
 }
 
 //-----------------------------------------------------------------------------
@@ -1956,22 +2153,21 @@ void CBasePanel::PerformLayout()
 
 		// place menu buttons above middle of screen
 		m_pGameMenuButtons[i]->SetPos(m_iGameTitlePos[i].x, m_iGameTitlePos[i].y + yDiff);
-		if ( m_bMerged && i == 1 )
-		{
-			// directly under the title text
-			int tx, ty;
-			m_pGameMenuButtons[0]->GetPos( tx, ty );
-			// centered under the title text
-			int cx = tx + ( m_pGameMenuButtons[0]->GetWide() - m_pGameMenuButtons[i]->GetWide() ) / 2;
-			m_pGameMenuButtons[i]->SetPos( cx, ty + m_pGameMenuButtons[0]->GetTall() );
-		}
 		//m_pGameMenuButtons[i]->SetSize(textWide + 4, textTall + 4);
+		m_pGameMenuButtons[i]->SetVisible( true );
 	}
 
 	if ( m_pGameLogo )
 	{
 		// move the logo to sit right on top of the menu
-		m_pGameLogo->SetPos( m_iGameMenuPos.x + m_pGameLogo->GetOffsetX(), idealMenuY - m_pGameLogo->GetTall() + m_pGameLogo->GetOffsetY() );
+		int logoX = m_iGameMenuPos.x + m_pGameLogo->GetOffsetX();
+		int logoY = idealMenuY - m_pGameLogo->GetTall() + m_pGameLogo->GetOffsetY();
+		m_pGameLogo->SetPos( logoX, logoY );
+
+		if ( GameUI().IsInLevel() )
+		{
+			m_pGameLogo->SetAlpha( 0 );
+		}
 	}
 
 	// position self along middle of screen
@@ -1981,11 +2177,7 @@ void CBasePanel::PerformLayout()
 		m_pGameMenu->GetPos( posx, posy );
 		m_iGameMenuPos.x = posx;
 	}
-	// the items sit a little lower than the stock position; the logo and titles above stay where they are
-	int nMenuY = idealMenuY + scheme()->GetProportionalScaledValue( 12 );
-	if ( nMenuY + menuTall + m_iGameMenuInset > tall )
-		nMenuY = MAX( idealMenuY, tall - menuTall - m_iGameMenuInset );
-	m_pGameMenu->SetPos(m_iGameMenuPos.x, nMenuY);
+	m_pGameMenu->SetPos(m_iGameMenuPos.x, idealMenuY);
 
 	UpdateGameMenus();
 }
@@ -2009,24 +2201,6 @@ void CBasePanel::ApplySchemeSettings(IScheme *pScheme)
 		for ( i=0; i<m_pGameMenuButtons.Count(); ++i )
 		{
 			m_pGameMenuButtons[i]->SetFont(pClientScheme->GetFont("ClientTitleFont", true));
-			// merged: title2 ("Episode One"...) is plain text; the HL2 logo font would draw weapon icons for it
-			if ( m_bMerged && i == 1 )
-			{
-				// Trebuchet MS is built into the engine (vguimatsurface), no file needed
-				static vgui::HFont s_hSub = vgui::INVALID_FONT;
-				if ( s_hSub == vgui::INVALID_FONT )
-				{
-					s_hSub = vgui::surface()->CreateFont();
-					const int tall = scheme()->GetProportionalScaledValue( 18 );
-					if ( !vgui::surface()->SetFontGlyphSet( s_hSub, "Trebuchet MS", tall, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
-						s_hSub = vgui::INVALID_FONT;
-				}
-				vgui::HFont hSub = s_hSub;
-				if ( hSub == vgui::INVALID_FONT )
-					hSub = pClientScheme->GetFont( "MenuLarge", true );
-				if ( hSub != vgui::INVALID_FONT )
-					m_pGameMenuButtons[i]->SetFont( hSub );
-			}
 			m_iGameTitlePos.AddToTail( coord() );
 			m_iGameTitlePos[i].x = atoi(pClientScheme->GetResourceString( CFmtStr( "Main.Title%d.X", i+1 ) ) );
 			m_iGameTitlePos[i].x = scheme()->GetProportionalScaledValue( m_iGameTitlePos[i].x );
@@ -2076,8 +2250,16 @@ void CBasePanel::ApplySchemeSettings(IScheme *pScheme)
 
 	m_BackdropColor = pScheme->GetColor("mainmenu.backdrop", Color(0, 0, 0, 128));
 
+	UpdateBackgroundImages();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: loads the background, product and loading images
+//-----------------------------------------------------------------------------
+void CBasePanel::UpdateBackgroundImages()
+{
 	char filename[MAX_PATH];
-	if ( IsX360() )
+	if ( IsSteamDeck() )
 	{
 		// 360 uses FullFrameFB1 RT for map to map transitioning
 		if ( m_iRenderTargetImageID == -1 )
@@ -2115,7 +2297,7 @@ void CBasePanel::ApplySchemeSettings(IScheme *pScheme)
 	}
 	surface()->DrawSetTextureFile( m_iBackgroundImageID, filename, false, false );
 
-	if ( IsX360() )
+	if ( IsSteamDeck() )
 	{
 		// 360 uses a product image during application exit
 		V_snprintf( filename, sizeof( filename ), "vgui/appchooser/background_orange%s", ( bIsWidescreen ? "_widescreen" : "" ) );
@@ -2209,7 +2391,7 @@ void CBasePanel::OnGameUIActivated()
 		}
 	}
 
-	if ( GameUI().IsConsoleUI() )
+	if ( GameUI().IsConsoleUI() || IsSteamDeck() )
 	{
 		ArmFirstMenuItem();
 	}
@@ -2240,25 +2422,63 @@ void CBasePanel::OnGameUIActivated()
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: simple querybox that accepts escape
+//-----------------------------------------------------------------------------
+class CQuitQueryBox : public vgui::QueryBox
+{
+	DECLARE_CLASS_SIMPLE( CQuitQueryBox, vgui::QueryBox );
+public:
+	CQuitQueryBox(const char *title, const char *info, Panel *parent) : BaseClass( title, info, parent )
+	{
+	}
+
+	void DoModal( Frame* pFrameOver )
+	{
+		BaseClass::DoModal( pFrameOver );
+		vgui::surface()->RestrictPaintToSinglePanel(GetVPanel());
+		GameUI().PreventEngineHideGameUI();
+	}
+
+	void OnKeyCodeTyped(KeyCode code)
+	{
+		// ESC cancels
+		if (code == KEY_ESCAPE)
+		{
+			Close();
+		}
+		else
+		{
+			BaseClass::OnKeyCodeTyped(code);
+		}
+	}
+
+	void OnKeyCodePressed(KeyCode code)
+	{
+		// ESC cancels
+		if (code == KEY_XBUTTON_B || code == STEAMCONTROLLER_B)
+		{
+			Close();
+		}
+		else
+		{
+			BaseClass::OnKeyCodePressed(code);
+		}
+	}
+
+	virtual void OnClose()
+	{
+		BaseClass::OnClose();
+		vgui::surface()->RestrictPaintToSinglePanel(NULL);
+		GameUI().AllowEngineHideGameUI();
+	}
+};
+
+//-----------------------------------------------------------------------------
 // Purpose: executes a menu command
 //-----------------------------------------------------------------------------
 void CBasePanel::RunMenuCommand(const char *command)
 {
-	if ( m_bMerged && !Q_strnicmp( command, "MergedGame ", 11 ) )
-	{
-		// switch the mounted content, then show that game's own menu. No restart, no map load.
-		char szCmd[96];
-		Q_snprintf( szCmd, sizeof( szCmd ), "merged_switch %s\n", command + 11 );
-		engine->ClientCmd_Unrestricted( szCmd );
-		CBasePanel_SetMergedTitles( m_pGameMenuButtons, command + 11 );
-		SetMergedPage( 1 );
-	}
-	else if ( m_bMerged && !Q_stricmp( command, "MergedBack" ) )
-	{
-		CBasePanel_SetMergedTitles( m_pGameMenuButtons, "hl2" );
-		SetMergedPage( 0 );
-	}
-	else if ( !Q_stricmp( command, "OpenGameMenu" ) )
+	if ( !Q_stricmp( command, "OpenGameMenu" ) )
 	{
 		if ( m_pGameMenu )
 		{
@@ -2269,23 +2489,29 @@ void CBasePanel::RunMenuCommand(const char *command)
 	{
 		OnOpenPlayerListDialog();
 	}
-	else if ( !Q_stricmp( command, "OpenNewGameDialog" ) )
+	else if ( Q_stristr( command, "OpenNewGameDialog" ) )
 	{
-		OnOpenNewGameDialog();
-	}
-	else if ( !Q_stricmp( command, "OpenConsole" ) )
-	{
-		GameConsole().Activate();
-	}
-	else if ( !Q_stricmp( command, "OpenLoadGameDialog" ) )
-	{
-		if ( !GameUI().IsConsoleUI() )
+		const char *pszMod = NULL;
+		if ( !ModInfo().HasPortals() && Q_strlen( command ) > Q_strlen( "OpenNewGameDialog " ) )
 		{
-			OnOpenLoadGameDialog();
+			pszMod = Q_stristr( command, "OpenNewGameDialog " ) + Q_strlen( "OpenNewGameDialog " );
+		}
+		OnOpenNewGameDialog( -1, pszMod );
+	}
+	else if ( Q_stristr( command, "OpenLoadGameDialog" ) )
+	{
+		if ( GameUI().IsConsoleUI() )
+		{
+			OnOpenLoadGameDialog_Xbox();
 		}
 		else
 		{
-			OnOpenLoadGameDialog_Xbox();
+			const char *pszMod = NULL;
+			if ( !ModInfo().HasPortals() && Q_strlen( command ) > Q_strlen( "OpenLoadGameDialog " ) )
+			{
+				pszMod = Q_stristr( command, "OpenLoadGameDialog " ) + Q_strlen( "OpenLoadGameDialog " );
+			}
+			OnOpenLoadGameDialog( pszMod );
 		}
 	}
 	else if ( !Q_stricmp( command, "OpenSaveGameDialog" ) )
@@ -2297,6 +2523,39 @@ void CBasePanel::RunMenuCommand(const char *command)
 		else
 		{
 			OnOpenSaveGameDialog_Xbox();
+		}
+	}
+	else if ( Q_stristr( command, "OpenLoadSingleplayerCommentaryDialog" ) )
+	{
+		const char *pszMod = NULL;
+		if ( !ModInfo().HasPortals() && Q_strlen( command ) > Q_strlen( "OpenLoadSingleplayerCommentaryDialog " ) )
+		{
+			pszMod = Q_stristr( command, "OpenLoadSingleplayerCommentaryDialog " ) + Q_strlen( "OpenLoadSingleplayerCommentaryDialog " );
+		}
+		OpenLoadSingleplayerCommentaryDialog( pszMod );
+	}
+	else if ( Q_stristr( command, "OpenAchievementsDialog" ) )
+	{
+		if ( IsPC() )
+		{
+#ifndef NO_STEAM
+			if ( !SteamUser() || !SteamUser()->BLoggedOn() )
+			{
+				vgui::MessageBox *pMessageBox = new vgui::MessageBox("#GameUI_Achievements_SteamRequired_Title", "#GameUI_Achievements_SteamRequired_Message");
+				pMessageBox->DoModal();
+				return;
+			}
+#endif
+			const char *pszMod = NULL;
+			if ( !ModInfo().HasPortals() && Q_strlen( command ) > Q_strlen( "OpenAchievementsDialog " ) )
+			{
+				pszMod = Q_stristr( command, "OpenAchievementsDialog " ) + Q_strlen( "OpenAchievementsDialog " );
+			}
+			OnOpenAchievementsDialog( pszMod );
+		}
+		else
+		{
+			OnOpenAchievementsDialog_Xbox();
 		}
 	}
 	else if ( !Q_stricmp( command, "OpenBonusMapsDialog" ) )
@@ -2313,6 +2572,19 @@ void CBasePanel::RunMenuCommand(const char *command)
 		{
 			OnOpenOptionsDialog_Xbox();
 		}
+	}
+	else if ( !Q_stricmp( command, "OpenMainMenuDialog" ) )
+	{
+		QueryBox *box = new CQuitQueryBox( "#GameUI_ConfirmMainMenu_Title", "#GameUI_MainMenuWarning", this );
+		box->SetOKCommand( new KeyValues( "Command", "command", "ReturnToMainMenu" ) );
+		box->SetCancelCommand( new KeyValues( "Command", "command", "ReleaseModalWindow" ) );
+		box->AddActionSignalTarget( this );
+		box->DoModal();
+	}
+	else if ( !Q_stricmp( command, "ReturnToMainMenu" ) )
+	{
+		CFmtStr strCommand( "startupmenu force" );
+		engine->ClientCmd_Unrestricted( strCommand );
 	}
 	else if ( !Q_stricmp( command, "OpenControllerDialog" ) )
 	{
@@ -2341,6 +2613,10 @@ void CBasePanel::RunMenuCommand(const char *command)
 	{
 		OnOpenCreateMultiplayerGameDialog();
 	}
+	else if ( !Q_stricmp( command, "OpenWorkshopDialog" ) )
+	{
+		OnOpenWorkshopDialog();
+	}
 	else if ( !Q_stricmp( command, "OpenChangeGameDialog" ) )
 	{
 		OnOpenChangeGameDialog();
@@ -2349,32 +2625,9 @@ void CBasePanel::RunMenuCommand(const char *command)
 	{
 		OnOpenLoadCommentaryDialog();	
 	}
-	else if ( !Q_stricmp( command, "OpenLoadSingleplayerCommentaryDialog" ) )
-	{
-		OpenLoadSingleplayerCommentaryDialog();	
-	}
 	else if ( !Q_stricmp( command, "OpenMatchmakingBasePanel" ) )
 	{
 		OnOpenMatchmakingBasePanel();
-	}
-	else if ( !Q_stricmp( command, "OpenAchievementsDialog" ) )
-	{
-		if ( IsPC() )
-		{
-#ifndef NO_STEAM
-			if ( !steamapicontext->SteamUser() || !steamapicontext->SteamUser()->BLoggedOn() )
-			{
-				vgui::MessageBox *pMessageBox = new vgui::MessageBox("#GameUI_Achievements_SteamRequired_Title", "#GameUI_Achievements_SteamRequired_Message", this);
-				pMessageBox->DoModal();
-				return;
-			}
-#endif
-			OnOpenAchievementsDialog();
-		}
-		else
-		{
-			OnOpenAchievementsDialog_Xbox();
-		}
 	}
     //=============================================================================
     // HPE_BEGIN:
@@ -2385,7 +2638,7 @@ void CBasePanel::RunMenuCommand(const char *command)
     {
         if ( IsPC() )
         {
-            if ( !steamapicontext->SteamUser() || !steamapicontext->SteamUser()->BLoggedOn() )
+            if ( !SteamUser() || !SteamUser()->BLoggedOn() )
             {
                 vgui::MessageBox *pMessageBox = new vgui::MessageBox("#GameUI_Achievements_SteamRequired_Title", "#GameUI_Achievements_SteamRequired_Message", this );
                 pMessageBox->DoModal();
@@ -2489,6 +2742,23 @@ void CBasePanel::RunMenuCommand(const char *command)
 	else if ( !Q_stricmp( command, "ReleaseModalWindow" ) )
 	{
 		vgui::surface()->RestrictPaintToSinglePanel(NULL);
+	}
+	else if ( Q_stristr( command, "SwitchCategory " ) )
+	{
+		const char *pszCategory = Q_stristr( command, "SwitchCategory " ) + Q_strlen( "SwitchCategory " );
+		if ( pszCategory[0] )
+		{
+			if ( m_pGameMenu )
+			{
+				m_pGameMenu->SetMenuCategory( pszCategory );
+				UpdateGameMenus();
+			}
+			UpdateTitleText( V_stricmp( pszCategory, "main" ) != 0 );
+		}
+	}
+	else if ( Q_stristr( command, "SwitchExpansion " ) )
+	{
+		SwitchExpansion( Q_stristr( command, "SwitchExpansion " ) + Q_strlen( "SwitchExpansion " ) );
 	}
 	else if ( Q_stristr( command, "engine " ) )
 	{
@@ -3173,16 +3443,18 @@ public:
 
 	void OnKeyCodePressed(KeyCode code)
 	{
+		ButtonCode_t nButtonCode = GetBaseButtonCode( code );
+
 		// ESC cancels
-		if ( code == KEY_XBUTTON_B || code == STEAMCONTROLLER_B || code == STEAMCONTROLLER_START )
+		if ( nButtonCode == KEY_XBUTTON_B || nButtonCode == KEY_ESCAPE || nButtonCode == STEAMCONTROLLER_B || nButtonCode == STEAMCONTROLLER_START )
 		{
 			Close();
 		}
-		else if ( code == KEY_XBUTTON_A || code == STEAMCONTROLLER_A )
+		else if ( nButtonCode == KEY_XBUTTON_A || nButtonCode == STEAMCONTROLLER_A )
 		{
 			OnCommand( "SaveAndQuit" );
 		}
-		else if ( code == KEY_XBUTTON_X || code == STEAMCONTROLLER_X )
+		else if ( nButtonCode == KEY_XBUTTON_X || nButtonCode == STEAMCONTROLLER_X )
 		{
 			OnCommand( "Quit" );
 		}
@@ -3221,58 +3493,6 @@ public:
 		else
 		{
 			BaseClass::OnCommand(command);
-		}
-	}
-
-	virtual void OnClose()
-	{
-		BaseClass::OnClose();
-		vgui::surface()->RestrictPaintToSinglePanel(NULL);
-		GameUI().AllowEngineHideGameUI();
-	}
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: simple querybox that accepts escape
-//-----------------------------------------------------------------------------
-class CQuitQueryBox : public vgui::QueryBox
-{
-	DECLARE_CLASS_SIMPLE( CQuitQueryBox, vgui::QueryBox );
-public:
-	CQuitQueryBox(const char *title, const char *info, Panel *parent) : BaseClass( title, info, parent )
-	{
-	}
-
-	void DoModal( Frame* pFrameOver )
-	{
-		BaseClass::DoModal( pFrameOver );
-		vgui::surface()->RestrictPaintToSinglePanel(GetVPanel());
-		GameUI().PreventEngineHideGameUI();
-	}
-
-	void OnKeyCodeTyped(KeyCode code)
-	{
-		// ESC cancels
-		if (code == KEY_ESCAPE)
-		{
-			Close();
-		}
-		else
-		{
-			BaseClass::OnKeyCodeTyped(code);
-		}
-	}
-
-	void OnKeyCodePressed(KeyCode code)
-	{
-		// ESC cancels
-		if (code == KEY_XBUTTON_B || code == STEAMCONTROLLER_B)
-		{
-			Close();
-		}
-		else
-		{
-			BaseClass::OnKeyCodePressed(code);
 		}
 	}
 
@@ -3354,21 +3574,32 @@ void CBasePanel::OnOpenDisconnectConfirmationDialog()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePanel::OnOpenNewGameDialog(const char *chapter )
+void CBasePanel::OnOpenNewGameDialog( int iChapter, const char *pszMod )
 {
 	if ( !m_hNewGameDialog.Get() )
 	{
 		m_hNewGameDialog = new CNewGameDialog(this, false);
-		PositionDialog( m_hNewGameDialog );
 	}
 
-	if ( chapter )
+	if ( pszMod && V_strlen( pszMod ) > 0 )
 	{
-		((CNewGameDialog *)m_hNewGameDialog.Get())->SetSelectedChapter(chapter);
+		((CNewGameDialog *)m_hNewGameDialog.Get())->SetOverrideMod( pszMod );
+	}
+	else
+	{
+		((CNewGameDialog *)m_hNewGameDialog.Get())->SetOverrideMod( NULL );
+	}
+
+	if ( iChapter < -1 )
+	{
+		char chapter[32];
+		V_snprintf( chapter, sizeof( chapter ), "%d", iChapter );
+		((CNewGameDialog *)m_hNewGameDialog.Get())->SetSelectedChapter( chapter );
 	}
 
 	((CNewGameDialog *)m_hNewGameDialog.Get())->SetCommentaryMode( false );
 	m_hNewGameDialog->Activate();
+	PositionDialog( m_hNewGameDialog );
 }
 
 //-----------------------------------------------------------------------------
@@ -3388,14 +3619,24 @@ void CBasePanel::OnOpenBonusMapsDialog( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePanel::OnOpenLoadGameDialog()
+void CBasePanel::OnOpenLoadGameDialog( const char *pszMod )
 {
 	if ( !m_hLoadGameDialog.Get() )
 	{
 		m_hLoadGameDialog = new CLoadGameDialog(this);
-		PositionDialog( m_hLoadGameDialog );
 	}
+
+	if ( pszMod && V_strlen( pszMod ) > 0 )
+	{
+		((CLoadGameDialog *)m_hLoadGameDialog.Get())->SetOverrideMod( pszMod );
+	}
+	else
+	{
+		((CLoadGameDialog *)m_hLoadGameDialog.Get())->SetOverrideMod( NULL );
+	}
+
 	m_hLoadGameDialog->Activate();
+	PositionDialog( m_hLoadGameDialog );
 }
 
 //-----------------------------------------------------------------------------
@@ -3549,6 +3790,20 @@ void CBasePanel::OnOpenCreateMultiplayerGameDialog()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+void CBasePanel::OnOpenWorkshopDialog()
+{
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	if ( !m_hWorkshopDialog.Get() )
+	{
+		m_hWorkshopDialog = new CWorkshopDialog( this );
+		PositionDialog( m_hWorkshopDialog );
+	}
+	m_hWorkshopDialog->Activate();
+#else
+	// the Workshop dialog is not available on this platform
+#endif
+}
+
 void CBasePanel::OnOpenChangeGameDialog()
 {
 #ifdef POSIX
@@ -3593,29 +3848,32 @@ void CBasePanel::OnOpenLoadCommentaryDialog()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePanel::OpenLoadSingleplayerCommentaryDialog()
+void CBasePanel::OpenLoadSingleplayerCommentaryDialog( const char *pszMod )
 {
 	if ( !m_hNewGameDialog.Get() )
 	{
 		m_hNewGameDialog = new CNewGameDialog(this,true);
-		PositionDialog( m_hNewGameDialog );
 	}
 
 	((CNewGameDialog *)m_hNewGameDialog.Get())->SetCommentaryMode( true );
+	((CNewGameDialog *)m_hNewGameDialog.Get())->SetOverrideMod( pszMod );
 	m_hNewGameDialog->Activate();
+	PositionDialog( m_hNewGameDialog );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePanel::OnOpenAchievementsDialog()
+void CBasePanel::OnOpenAchievementsDialog( const char *pszMod )
 {
 	if (!m_hAchievementsDialog.Get())
 	{
 		m_hAchievementsDialog = new CAchievementsDialog( this );
-		PositionDialog(m_hAchievementsDialog);
 	}
+
+	((CAchievementsDialog *)m_hAchievementsDialog.Get())->SetOverrideMod( pszMod );
 	m_hAchievementsDialog->Activate();
+	PositionDialog(m_hAchievementsDialog);
 }
 
 //=============================================================================
@@ -3634,7 +3892,7 @@ void CBasePanel::OnOpenCSAchievementsDialog()
 		// [smessick] For lower resolutions, open the Steam achievements instead of the CSS achievements screen.
 		if ( screenWide < GameClientExports()->GetAchievementsPanelMinWidth() )
 		{
-			ISteamFriends *friends = steamapicontext->SteamFriends();
+			ISteamFriends *friends = SteamFriends();
 			if ( friends )
 			{
 				friends->ActivateGameOverlay( "Achievements" );
@@ -3810,12 +4068,6 @@ void CBasePanel::SystemNotification( const int notification )
 			if ( m_pGameLogo )
 			{
 				m_pGameLogo->SetVisible( false );
-			}
-
-			// Hide the standard game menu
-			for ( int i = 0; i < m_pGameMenuButtons.Count(); ++i )
-			{
-				m_pGameMenuButtons[i]->SetVisible( false );
 			}
 
 			// Hide the BasePanel's button footer
@@ -4025,7 +4277,7 @@ void CBasePanel::SetMenuAlpha(int alpha)
 
 	if ( m_pGameLogo )
 	{
-		m_pGameLogo->SetAlpha( alpha );
+		m_pGameLogo->SetAlpha( GameUI().IsInLevel() ? 0 : alpha );
 	}
 
 	for ( int i=0; i<m_pGameMenuButtons.Count(); ++i )
@@ -5162,6 +5414,9 @@ void CBasePanel::CloseBaseDialogs( void )
 
 	if ( m_hCreateMultiplayerGameDialog.Get() )
 		m_hCreateMultiplayerGameDialog->Close();
+
+	if ( m_hDemoPlayerDialog.Get() )
+		m_hDemoPlayerDialog->Close();
 }
 
 static void CC_GameUIShowDialog( const CCommand &args )
@@ -5210,3 +5465,135 @@ static void RefreshOptionsDialog( const CCommand &args )
 	}
 }
 static ConCommand refresh_options_dialog( "refresh_options_dialog", RefreshOptionsDialog, "Refresh the options dialog.", 0 );
+
+#define CLOSE_BASE_DIALOG( hDialog, bWasOpen ) \
+	bool bWasOpen = false; \
+	if ( hDialog.Get() ) \
+	{ \
+		hDialog->Close(); \
+		hDialog->DeletePanel(); \
+		hDialog = NULL; \
+		bWasOpen = true; \
+	}
+
+#define REOPEN_BASE_DIALOG( hDialog, bWasOpen, OpenCall ) \
+	if ( bWasOpen ) \
+	{ \
+		g_pBasePanel->OpenCall; \
+		if ( g_pBasePanel->hDialog.Get() ) \
+		{ \
+			g_pBasePanel->hDialog->DisableFadeEffect(); \
+		} \
+	}
+
+//-----------------------------------------------------------------------------
+// Purpose: recreates the base panel and reopens its dialogs (after a video mode change)
+//-----------------------------------------------------------------------------
+void CBasePanel::RefreshDialogs()
+{
+	bool bNewGameDialog = false;
+	if ( m_hNewGameDialog.Get() )
+	{
+		((CNewGameDialog *)m_hNewGameDialog.Get())->IsCommentaryMode();
+		m_hNewGameDialog->Close();
+		m_hNewGameDialog->DeletePanel();
+		m_hNewGameDialog = NULL;
+		bNewGameDialog = true;
+	}
+	CLOSE_BASE_DIALOG( m_hBonusMapsDialog, bBonusMapsDialog );
+	CLOSE_BASE_DIALOG( m_hLoadGameDialog, bLoadGameDialog );
+	CLOSE_BASE_DIALOG( m_hSaveGameDialog, bSaveGameDialog );
+
+	bool bOptionsDialog = false;
+	if ( m_hOptionsDialog.Get() )
+	{
+		m_hOptionsDialog->Close();
+		m_hOptionsDialog->DeletePanel();
+		m_hOptionsDialog = NULL;
+		g_hOptionsDialog = NULL;
+		bOptionsDialog = true;
+	}
+
+	CLOSE_BASE_DIALOG( m_hCreateMultiplayerGameDialog, bCreateMultiplayerGameDialog );
+	CLOSE_BASE_DIALOG( m_hDemoPlayerDialog, bDemoPlayerDialog );
+	CLOSE_BASE_DIALOG( m_hChangeGameDialog, bChangeGameDialog );
+	CLOSE_BASE_DIALOG( m_hPlayerListDialog, bPlayerListDialog );
+	CLOSE_BASE_DIALOG( m_hBenchmarkDialog, bBenchmarkDialog );
+	CLOSE_BASE_DIALOG( m_hLoadCommentaryDialog, bLoadCommentaryDialog );
+	CLOSE_BASE_DIALOG( m_hAchievementsDialog, bAchievementsDialog );
+
+	ConVarRef vgui_drawfocus( "vgui_drawfocus" );
+	if ( vgui_drawfocus.GetBool() )
+	{
+		vgui_drawfocus.SetValue( 0 );
+	}
+
+	ConVarRef vgui_drawtree( "vgui_drawtree" );
+	if ( vgui_drawtree.GetBool() )
+	{
+		vgui_drawtree.SetValue( 0 );
+	}
+
+	bool bWasEverActivated = m_bEverActivated;
+	bool bWasPlatformMenuInitialized = m_bPlatformMenuInitialized;
+	CUtlString strSavedCategory( m_pGameMenu && m_pGameMenu->GetMenuCategory() ? m_pGameMenu->GetMenuCategory() : "main" );
+
+	DeletePanel();
+	MakeBasePanel();
+
+	if ( g_pBasePanel )
+	{
+		g_pBasePanel->m_bEverActivated = bWasEverActivated;
+		g_pBasePanel->m_bPlatformMenuInitialized = bWasPlatformMenuInitialized;
+		if ( g_pBasePanel->m_pGameMenu && !strSavedCategory.IsEmpty() )
+		{
+			g_pBasePanel->m_pGameMenu->SetMenuCategory( strSavedCategory.Get() );
+		}
+		g_pBasePanel->UpdateGameMenus();
+		g_pBasePanel->UpdateTitleText( V_stricmp( strSavedCategory.Get(), "main" ) != 0 );
+		g_pBasePanel->SetMenuAlpha( 255 );
+	}
+
+	if ( bNewGameDialog )
+	{
+		g_pBasePanel->OnOpenNewGameDialog( -1, NULL );
+		if ( g_pBasePanel->m_hNewGameDialog.Get() )
+		{
+			g_pBasePanel->m_hNewGameDialog->DisableFadeEffect();
+			((CNewGameDialog *)g_pBasePanel->m_hNewGameDialog.Get())->IsCommentaryMode();
+		}
+	}
+	REOPEN_BASE_DIALOG( m_hBonusMapsDialog, bBonusMapsDialog, OnOpenBonusMapsDialog() );
+	REOPEN_BASE_DIALOG( m_hLoadGameDialog, bLoadGameDialog, OnOpenLoadGameDialog( NULL ) );
+	REOPEN_BASE_DIALOG( m_hSaveGameDialog, bSaveGameDialog, OnOpenSaveGameDialog() );
+
+	if ( bOptionsDialog )
+	{
+		g_pBasePanel->OnOpenOptionsDialog();
+		COptionsDialog *pOptionsDialog = dynamic_cast< COptionsDialog * >( g_pBasePanel->m_hOptionsDialog.Get() );
+		if ( pOptionsDialog )
+		{
+			pOptionsDialog->GetPropertySheet()->SetActivePage( pOptionsDialog->GetOptionsSubVideo() );
+			pOptionsDialog->DisableFadeEffect();
+		}
+	}
+
+	REOPEN_BASE_DIALOG( m_hCreateMultiplayerGameDialog, bCreateMultiplayerGameDialog, OnOpenCreateMultiplayerGameDialog() );
+	REOPEN_BASE_DIALOG( m_hChangeGameDialog, bChangeGameDialog, OnOpenChangeGameDialog() );
+	REOPEN_BASE_DIALOG( m_hPlayerListDialog, bPlayerListDialog, OnOpenPlayerListDialog() );
+	REOPEN_BASE_DIALOG( m_hBenchmarkDialog, bBenchmarkDialog, OnOpenBenchmarkDialog() );
+	REOPEN_BASE_DIALOG( m_hLoadCommentaryDialog, bLoadCommentaryDialog, OnOpenLoadCommentaryDialog() );
+	REOPEN_BASE_DIALOG( m_hAchievementsDialog, bAchievementsDialog, OnOpenAchievementsDialog( NULL ) );
+	REOPEN_BASE_DIALOG( m_hDemoPlayerDialog, bDemoPlayerDialog, OnOpenDemoDialog() );
+}
+
+static void RefreshOptionsDialogModeset( const CCommand &args )
+{
+	g_pBasePanel->RefreshDialogs();
+}
+static ConCommand refresh_gameui_dialogs_modeset( "refresh_gameui_dialogs_modeset", RefreshOptionsDialogModeset, "Refresh ALL GameUI Dialogs", 0 );
+
+static bool UtlStringLessFunc( const CUtlString &lhs, const CUtlString &rhs )
+{
+	return V_stricmp( lhs.Get(), rhs.Get() ) < 0;
+}

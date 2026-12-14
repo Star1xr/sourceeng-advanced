@@ -19,10 +19,9 @@ CServerBrowser &ServerBrowser()
 }
 
 IRunGameEngine *g_pRunGameEngine = NULL;
-IServersInfo *g_pServersInfo = NULL;
 
-static CSteamAPIContext g_SteamAPIContext;
-CSteamAPIContext *steamapicontext = &g_SteamAPIContext;
+
+
 
 IEngineReplay *g_pEngineReplay = NULL;
 
@@ -80,15 +79,14 @@ bool CServerBrowser::Initialize(CreateInterfaceFn *factorylist, int factoryCount
 	for ( int i = 0; i < factoryCount; ++i )
 	{
 		if ( !g_pEngineReplay )
+		{
 			g_pEngineReplay = ( IEngineReplay * )factorylist[ i ]( ENGINE_REPLAY_INTERFACE_VERSION, NULL );
-		if( !g_pServersInfo )
-			g_pServersInfo = ( IServersInfo * )factorylist[ i ]( SERVERLIST_INTERFACE_VERSION, NULL );
 	}
-	
+	}
 
 	SteamAPI_InitSafe();
 	SteamAPI_SetTryCatchCallbacks( false ); // We don't use exceptions, so tell steam not to use try/catch in callback handlers
-	steamapicontext->Init();
+
 
 	for (int i = 0; i < factoryCount; i++)
 	{
@@ -141,49 +139,6 @@ bool CServerBrowser::IsVACBannedFromGame( int nAppID )
 	return false;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Marks that the tool/game loading us intends to feed us workshop information
-//-----------------------------------------------------------------------------
-void CServerBrowser::SetWorkshopEnabled( bool bManaged )
-{
-	m_bWorkshopEnabled = bManaged;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Add a mapname to our known user-subscribed workshop maps list
-//-----------------------------------------------------------------------------
-void CServerBrowser::AddWorkshopSubscribedMap( const char *pszMapName )
-{
-	CUtlString strMap( pszMapName );
-	if ( !IsWorkshopSubscribedMap( strMap ) )
-	{
-		m_vecWorkshopSubscribedMaps.AddToTail( strMap );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: remove a mapname to our known user-subscribed workshop maps list
-//-----------------------------------------------------------------------------
-void CServerBrowser::RemoveWorkshopSubscribedMap( const char *pszMapName )
-{
-	m_vecWorkshopSubscribedMaps.FindAndFastRemove( CUtlString( pszMapName ) );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Well, is it?
-//-----------------------------------------------------------------------------
-bool CServerBrowser::IsWorkshopEnabled()
-{
-	return m_bWorkshopEnabled;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Check if this map is in our subscribed list
-//-----------------------------------------------------------------------------
-bool CServerBrowser::IsWorkshopSubscribedMap( const char *pszMapName )
-{
-	return m_vecWorkshopSubscribedMaps.HasElement( CUtlString( pszMapName ) );
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -306,7 +261,7 @@ void CServerBrowser::Shutdown()
 //-----------------------------------------------------------------------------
 bool CServerBrowser::OpenGameInfoDialog( uint64 ulSteamIDFriend, const char *pszConnectCode )
 {
-#if 0
+#if !defined( _X360 )
 	if ( m_hInternetDlg.Get() )
 	{
 		// activate an already-existing dialog
@@ -319,10 +274,10 @@ bool CServerBrowser::OpenGameInfoDialog( uint64 ulSteamIDFriend, const char *psz
 
 		// none yet, create a new dialog
 		FriendGameInfo_t friendGameInfo;
-		if ( steamapicontext->SteamFriends()->GetFriendGamePlayed( ulSteamIDFriend, &friendGameInfo ) )
+		if ( SteamFriends()->GetFriendGamePlayed( ulSteamIDFriend, &friendGameInfo ) )
 		{
 			uint16 usConnPort = friendGameInfo.m_usGamePort;
-			if ( friendGameInfo.m_usQueryPort < QUERY_PORT_ERROR )
+			if ( friendGameInfo.m_usQueryPort < k_usFriendGameInfoQueryPort_Error )
 				usConnPort = friendGameInfo.m_usQueryPort;
 			CDialogGameInfo *pDialogGameInfo = m_hInternetDlg->OpenGameInfoDialog( friendGameInfo.m_unGameIP, friendGameInfo.m_usGamePort, usConnPort, pszConnectCode );
 			pDialogGameInfo->SetFriend( ulSteamIDFriend );
@@ -339,11 +294,11 @@ bool CServerBrowser::OpenGameInfoDialog( uint64 ulSteamIDFriend, const char *psz
 //-----------------------------------------------------------------------------
 bool CServerBrowser::JoinGame( uint64 ulSteamIDFriend, const char *pszConnectCode )
 {
-/*	if ( OpenGameInfoDialog( ulSteamIDFriend, pszConnectCode ) )
+	if ( OpenGameInfoDialog( ulSteamIDFriend, pszConnectCode ) )
 	{
 		CDialogGameInfo *pDialogGameInfo = m_hInternetDlg->GetDialogGameInfoForFriend( ulSteamIDFriend );
 		pDialogGameInfo->Connect();
-	}*/
+	}
 
 	return false;
 }
@@ -364,13 +319,11 @@ bool CServerBrowser::JoinGame( uint32 unGameIP, uint16 usGamePort, const char *p
 //-----------------------------------------------------------------------------
 void CServerBrowser::CloseGameInfoDialog( uint64 ulSteamIDFriend )
 {
-#if 0
 	CDialogGameInfo *pDialogGameInfo = m_hInternetDlg->GetDialogGameInfoForFriend( ulSteamIDFriend );
 	if ( pDialogGameInfo )
 	{
 		pDialogGameInfo->Close();
 	}
-#endif
 }
 
 

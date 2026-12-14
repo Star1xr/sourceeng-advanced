@@ -82,7 +82,6 @@ void SetupParticleVisibility( CParticleCollection *pParticles, CParticleVisibili
 	pVisibilityData->m_flRadiusVisibility = RemapValClamped( flVisibility, pVisibilityInputs->m_flInputMin, 
 		pVisibilityInputs->m_flInputMax, pVisibilityInputs->m_flRadiusScaleMin, pVisibilityInputs->m_flRadiusScaleMax  );
 
-	pVisibilityData->m_flCameraBias = pVisibilityInputs->m_flCameraBias;
 }
 
 static SheetSequenceSample_t s_DefaultSheetSequence = 
@@ -126,7 +125,6 @@ class C_OP_RenderPoints : public CParticleRenderOperatorInstance
 	{
 		C_OP_RenderPointsContext_t *pCtx = reinterpret_cast<C_OP_RenderPointsContext_t *>( pContext );
 		pCtx->m_VisibilityData.m_bUseVisibility = false;
-		pCtx->m_VisibilityData.m_flCameraBias = VisibilityInputs.m_flCameraBias;
 	}
 };
 
@@ -252,7 +250,6 @@ class C_OP_RenderSprites : public C_OP_RenderPoints
 		else
 			pCtx->m_VisibilityData.m_bUseVisibility = false;
 
-		pCtx->m_VisibilityData.m_flCameraBias = VisibilityInputs.m_flCameraBias;
 	}
 
 	virtual uint64 GetReadControlPointMask() const
@@ -274,17 +271,17 @@ class C_OP_RenderSprites : public C_OP_RenderPoints
 	virtual int GetParticlesToRender( CParticleCollection *pParticles, void *pContext, int nFirstParticle, int nRemainingVertices, int nRemainingIndices, int *pVertsUsed, int *pIndicesUsed ) const;
 	virtual void Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, void *pContext ) const;
 	virtual void RenderUnsorted( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
-	void RenderSpriteCard( CMeshBuilder &meshBuilder, C_OP_RenderSpritesContext_t *pCtx, SpriteRenderInfo_t& info, int hParticle, ParticleRenderData_t const *pSortList, Vector *pCamera ) const;
-	void RenderTwoSequenceSpriteCard( CMeshBuilder &meshBuilder, C_OP_RenderSpritesContext_t *pCtx, SpriteRenderInfo_t& info, int hParticle, ParticleRenderData_t const *pSortList, Vector *pCamera ) const;
+	void RenderSpriteCard( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, ParticleRenderData_t const *pSortList ) const;
+	void RenderTwoSequenceSpriteCard( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, ParticleRenderData_t const *pSortList ) const;
 
 	void RenderNonSpriteCardCameraFacing( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial ) const;
 
-	void RenderNonSpriteCardZRotating( CMeshBuilder &meshBuilder, C_OP_RenderSpritesContext_t *pCtx, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList ) const;
+	void RenderNonSpriteCardZRotating( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList ) const;
 	void RenderNonSpriteCardZRotating( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial ) const;
 	void RenderUnsortedNonSpriteCardZRotating( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
 
-	void RenderNonSpriteCardOriented( CMeshBuilder &meshBuilder, C_OP_RenderSpritesContext_t *pCtx, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList, bool bUseYaw ) const;
-	void RenderNonSpriteCardOriented( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial, bool bUseYaw ) const;
+	void RenderNonSpriteCardOriented( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList ) const;
+	void RenderNonSpriteCardOriented( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial ) const;
 	void RenderUnsortedNonSpriteCardOriented( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
 
 	// cycles per second
@@ -362,11 +359,7 @@ void C_OP_RenderSprites::RenderNonSpriteCardCameraFacing( CParticleCollection *p
 	int nParticles;
 	const ParticleRenderData_t *pSortList = pParticles->GetRenderList( pRenderContext, true, &nParticles, &pCtx->m_VisibilityData );
 
-	bool bCameraBias = ( &pCtx->m_VisibilityData )->m_flCameraBias != 0.0f;
-	float flCameraBias = (&pCtx->m_VisibilityData )->m_flCameraBias;
 
-	Vector vecCamera;
-	pRenderContext->GetWorldSpaceCameraPosition( &vecCamera );
 
 	// NOTE: This is interesting to support because at first we won't have all the various
 	// pixel-shader versions of SpriteCard, like modulate, twotexture, etc. etc.
@@ -444,14 +437,6 @@ void C_OP_RenderSprites::RenderNonSpriteCardCameraFacing( CParticleCollection *p
 			int nXYZIndex = nGroup * xyz_stride;
 			Vector vecWorldPos( SubFloat( xyz[ nXYZIndex ], nOffset ), SubFloat( xyz[ nXYZIndex+1 ], nOffset ), SubFloat( xyz[ nXYZIndex+2 ], nOffset ) );
 
-			// Move the Particle if their is a camerabias
-			if ( bCameraBias )
-			{
-				Vector vEyeDir = vecCamera - vecWorldPos;
-				VectorNormalizeFast( vEyeDir );
-				vEyeDir *= flCameraBias;
-				vecWorldPos += vEyeDir;
-			}
 
 			Vector vecViewPos;
 			Vector3DMultiplyPosition( tempView, vecWorldPos, vecViewPos );
@@ -524,7 +509,7 @@ void C_OP_RenderSprites::RenderNonSpriteCardCameraFacing( CParticleCollection *p
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void C_OP_RenderSprites::RenderNonSpriteCardZRotating( CMeshBuilder &meshBuilder, C_OP_RenderSpritesContext_t *pCtx, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList ) const
+void C_OP_RenderSprites::RenderNonSpriteCardZRotating( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList ) const
 {
 	Assert( hParticle != -1 );
 	int nGroup = hParticle / 4;
@@ -534,8 +519,6 @@ void C_OP_RenderSprites::RenderNonSpriteCardZRotating( CMeshBuilder &meshBuilder
 	if ( ac == 0 )
 		return;
 
-	bool bCameraBias = ( &pCtx->m_VisibilityData )->m_flCameraBias != 0.0f;
-	float flCameraBias = ( &pCtx->m_VisibilityData )->m_flCameraBias;
 
 	int nColorIndex = nGroup * info.m_nRGBStride;
 	float r = SubFloat( info.m_pRGB[nColorIndex], nOffset );
@@ -559,14 +542,6 @@ void C_OP_RenderSprites::RenderNonSpriteCardZRotating( CMeshBuilder &meshBuilder
 	int nXYZIndex = nGroup * info.m_nXYZStride;
 	Vector vecWorldPos( SubFloat( info.m_pXYZ[ nXYZIndex ], nOffset ), SubFloat( info.m_pXYZ[ nXYZIndex+1 ], nOffset ), SubFloat( info.m_pXYZ[ nXYZIndex+2 ], nOffset ) );
 
-	// Move the Particle if their is a camerabias
-	if ( bCameraBias )
-	{
-		Vector vEyeDir = vecCameraPos - vecWorldPos;
-		VectorNormalizeFast( vEyeDir );
-		vEyeDir *= flCameraBias;
-		vecWorldPos += vEyeDir;
-	}
 
 	Vector vecViewToPos;
 	VectorSubtract( vecWorldPos, vecCameraPos, vecViewToPos );
@@ -669,7 +644,7 @@ void C_OP_RenderSprites::RenderNonSpriteCardZRotating( CParticleCollection *pPar
 		for( int i = 0; i < nParticlesInBatch; i++ )
 		{
 			int hParticle = (--pSortList)->m_nIndex;
-			RenderNonSpriteCardZRotating( meshBuilder, pCtx, info, hParticle, vecCameraPos, pSortList );
+			RenderNonSpriteCardZRotating( meshBuilder, info, hParticle, vecCameraPos, pSortList );
 		}
 		meshBuilder.End();
 		pMesh->Draw();
@@ -694,7 +669,7 @@ void C_OP_RenderSprites::RenderUnsortedNonSpriteCardZRotating( CParticleCollecti
 	int hParticle = nFirstParticle;
 	for( int i = 0; i < nParticleCount; i++, hParticle++ )
 	{
-		RenderNonSpriteCardZRotating( meshBuilder, pCtx, info, hParticle, vecCameraPos, pSortList );
+		RenderNonSpriteCardZRotating( meshBuilder, info, hParticle, vecCameraPos, pSortList );
 	}
 }
 
@@ -703,7 +678,7 @@ void C_OP_RenderSprites::RenderUnsortedNonSpriteCardZRotating( CParticleCollecti
 // Purpose: 
 //-----------------------------------------------------------------------------
 void C_OP_RenderSprites::RenderNonSpriteCardOriented( 
-	CMeshBuilder &meshBuilder, C_OP_RenderSpritesContext_t *pCtx, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList, bool bUseYaw ) const
+	CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList ) const
 {
 	Assert( hParticle != -1 );
 	int nGroup = hParticle / 4;
@@ -713,8 +688,6 @@ void C_OP_RenderSprites::RenderNonSpriteCardOriented(
 	if ( ac == 0 )
 		return;
 
-	bool bCameraBias = ( &pCtx->m_VisibilityData )->m_flCameraBias != 0.0f;
-	float flCameraBias = ( &pCtx->m_VisibilityData )->m_flCameraBias;
 
 	int nColorIndex = nGroup * info.m_nRGBStride;
 	float r = SubFloat( info.m_pRGB[nColorIndex], nOffset );
@@ -738,14 +711,6 @@ void C_OP_RenderSprites::RenderNonSpriteCardOriented(
 	int nXYZIndex = nGroup * info.m_nXYZStride;
 	Vector vecWorldPos( SubFloat( info.m_pXYZ[ nXYZIndex ], nOffset ), SubFloat( info.m_pXYZ[ nXYZIndex+1 ], nOffset ), SubFloat( info.m_pXYZ[ nXYZIndex+2 ], nOffset ) );
 
-	// Move the Particle if their is a camerabias
-	if ( bCameraBias )
-	{
-		Vector vEyeDir = vecCameraPos - vecWorldPos;
-		VectorNormalizeFast( vEyeDir );
-		vEyeDir *= flCameraBias;
-		vecWorldPos += vEyeDir;
-	}
 
 	Vector vecViewToPos;
 	VectorSubtract( vecWorldPos, vecCameraPos, vecViewToPos );
@@ -766,20 +731,6 @@ void C_OP_RenderSprites::RenderNonSpriteCardOriented(
 			m_nOrientationControlPoint, &vecRight, &vecUp, &vecNormal );
 	}
 
-	if ( bUseYaw )
-	{
-		float yaw = SubFloat( info.m_pYaw[nGroup * info.m_nYawStride], nOffset );
-
-		if ( yaw != 0.0f )
-		{
-			Vector particleRight = Vector( 1, 0, 0 );
-			yaw = RAD2DEG( yaw );	// I hate you source (VectorYawRotate will undo this)
-			matrix3x4_t matRot;
-			MatrixBuildRotationAboutAxis( vecUp, yaw, matRot );
-			VectorRotate( vecRight, matRot, particleRight );
-			vecRight = particleRight;
-		}
-	}
 
 	// Find the sample for this frame
 	const SheetSequenceSample_t *pSample = &s_DefaultSheetSequence;
@@ -840,7 +791,7 @@ void C_OP_RenderSprites::RenderNonSpriteCardOriented(
 	info.m_nVertexOffset += 4;
 }
 
-void C_OP_RenderSprites::RenderNonSpriteCardOriented( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial, bool bUseYaw ) const
+void C_OP_RenderSprites::RenderNonSpriteCardOriented( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial ) const
 {
 	C_OP_RenderSpritesContext_t *pCtx = reinterpret_cast<C_OP_RenderSpritesContext_t *>( pContext );
 
@@ -872,7 +823,7 @@ void C_OP_RenderSprites::RenderNonSpriteCardOriented( CParticleCollection *pPart
 		for( int i = 0; i < nParticlesInBatch; i++)
 		{
 			int hParticle = (--pSortList)->m_nIndex;
-			RenderNonSpriteCardOriented( meshBuilder, pCtx, info, hParticle, vecCameraPos, pSortList, bUseYaw );
+			RenderNonSpriteCardOriented( meshBuilder, info, hParticle, vecCameraPos, pSortList );
 		}
 
 		meshBuilder.End();
@@ -898,11 +849,11 @@ void C_OP_RenderSprites::RenderUnsortedNonSpriteCardOriented( CParticleCollectio
 	int hParticle = nFirstParticle;
 	for( int i = 0; i < nParticleCount; i++, hParticle++ )
 	{
-		RenderNonSpriteCardOriented( meshBuilder, pCtx, info, hParticle, vecCameraPos, pSortList, false );
+		RenderNonSpriteCardOriented( meshBuilder, info, hParticle, vecCameraPos, pSortList );
 	}
 }
 
-void C_OP_RenderSprites::RenderSpriteCard( CMeshBuilder &meshBuilder, C_OP_RenderSpritesContext_t *pCtx, SpriteRenderInfo_t& info, int hParticle, ParticleRenderData_t const *pSortList, Vector *pCamera ) const
+void C_OP_RenderSprites::RenderSpriteCard( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, ParticleRenderData_t const *pSortList ) const
 {
 	Assert( hParticle != -1 );
 	int nGroup = hParticle / 4;
@@ -915,7 +866,6 @@ void C_OP_RenderSprites::RenderSpriteCard( CMeshBuilder &meshBuilder, C_OP_Rende
 
 	Assert( IsFinite(r) && IsFinite(g) && IsFinite(b) );
 	Assert( (r >= -1e-6f) && (g >= -1e-6f) && (b >= -1e-6f) );
-	if ( !HushAsserts() )
 		Assert( (r <= 1.0f) && (g <= 1.0f) && (b <= 1.0f) );
 
 	unsigned char rc = FastFToC( r );
@@ -929,8 +879,6 @@ void C_OP_RenderSprites::RenderSpriteCard( CMeshBuilder &meshBuilder, C_OP_Rende
 		return;
 	}
 
-	bool bCameraBias = ( &pCtx->m_VisibilityData )->m_flCameraBias != 0.0f;
-	float flCameraBias = ( &pCtx->m_VisibilityData )->m_flCameraBias;
 
 	float rot = SubFloat( info.m_pRot[ nGroup * info.m_nRotStride ], nOffset );
 	float yaw = SubFloat( info.m_pYaw[ nGroup * info.m_nYawStride ], nOffset );
@@ -941,13 +889,6 @@ void C_OP_RenderSprites::RenderSpriteCard( CMeshBuilder &meshBuilder, C_OP_Rende
 	vecWorldPos.y = SubFloat( info.m_pXYZ[ nXYZIndex+1 ], nOffset );
 	vecWorldPos.z = SubFloat( info.m_pXYZ[ nXYZIndex+2 ], nOffset );
 
-	if ( bCameraBias )
-	{
-		Vector vEyeDir = *pCamera - vecWorldPos;
-		VectorNormalizeFast( vEyeDir );
-		vEyeDir *= flCameraBias;
-		vecWorldPos += vEyeDir;
-	}
 
 	// Find the sample for this frame
 	const SheetSequenceSample_t *pSample = &s_DefaultSheetSequence;
@@ -1025,7 +966,7 @@ void C_OP_RenderSprites::RenderSpriteCard( CMeshBuilder &meshBuilder, C_OP_Rende
 	}
 }
 
-void C_OP_RenderSprites::RenderTwoSequenceSpriteCard( CMeshBuilder &meshBuilder, C_OP_RenderSpritesContext_t *pCtx, SpriteRenderInfo_t& info, int hParticle, ParticleRenderData_t const *pSortList, Vector *pCamera ) const
+void C_OP_RenderSprites::RenderTwoSequenceSpriteCard( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, ParticleRenderData_t const *pSortList ) const
 {
 	Assert( hParticle != -1 );
 	int nGroup = hParticle / 4;
@@ -1045,8 +986,6 @@ void C_OP_RenderSprites::RenderTwoSequenceSpriteCard( CMeshBuilder &meshBuilder,
 	unsigned char bc = FastFToC( b );
 	unsigned char ac = pSortList->m_nAlpha;
 
-	bool bCameraBias = ( &pCtx->m_VisibilityData )->m_flCameraBias != 0.0f;
-	float flCameraBias = ( &pCtx->m_VisibilityData )->m_flCameraBias;
 
 	float rad = pSortList->m_flRadius;
 	float rot = SubFloat( info.m_pRot[ nGroup * info.m_nRotStride ], nOffset );
@@ -1058,13 +997,6 @@ void C_OP_RenderSprites::RenderTwoSequenceSpriteCard( CMeshBuilder &meshBuilder,
 	vecWorldPos.y = SubFloat( info.m_pXYZ[ nXYZIndex+1 ], nOffset );
 	vecWorldPos.z = SubFloat( info.m_pXYZ[ nXYZIndex+2 ], nOffset );
 
-	if ( bCameraBias )
-	{
-		Vector vEyeDir = *pCamera - vecWorldPos;
-		VectorNormalizeFast( vEyeDir );
-		vEyeDir *= flCameraBias;
-		vecWorldPos += vEyeDir;
-	}
 
 	// Find the sample for this frame
 	const SheetSequenceSample_t *pSample = &s_DefaultSheetSequence;
@@ -1187,11 +1119,7 @@ void C_OP_RenderSprites::Render( IMatRenderContext *pRenderContext, CParticleCol
 			break;
 		
 		case 2:
-			RenderNonSpriteCardOriented( pParticles, pContext, pRenderContext, pMaterial, false );
-			break;
-
-		case 3:
-			RenderNonSpriteCardOriented( pParticles, pContext, pRenderContext, pMaterial, true );
+			RenderNonSpriteCardOriented( pParticles, pContext, pRenderContext, pMaterial );
 			break;
 		}
 
@@ -1228,8 +1156,6 @@ void C_OP_RenderSprites::Render( IMatRenderContext *pRenderContext, CParticleCol
 	int nParticles;
 	const ParticleRenderData_t *pSortList = pParticles->GetRenderList( pRenderContext, true, &nParticles, &pCtx->m_VisibilityData );
 
-	Vector vecCamera;
-	pRenderContext->GetWorldSpaceCameraPosition( &vecCamera );
 
 	while ( nParticles )
 	{
@@ -1253,20 +1179,21 @@ void C_OP_RenderSprites::Render( IMatRenderContext *pRenderContext, CParticleCol
 			meshBuilder.Begin( pMesh, primType, vertexCount, indexCount );
 		}
 		info.m_nVertexOffset = 0;
+		int i;
 		if ( meshBuilder.TextureCoordinateSize( 5 ) )		// second sequence?
 		{
-			for( int i = 0; i < nParticlesInBatch; i++ )
+			for( i = 0; i < nParticlesInBatch; i++ )
 			{
 				int hParticle = (--pSortList)->m_nIndex;
-				RenderTwoSequenceSpriteCard( meshBuilder, pCtx, info, hParticle, pSortList, &vecCamera );
+				RenderTwoSequenceSpriteCard( meshBuilder, info, hParticle, pSortList );
 			}
 		}
 		else
 		{			
-			for( int i = 0; i < nParticlesInBatch; i++ )
+			for( i = 0; i < nParticlesInBatch; i++ )
 			{
 				int hParticle = (--pSortList)->m_nIndex;
-				RenderSpriteCard( meshBuilder, pCtx, info, hParticle, pSortList, &vecCamera );
+				RenderSpriteCard( meshBuilder, info, hParticle, pSortList );
 			}
 		}
 		meshBuilder.End();
@@ -1312,12 +1239,10 @@ void C_OP_RenderSprites::RenderUnsorted( CParticleCollection *pParticles, void *
 	int nParticles;
 	const ParticleRenderData_t *pSortList = pParticles->GetRenderList( pRenderContext, false, &nParticles, &pCtx->m_VisibilityData );
 
-	Vector vecCamera;
-	pRenderContext->GetWorldSpaceCameraPosition( &vecCamera );
 
 	for( int i = 0; i < nParticleCount; i++, hParticle++ )
 	{
-		RenderSpriteCard( meshBuilder, pCtx, info, hParticle, pSortList, &vecCamera );
+		RenderSpriteCard( meshBuilder, info, hParticle, pSortList );
 	}
 }
 
@@ -1369,7 +1294,6 @@ class C_OP_RenderSpritesTrail : public CParticleRenderOperatorInstance
 			pCtx->m_VisibilityData.m_bUseVisibility = true;
 		else
 			pCtx->m_VisibilityData.m_bUseVisibility = false;
-		pCtx->m_VisibilityData.m_flCameraBias = VisibilityInputs.m_flCameraBias;
 	}
 
 	uint32 GetWrittenAttributes( void ) const
@@ -1556,7 +1480,6 @@ void C_OP_RenderSpritesTrail::Render( IMatRenderContext *pRenderContext, CPartic
 	}
 
 	// Right now we only have a meshbuilder version!
-	if ( !HushAsserts() )
 		Assert( pMaterial->IsSpriteCard() == false );
 	if ( pMaterial->IsSpriteCard() )
 		return;
@@ -1723,10 +1646,6 @@ class C_OP_RenderRope : public CParticleOperatorInstance
 
 	// We connect neighboring particle instances to each other, so if the order isn't maintained we will have a particle that jumps
 	// back to the wrong place and look terrible.
-	virtual bool RequiresOrderInvariance( void ) const OVERRIDE
-	{
-		return true;
-	}
 
 	int		m_nSubdivCount;
 
@@ -2144,7 +2063,6 @@ class C_OP_RenderBlobs : public CParticleRenderOperatorInstance
 			pCtx->m_VisibilityData.m_bUseVisibility = true;
 		else
 			pCtx->m_VisibilityData.m_bUseVisibility = false;
-		pCtx->m_VisibilityData.m_flCameraBias = VisibilityInputs.m_flCameraBias;
 	}
 
 	uint32 GetWrittenAttributes( void ) const
@@ -2311,7 +2229,6 @@ class C_OP_RenderScreenVelocityRotate : public CParticleRenderOperatorInstance
 			pCtx->m_VisibilityData.m_bUseVisibility = true;
 		else
 			pCtx->m_VisibilityData.m_bUseVisibility = false;
-		pCtx->m_VisibilityData.m_flCameraBias = VisibilityInputs.m_flCameraBias;
 	}
 	uint32 GetWrittenAttributes( void ) const
 	{

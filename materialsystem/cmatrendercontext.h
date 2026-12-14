@@ -156,10 +156,6 @@ public:
 	virtual	float							Knob( char *knobname, float *setvalue = NULL );
 
 protected:
-	void									OnAsyncCreateTextureFromRenderTarget( ITexture* pSrcRt, const char** pDstName, IAsyncTextureOperationReceiver* pRecipient );
-	void									OnAsyncMap( ITextureInternal* pTexToMap, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs );
-	void									OnAsyncUnmap( ITextureInternal* pTexToUnmap );
-	void									OnAsyncCopyRenderTargetToStagingTexture( ITexture* pDst, ITexture* pSrc, IAsyncTextureOperationReceiver* pRecipient );
 
 protected:
 	enum MatrixStackFlags_t
@@ -398,8 +394,6 @@ public:
 
 	// Fog-related methods
 	void									FogMode( MaterialFogMode_t fogMode )								{ g_pShaderAPI->SceneFogMode( fogMode ); }
-	void									FogRadial( bool bRadial )											{ g_pShaderAPI->SceneFogRadial( bRadial ); }
-	bool									GetFogRadial( void )												{ return g_pShaderAPI->GetSceneFogRadial(); }
 	DELEGATE_TO_OBJECT_1V(					FogStart, float, g_pShaderAPI );
 	DELEGATE_TO_OBJECT_1V(					FogEnd, float, g_pShaderAPI );
 	DELEGATE_TO_OBJECT_1V(					SetFogZ, float, g_pShaderAPI );
@@ -538,11 +532,10 @@ public:
 	DELEGATE_TO_OBJECT_0V(					BeginFrame, g_pShaderAPI );
 	DELEGATE_TO_OBJECT_0V(					EndFrame, g_pShaderAPI );
 
-	virtual void							AsyncCreateTextureFromRenderTarget( ITexture* pSrcRt, const char* pDstName, ImageFormat dstFmt, bool bGenMips, int nAdditionalCreationFlags, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs );
 
-	virtual void							AsyncMap( ITextureInternal* pTexToMap, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs ) OVERRIDE;
-	virtual void							AsyncUnmap( ITextureInternal* pTexToUnmap ) OVERRIDE;
-	virtual void							AsyncCopyRenderTargetToStagingTexture( ITexture* pDst, ITexture* pSrc, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs ) OVERRIDE;
+	void									FogRadial( bool bRadial )											{ g_pShaderAPI->SceneFogRadial( bRadial ); }
+	bool									GetFogRadial()														{ return g_pShaderAPI->GetSceneFogRadial(); }
+
 
 
 
@@ -588,7 +581,6 @@ public:
 	void									DoStartupShaderPreloading( void );
 #endif
 
-	virtual void							TextureManagerUpdate();
 
 	//---------------------------------------------------------
 protected:

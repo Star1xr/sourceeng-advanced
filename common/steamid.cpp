@@ -81,13 +81,6 @@ void CSteamID::SetFromString( const char *pchSteamID, EUniverse eDefaultUniverse
 	uint nInstance = 1;
 	EUniverse eUniverse = eDefaultUniverse;
 	EAccountType eAccountType = k_EAccountTypeIndividual;
-#ifdef DBGFLAG_ASSERT
-	// TF Merge -- Assert is debug-only and we have unused variable warnings on :-/
-    const char *pchSteamIDString = pchSteamID;
-#endif
-    CSteamID StrictID;
-
-    StrictID.SetFromStringStrict( pchSteamID, eDefaultUniverse );
 
 	if ( *pchSteamID == '[' )
 		pchSteamID++;
@@ -126,15 +119,13 @@ void CSteamID::SetFromString( const char *pchSteamID, EUniverse eDefaultUniverse
 		{
 			InstancedSet( nAccountID, nInstance, eUniverse, eAccountType );
 		}
-        // Catch cases where we're allowing sloppy input that we
-        // might not want to allow.
-        AssertMsg1( this->operator==( StrictID ), "Steam ID does not pass strict parsing: '%s'", pchSteamIDString );
 		return;
 	}
 	else if (*pchSteamID == 'G')
 	{
 		pchSteamID++; // skip the G
 		eAccountType = k_EAccountTypeGameServer;
+		nInstance = 0;
 		if (*pchSteamID == '-' || *pchSteamID == ':')
 			pchSteamID++; // skip the optional - or :
 	}
@@ -163,7 +154,7 @@ void CSteamID::SetFromString( const char *pchSteamID, EUniverse eDefaultUniverse
 	}
 	else if (*pchSteamID == 'L')
 	{
-		pchSteamID++; // skip the c
+		pchSteamID++; // skip the L
 		eAccountType = k_EAccountTypeChat;
 		nInstance = k_EChatInstanceFlagLobby;
 		if (*pchSteamID == '-' || *pchSteamID == ':')
@@ -193,6 +184,16 @@ void CSteamID::SetFromString( const char *pchSteamID, EUniverse eDefaultUniverse
 		if (*pchSteamID == '-' || *pchSteamID == ':')
 			pchSteamID++; // skip the optional - or :
 	}
+	else
+	{
+		// No prefix: may be a full 64-bit Steam ID
+		uint64 unVal64 = V_atoui64( pchSteamID );
+		if ( unVal64 > 0xFFFFFFFFull )
+		{
+			SetFromUint64( unVal64 );
+			return;
+		}
+	}
 
 	if ( strchr( pchSteamID, ':' ) )
 	{
@@ -204,31 +205,12 @@ void CSteamID::SetFromString( const char *pchSteamID, EUniverse eDefaultUniverse
 	}
 	else
 	{
-        uint64 unVal64 = 0;
-        
-		sscanf( pchSteamID, "%llu", &unVal64 );
-        if ( unVal64 > UINT64_MAX )
-        {
-            // Assume a full 64-bit Steam ID.
-            SetFromUint64( unVal64 );
-            // Catch cases where we're allowing sloppy input that we
-            // might not want to allow.
-            AssertMsg1( this->operator==( StrictID ), "Steam ID does not pass strict parsing: '%s'", pchSteamIDString );
-            return;
-        }
-        else
-        {
-            nAccountID = (uint)unVal64;
-        }
-	}	
-	
+		sscanf( pchSteamID, "%u", &nAccountID );
+	}
+
 	Assert( (eUniverse > k_EUniverseInvalid) && (eUniverse < k_EUniverseMax) );
 
 	InstancedSet( nAccountID, nInstance, eUniverse, eAccountType );
-
-    // Catch cases where we're allowing sloppy input that we
-    // might not want to allow.
-    AssertMsg1( this->operator==( StrictID ), "Steam ID does not pass strict parsing: '%s'", pchSteamIDString );
 }
 
 // SetFromString allows many partially-correct strings, constraining how
@@ -479,44 +461,6 @@ bool CSteamID::SetFromStringStrict( const char *pchSteamID, EUniverse eDefaultUn
 }
 
 
-#if defined( INCLUDED_STEAM2_USERID_STRUCTS ) 
-//-----------------------------------------------------------------------------
-// Purpose: Initializes a steam ID from a Steam2 ID string
-// Input:	pchSteam2ID -	Steam2 ID (as a string #:#:#) to convert
-//			eUniverse -		universe this ID belongs to
-// Output:	true if successful, false otherwise
-//-----------------------------------------------------------------------------
-bool CSteamID::SetFromSteam2String( const char *pchSteam2ID, EUniverse eUniverse )
-{
-	Assert( pchSteam2ID );
-
-	// Convert the Steam2 ID string to a Steam2 ID structure
-	TSteamGlobalUserID steam2ID;
-	steam2ID.m_SteamInstanceID = 0;
-	steam2ID.m_SteamLocalUserID.Split.High32bits = 0;
-	steam2ID.m_SteamLocalUserID.Split.Low32bits	= 0;
-
-	const char *pchTSteam2ID = pchSteam2ID;
-
-	// Customer support is fond of entering steam IDs in the following form:  STEAM_n:x:y
-	const char *pchOptionalLeadString = "STEAM_";
-	if ( V_strnicmp( pchSteam2ID, pchOptionalLeadString, V_strlen( pchOptionalLeadString ) ) == 0 )
-		pchTSteam2ID = pchSteam2ID + V_strlen( pchOptionalLeadString );
-
-	char cExtraCharCheck = 0;
-
-	int cFieldConverted = sscanf( pchTSteam2ID, "%hu:%u:%u%c", &steam2ID.m_SteamInstanceID, 
-		&steam2ID.m_SteamLocalUserID.Split.High32bits, &steam2ID.m_SteamLocalUserID.Split.Low32bits, &cExtraCharCheck );
-
-	// Validate the conversion ... a special case is steam2 instance ID 1 which is reserved for special DoD handling
-	if ( cExtraCharCheck != 0 || cFieldConverted == EOF || cFieldConverted < 2 || ( cFieldConverted < 3 && steam2ID.m_SteamInstanceID != 1 ) )
-		return false;
-
-	// Now convert to steam ID from the Steam2 ID structure
-	SetFromSteam2( &steam2ID, eUniverse );
-	return true;
-}
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Renders the steam ID to a buffer.  NOTE: for convenience of calling
@@ -583,7 +527,7 @@ const char * CSteamID::Render() const
 	}
 	else if ( k_EAccountTypeIndividual == m_steamid.m_comp.m_EAccountType )
 	{
-		if ( m_steamid.m_comp.m_unAccountInstance != k_unSteamUserDesktopInstance )
+		if ( m_steamid.m_comp.m_unAccountInstance != k_unSteamUserDefaultInstance )
 			V_snprintf( pchBuf, k_cBufLen, "[U:%u:%u:%u]", m_steamid.m_comp.m_EUniverse, m_steamid.m_comp.m_unAccountID, m_steamid.m_comp.m_unAccountInstance );
 		else
 			V_snprintf( pchBuf, k_cBufLen, "[U:%u:%u]", m_steamid.m_comp.m_EUniverse, m_steamid.m_comp.m_unAccountID );

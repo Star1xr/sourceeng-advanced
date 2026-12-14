@@ -27,7 +27,7 @@
 class CPhysCollideVirtualMesh;
 
 CTSPool< CUtlVector<CPhysCollideVirtualMesh *> > g_MeshFrameLocksPool;
-CTHREADLOCALPTR(CUtlVector<CPhysCollideVirtualMesh *>) g_pMeshFrameLocks;
+CThreadLocalPtr< CUtlVector<CPhysCollideVirtualMesh *> > g_pMeshFrameLocks;
 
 // This is the surfacemanager class for IVP that implements the required functions by layering CPhysCollideVirtualMesh
 class IVP_SurfaceManager_VirtualMesh : public IVP_SurfaceManager
@@ -185,7 +185,8 @@ void CMeshInstance::Init( const virtualmeshlist_t &list )
 	}
 }
 
-const int g_MeshSize = (2048 * 1024 * 4); // nillerusr: 2 MiB should be enough, old value causes problems in ep2
+// UNDONE: Tune / expose this constant 512K budget for terrain collision
+const int g_MeshSize = (2048 * 1024);
 static CDataManager<CMeshInstance, virtualmeshlist_t, CMeshInstance *, CThreadFastMutex> g_MeshManager( g_MeshSize );
 static int numIndices = 0, numTriangles = 0, numBaseTriangles = 0, numSplits = 0;
 //-----------------------------------------------------------------------------
@@ -375,7 +376,7 @@ static void FlushFrameLocks()
 		}
 		pLocks->RemoveAll();
 		g_MeshFrameLocksPool.PutObject( g_pMeshFrameLocks );
-		g_pMeshFrameLocks = NULL;
+		g_pMeshFrameLocks = (int)NULL;
 	}
 }
 
@@ -534,6 +535,7 @@ CPhysCollide *CreateVirtualMesh( const virtualmeshparams_t &params )
 
 void DestroyVirtualMesh( CPhysCollide *pMesh )
 {
+	FlushFrameLocks();
 	delete pMesh;
 }
 
@@ -548,7 +550,6 @@ IVP_SurfaceManager_VirtualMesh::IVP_SurfaceManager_VirtualMesh( CPhysCollideVirt
 
 IVP_SurfaceManager_VirtualMesh::~IVP_SurfaceManager_VirtualMesh()
 {
-	FlushFrameLocks();
 }
 
 void IVP_SurfaceManager_VirtualMesh::add_reference_to_ledge(const IVP_Compact_Ledge *ledge)

@@ -972,7 +972,7 @@ void CBaseEntity::DrawDebugGeometryOverlays(void)
 
 		if( pPlayer->IsInAVehicle() )
 		{
-			radius *= sv_vehicle_autoaim_scale.GetFloat();
+			radius *= sv_vehicle_autoaim_scale.GetFloat() NOV2024_ONLY( * g_pGameRules->GetAutoAimScale() );
 		}
 
 		NDebugOverlay::Line( vecCenter, vecCenter + vecRight * radius, r, g, b, true, 0.1 );
@@ -1365,6 +1365,17 @@ int CBaseEntity::TakeHealth( float flHealth, int bitsDamageType )
 	if (m_iHealth > iMax)
 		m_iHealth = iMax;
 
+	if ( m_iHealth > oldHealth && IsPlayer() )
+	{
+		IGameEvent *event = gameeventmanager->CreateEvent( "take_health" );
+		if ( event )
+		{
+			event->SetInt( "amount", m_iHealth - oldHealth );
+			event->SetInt( "total", m_iHealth );
+			gameeventmanager->FireEvent( event );
+		}
+	}
+
 	return m_iHealth - oldHealth;
 }
 
@@ -1636,8 +1647,17 @@ void CBaseEntity::SendOnKilledGameEvent( const CTakeDamageInfo &info )
 		{
 			event->SetInt( "entindex_inflictor", info.GetInflictor()->entindex() );
 		}		
+#ifdef HL2_ANNIVERSARY_NOV2024
+		event->SetString( "ent_class", GetClassname() );
+		event->SetInt( "ent_last_position_x", GetAbsOrigin().x );
+		event->SetInt( "ent_last_position_y", GetAbsOrigin().y );
+		event->SetInt( "ent_last_position_z", GetAbsOrigin().z );
+#endif
 		event->SetInt( "damagebits", info.GetDamageType() );
 		gameeventmanager->FireEvent( event );
+#ifdef HL2_ANNIVERSARY_NOV2024
+		Msg( "Sending game message that %s died to %s\n", GetClassname(), info.GetAttacker() ? info.GetAttacker()->GetClassname() : "None" );
+#endif
 	}
 }
 
@@ -2666,19 +2686,24 @@ void CBaseEntity::VPhysicsCollision( int index, gamevcollisionevent_t *pEvent )
 	}
 	PhysCollisionScreenShake( pEvent, index );
 
-#if HL2_EPISODIC
-	// episodic does something different for when advisor shields are struck
-	if ( phit->game.material == 'Z' || pprops->game.material == 'Z')
+	if ( HL2_EPISODIC_ACTIVE() )
 	{
-		PhysCollisionWarpEffect( pEvent, phit );
+#ifdef HL2_EPISODIC
+		// episodic does something different for when advisor shields are struck
+		if ( phit->game.material == 'Z' || pprops->game.material == 'Z')
+		{
+			PhysCollisionWarpEffect( pEvent, phit );
+		}
+		else
+		{
+			PhysCollisionDust( pEvent, phit );
+		}
+#endif
 	}
 	else
 	{
 		PhysCollisionDust( pEvent, phit );
 	}
-#else
-	PhysCollisionDust( pEvent, phit );
-#endif
 }
 
 void CBaseEntity::VPhysicsFriction( IPhysicsObject *pObject, float energy, int surfaceProps, int surfacePropsHit )
@@ -3269,9 +3294,9 @@ void CBaseEntity::OnRestore()
 	// disable touch functions while we recreate the touch links between entities
 	// NOTE: We don't do this on transitions, because we'd miss the OnStartTouch call!
 #if !defined(HL2_DLL) || ( defined(HL2_DLL) && defined(HL2_EPISODIC) )
-	CBaseEntity::sm_bDisableTouchFuncs = ( gpGlobals->eLoadType != MapLoad_Transition );
+	if ( IsHL2Episodic() ) { CBaseEntity::sm_bDisableTouchFuncs = ( gpGlobals->eLoadType != MapLoad_Transition );
 	PhysicsTouchTriggers();
-	CBaseEntity::sm_bDisableTouchFuncs = false;
+	CBaseEntity::sm_bDisableTouchFuncs = false; }
 #endif // HL2_EPISODIC
 
 	//Adrian: If I'm restoring with these fields it means I've become a client side ragdoll.
@@ -3365,7 +3390,11 @@ void CBaseEntity::FunctionCheck( void *pFunction, const char *name )
 	// Note, if you crash here and your class is using multiple inheritance, it is
 	// probably the case that CBaseEntity (or a descendant) is not the first
 	// class in your list of ancestors, which it must be.
+#if !defined( PLATFORM_64BITS )
+	if (pFunction && !UTIL_FunctionToName( GetDataDescMap(), (inputfunc_t *)pFunction ) )
+#else
 	if (pFunction && !UTIL_FunctionToName( GetDataDescMap(), *(inputfunc_t*)pFunction ) )
+#endif
 	{
 		Warning( "FUNCTION NOT IN TABLE!: %s:%s (%08lx)\n", STRING(m_iClassname), name, (unsigned long)pFunction );
 		Assert(0);
@@ -5315,7 +5344,7 @@ void CC_Ent_FireTarget( const CCommand& args )
 	ConsoleFireTargets(UTIL_GetCommandClient(),args[1]);
 }
 static ConCommand firetarget("firetarget", CC_Ent_FireTarget, 0, FCVAR_CHEAT);
-
+static bool UtlStringLessFunc( const CUtlString &lhs, const CUtlString &rhs ) { return Q_stricmp( lhs.String(), rhs.String() ) < 0; }
 class CEntFireAutoCompletionFunctor : public ICommandCallback, public ICommandCompletionCallback
 {
 public:
@@ -5336,7 +5365,7 @@ public:
 		{
 			const char *target = "", *action = "Use";
 			variant_t value;
-			float delay = 0;
+			int delay = 0;
 
 			target = STRING( AllocPooledString(command.Arg( 1 ) ) );
 
@@ -6322,7 +6351,7 @@ void CBaseEntity::ModifyOrAppendCriteria( AI_CriteriaSet& set )
 	// Append anything from I/O or keyvalues pairs
 	AppendContextToCriteria( set );
 
-	if( hl2_episodic.GetBool() )
+	if( IsHL2Episodic() )
 	{
 		set.AppendCriteria( "episodic", "1" );
 	}

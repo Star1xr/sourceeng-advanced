@@ -460,14 +460,21 @@ void Sys_Error_Internal( bool bMinidump, const char *error, va_list argsList )
 
 			// We always get here because the above filter evaluates to EXCEPTION_EXECUTE_HANDLER
 		}
-#elif defined(POSIX)
+#elif defined(OSX)
 		// Doing this doesn't quite work the way we want because there is no "crashing" thread
 		// and we see "No thread was identified as the cause of the crash; No signature could be created because we do not know which thread crashed" on the back end
 		//SteamAPI_WriteMiniDump( 0, NULL, build_number() );
 		printf("\n ##### Sys_Error: %s", text );
 		fflush(stdout );
 
-		raise(SIGTRAP);
+		int *p = 0;
+		*p = 0xdeadbeef;
+#elif defined(LINUX) || defined(POSIX)
+		// Doing this doesn't quite work the way we want because there is no "crashing" thread
+		// and we see "No thread was identified as the cause of the crash; No signature could be created because we do not know which thread crashed" on the back end
+		//SteamAPI_WriteMiniDump( 0, NULL, build_number() );
+		int *p = 0;
+		*p = 0xdeadbeef;
 #else
 #warning "need minidump impl on sys_error"
 #endif
@@ -794,7 +801,7 @@ void Sys_ShutdownAuthentication( void )
 //-----------------------------------------------------------------------------
 // Debug library spew output
 //-----------------------------------------------------------------------------
-CTHREADLOCALINT g_bInSpew;
+CThreadLocalInt<> g_bInSpew;
 
 #include "tier1/fmtstr.h"
 
@@ -854,21 +861,31 @@ void GetSpew( char *buf, size_t buflen )
 	*pcur = 0;
 }
 
+#ifdef _WIN32
 ConVar spew_consolelog_to_debugstring( "spew_consolelog_to_debugstring", "0", 0, "Send console log to PLAT_DebugString()" );
-
+#endif
 SpewRetval_t Sys_SpewFunc( SpewType_t spewType, const char *pMsg )
 {
 	bool suppress = g_bInSpew;
 
 	g_bInSpew = true;
 
+	// Escape '%' so the message can be used as a format string below.
+	char temp[8192];
+	char *pDst = temp;
+	const char *pDstLimit = &temp[ sizeof( temp ) - 2 ];
+	const char *pSrc = pMsg;
+	while ( *pSrc && pDst < pDstLimit )
+	{
+		char c = *pSrc++;
+		*pDst++ = c;
+		if ( c == '%' )
+			*pDst++ = '%';
+	}
+	*pDst = 0;
+
 	AddSpewRecord( pMsg );
 
-	// Text output shows up on dedicated server profiles, both as consuming CPU
-	// time and causing IPC delays. Sending the messages to ETW will help us
-	// understand why, and save us time when server operators are triggering
-	// excessive spew. Having the output in traces is also generically useful
-	// for understanding slowdowns.
 	ETWMark1I( pMsg, spewType );
 
 	if ( !suppress )
@@ -878,10 +895,14 @@ SpewRetval_t Sys_SpewFunc( SpewType_t spewType, const char *pMsg )
 		if ( dedicated )
 			dedicated->Sys_Printf( (char*)pMsg );
 
-		if( spew_consolelog_to_debugstring.GetBool() )
+#ifdef _WIN32
+		if ( spew_consolelog_to_debugstring.GetBool() )
 		{
 			Plat_DebugString( pMsg );
 		}
+#else
+		Plat_DebugString( pMsg );
+#endif
 
 		if ( g_bTextMode )
 		{
@@ -916,12 +937,11 @@ SpewRetval_t Sys_SpewFunc( SpewType_t spewType, const char *pMsg )
 				}
 				break;
 			}
-			Con_ColorPrintf( color, "%s", pMsg );
-
+			Con_ColorPrintf( color, temp );
 		}
 		else
 		{
-			g_Log.Printf( "%s", pMsg );
+			g_Log.Printf( temp );
 		}
 	}
 
@@ -929,7 +949,7 @@ SpewRetval_t Sys_SpewFunc( SpewType_t spewType, const char *pMsg )
 
 	if (spewType == SPEW_ERROR)
 	{
-		Sys_Error( "%s", pMsg );
+		Sys_Error( temp );
 		return SPEW_ABORT;
 	}
 	if (spewType == SPEW_ASSERT)
@@ -1584,7 +1604,7 @@ CON_COMMAND( star_memory, "Dump memory stats" )
 		 memstats.arena / ( 1024.0 * 1024.0), memstats.uordblks / ( 1024.0 * 1024.0 ), memstats.hblks );
 #elif OSX
 	struct mstats memstats = mstats( );
-	Msg( "Available %.2f MB, Used: %.2f MB, #mallocs = %lu\n",
+	Msg( "Available %.2f MB, Used: %.2f MB, #mallocs = %d\n",
 		 memstats.bytes_free / ( 1024.0 * 1024.0), memstats.bytes_used / ( 1024.0 * 1024.0 ), memstats.chunks_used );
 #elif defined( _WIN32 ) // Win32
 	MEMORYSTATUS stat;

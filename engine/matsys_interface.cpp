@@ -78,6 +78,8 @@ void RestoreMaterialSystemObjects( int nChangeFlags );
 extern ConVar mat_colorcorrection;
 extern ConVar sv_allow_color_correction;
 
+static ConVar mat_shadowstate( "mat_shadowstate", "1" );
+static ConVar mat_maxframelatency( "mat_maxframelatency", "1" );
 ConVar mat_debugalttab( "mat_debugalttab", "0", FCVAR_CHEAT );
 
 // Static pointers to renderable textures
@@ -85,6 +87,7 @@ static CTextureReference g_PowerOfTwoFBTexture;
 static CTextureReference g_WaterReflectionTexture;
 static CTextureReference g_WaterRefractionTexture;
 static CTextureReference g_CameraTexture;
+static CTextureReference g_CameraTextureHD;
 static CTextureReference g_BuildCubemaps16BitTexture;
 static CTextureReference g_QuarterSizedFBTexture0;
 static CTextureReference g_QuarterSizedFBTexture1;
@@ -101,7 +104,7 @@ void WorldStaticMeshCreate( void );
 void WorldStaticMeshDestroy( void );
 
 ConVar	r_norefresh( "r_norefresh","0");
-ConVar	r_decals( "r_decals", "4096" );
+ConVar	r_decals( "r_decals", "2048" );
 ConVar	mp_decals( "mp_decals","200", FCVAR_ARCHIVE);
 ConVar	r_lightmap( "r_lightmap", "-1", FCVAR_CHEAT | FCVAR_MATERIAL_SYSTEM_THREAD );
 ConVar	r_lightstyle( "r_lightstyle","-1", FCVAR_CHEAT | FCVAR_MATERIAL_SYSTEM_THREAD );
@@ -137,6 +140,7 @@ ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1" );
 ConVar r_waterforceexpensive( "r_waterforceexpensive", "0", FCVAR_ARCHIVE );
 #endif
 ConVar r_waterforcereflectentities( "r_waterforcereflectentities", "0" );
+ConVar mat_motion_blur_enabled( "mat_motion_blur_enabled", "1" );
 
 // Note: this is only here so we can ship an update without changing materialsystem.dll.
 // Once we ship materialsystem.dll again, we can get rid of this and make the only one exist in materialsystem.dll.
@@ -231,6 +235,7 @@ static const char *s_pRegistryConVars[] =
 	"mat_forcehardwaresync",
 	"mat_parallaxmap",
 	"mat_reducefillrate",
+	"r_lightmap_bicubic",
 	"r_shadowrendertotexture",
 	"r_rootlod",
 #ifndef _X360
@@ -267,6 +272,16 @@ static const char *s_pRegistryConVars[] =
 
 #if USE_VIDEOCONFIG_FILE
 static CThreadMutex g_VideoConfigMutex;
+#if defined( PLATFORM_64BITS )
+static const char *GetVideoConfigPathID()
+{
+	const char *pszGameDir = CommandLine()->ParmValue( "-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
+	return !V_stricmp( pszGameDir, "hl2_complete" ) ? "ROOT_MOD" : "MOD";
+}
+#define VIDEO_CONFIG_PATH_ID GetVideoConfigPathID()
+#else
+#define VIDEO_CONFIG_PATH_ID "MOD"
+#endif
 #endif
 
 #ifndef DEDICATED
@@ -278,7 +293,7 @@ static int ReadVideoConfigInt( const char *pName, int nDefault )
 	
 	// Try to make a keyvalues from the cfg file
 	KeyValues *pVideoConfig = new KeyValues( "videoconfig" );
-	bool bFileExists = pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, "MOD" );
+	bool bFileExists = pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, VIDEO_CONFIG_PATH_ID );
 	
 	// We probably didn't have one on disk yet, just bail.  It'll get created soon.
 	if ( !bFileExists )
@@ -299,7 +314,7 @@ static void ReadVideoConfigInt( const char *pName, int *pEntry )
 	
 	// Try to make a keyvalues from the cfg file
 	KeyValues *pVideoConfig = new KeyValues( "videoconfig" );
-	bool bFileExists = pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, "MOD" );
+	bool bFileExists = pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, VIDEO_CONFIG_PATH_ID );
 	
 	// We probably didn't have one on disk yet, just bail.  It'll get created soon.
 	if ( !bFileExists )
@@ -327,7 +342,7 @@ static const char *ReadVideoConfigString( const char *pName, const char *pDefaul
 	
 	// Try to make a keyvalues from the cfg file
 	KeyValues *pVideoConfig = new KeyValues( "videoconfig" );
-	bool bFileExists = pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, "MOD" );
+	bool bFileExists = pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, VIDEO_CONFIG_PATH_ID );
 	
 	// We probably didn't have one on disk yet, just bail.  It'll get created soon.
 	if ( !bFileExists )
@@ -351,11 +366,11 @@ static void WriteVideoConfigInt( const char *pName, int nEntry )
 	
 	// Try to make a keyvalues from the cfg file
 	KeyValues *pVideoConfig = new KeyValues( "videoconfig" );
-	pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, "MOD" );
+	pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, VIDEO_CONFIG_PATH_ID );
 	
 	pVideoConfig->SetInt( pName, nEntry );
 	
-	pVideoConfig->SaveToFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, "MOD", false, false, true );
+	pVideoConfig->SaveToFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, VIDEO_CONFIG_PATH_ID, false, false );
 	pVideoConfig->deleteThis();
 #else
 	registry->WriteInt( pName, nEntry );
@@ -370,11 +385,11 @@ static void WriteVideoConfigString( const char *pName, const char *pString )
 
 	// Try to make a keyvalues from the cfg file
 	KeyValues *pVideoConfig = new KeyValues( "videoconfig" );
-	pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, "MOD" );
+	pVideoConfig->LoadFromFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, VIDEO_CONFIG_PATH_ID );
 	
 	pVideoConfig->SetString( pName, pString );
 	
-	pVideoConfig->SaveToFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, "MOD", false, false, true );
+	pVideoConfig->SaveToFile( g_pFullFileSystem, MOD_VIDEO_CONFIG_SETTINGS, VIDEO_CONFIG_PATH_ID, false, false );
 	pVideoConfig->deleteThis();
 #else
 	registry->WriteString( pName, pString );
@@ -417,7 +432,8 @@ static void ReadMaterialSystemConfigFromRegistry( MaterialSystem_Config_t &confi
 
 	ReadVideoConfigInt( "ScreenWidth", &config.m_VideoMode.m_Width );
 	ReadVideoConfigInt( "ScreenHeight", &config.m_VideoMode.m_Height );
-	config.SetFlag( MATSYS_VIDCFG_FLAGS_WINDOWED, ReadVideoConfigInt( "ScreenWindowed", 0 ) != 0 );
+	config.SetFlag( MATSYS_VIDCFG_FLAGS_WINDOWED, ReadVideoConfigInt( "ScreenWindowed", 1 ) != 0 );
+	config.SetFlag( MATSYS_VIDCFG_FLAGS_NO_WINDOW_BORDER, ReadVideoConfigInt( "ScreenNoBorder", 1 ) != 0 );
 #if defined( USE_SDL ) && !defined( SWDS )
 	// Read the ScreenDisplayIndex and set sdl_displayindex if it's there.
 	ConVarRef conVar( "sdl_displayindex" );
@@ -548,6 +564,7 @@ static void WriteMaterialSystemConfigToRegistry( const MaterialSystem_Config_t &
 	WriteVideoConfigInt( "ScreenWidth", config.m_VideoMode.m_Width );
 	WriteVideoConfigInt( "ScreenHeight", config.m_VideoMode.m_Height );
 	WriteVideoConfigInt( "ScreenWindowed", config.Windowed() );
+	WriteVideoConfigInt( "ScreenNoBorder", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_NO_WINDOW_BORDER ) != 0 );
 	WriteVideoConfigInt( "ScreenMSAA", config.m_nAASamples );
 	WriteVideoConfigInt( "ScreenMSAAQuality", config.m_nAAQuality );
 	WriteVideoConfigInt( "MotionBlur", config.m_bMotionBlur ? 1 : 0 );
@@ -606,6 +623,11 @@ static void OverrideMaterialSystemConfigFromCommandLine( MaterialSystem_Config_t
 	else if ( CommandLine()->FindParm( "-full" ) ||	CommandLine()->FindParm( "-fullscreen" ) )
 	{
 		config.SetFlag( MATSYS_VIDCFG_FLAGS_WINDOWED, false );
+	}
+
+	if ( CommandLine()->FindParm( "-noborder" ) )
+	{
+		config.SetFlag( MATSYS_VIDCFG_FLAGS_NO_WINDOW_BORDER, true );
 	}
 
 	// Get width and height
@@ -869,6 +891,7 @@ void GetMaterialSystemConfigForBenchmarkUpload(KeyValues *dataToUpload)
 	dataToUpload->SetInt( "ShadowDepthTexture", g_pMaterialSystemConfig->ShadowDepthTexture() );
 	dataToUpload->SetInt( "MotionBlur", g_pMaterialSystemConfig->MotionBlur() );
 	dataToUpload->SetInt( "Windowed", (g_pMaterialSystemConfig->m_Flags & MATSYS_VIDCFG_FLAGS_WINDOWED) ? 1 : 0 );
+	dataToUpload->SetInt( "NoBorder", (g_pMaterialSystemConfig->m_Flags & MATSYS_VIDCFG_FLAGS_NO_WINDOW_BORDER) ? 1 : 0 );
 	dataToUpload->SetInt( "Trilinear", (g_pMaterialSystemConfig->m_Flags & MATSYS_VIDCFG_FLAGS_FORCE_TRILINEAR) ? 1 : 0 );
 	dataToUpload->SetInt( "ForceHWSync", (g_pMaterialSystemConfig->m_Flags & MATSYS_VIDCFG_FLAGS_FORCE_HWSYNC) ? 1 : 0 );
 	dataToUpload->SetInt( "NoWaitForVSync", (g_pMaterialSystemConfig->m_Flags & MATSYS_VIDCFG_FLAGS_NO_WAIT_FOR_VSYNC) ? 1 : 0 );
@@ -877,6 +900,7 @@ void GetMaterialSystemConfigForBenchmarkUpload(KeyValues *dataToUpload)
 	dataToUpload->SetInt( "EnableParallaxMapping", (g_pMaterialSystemConfig->m_Flags & MATSYS_VIDCFG_FLAGS_ENABLE_PARALLAX_MAPPING) ? 1 : 0 );
 	dataToUpload->SetInt( "ZPrefill", (g_pMaterialSystemConfig->m_Flags & MATSYS_VIDCFG_FLAGS_USE_Z_PREFILL) ? 1 : 0 );
 	dataToUpload->SetInt( "ReduceFillRate", (g_pMaterialSystemConfig->m_Flags & MATSYS_VIDCFG_FLAGS_REDUCE_FILLRATE) ? 1 : 0 );
+	dataToUpload->SetInt( "LightmapBicubic", (g_pMaterialSystemConfig->m_Flags & MATSYS_VIDCFG_FLAGS_LIGHTMAP_BICUBIC) ? 1 : 0 );
 	dataToUpload->SetInt( "RenderToTextureShadows", r_shadowrendertotexture.GetInt() ? 1 : 0 );
 	dataToUpload->SetInt( "FlashlightDepthTexture", r_flashlightdepthtexture.GetInt() ? 1 : 0 );
 #ifndef _X360
@@ -901,12 +925,14 @@ void PrintMaterialSystemConfig( const MaterialSystem_Config_t &config )
 	Warning( "dxSupportLevel: %d\n", config.dxSupportLevel );
 	Warning( "monitorGamma: %f\n", config.m_fMonitorGamma );
 	Warning( "MATSYS_VIDCFG_FLAGS_WINDOWED: %s\n", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_WINDOWED ) ? "true" : "false" );
+	Warning( "MATSYS_VIDCFG_FLAGS_NO_WINDOW_BORDER: %s\n", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_NO_WINDOW_BORDER ) ? "true" : "false" );
 	Warning( "MATSYS_VIDCFG_FLAGS_FORCE_TRILINEAR: %s\n", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_FORCE_TRILINEAR ) ? "true" : "false" );
 	Warning( "MATSYS_VIDCFG_FLAGS_FORCE_HWSYNC: %s\n", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_FORCE_HWSYNC ) ? "true" : "false" );
 	Warning( "MATSYS_VIDCFG_FLAGS_DISABLE_SPECULAR: %s\n", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_DISABLE_SPECULAR ) ? "true" : "false" );
 	Warning( "MATSYS_VIDCFG_FLAGS_ENABLE_PARALLAX_MAPPING: %s\n", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_ENABLE_PARALLAX_MAPPING ) ? "true" : "false" );
 	Warning( "MATSYS_VIDCFG_FLAGS_USE_Z_PREFILL: %s\n", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_USE_Z_PREFILL ) ? "true" : "false" );
 	Warning( "MATSYS_VIDCFG_FLAGS_REDUCE_FILLRATE: %s\n", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_REDUCE_FILLRATE ) ? "true" : "false" );
+	Warning( "MATSYS_VIDCFG_FLAGS_LIGHTMAP_BICUBIC: %s\n", ( config.m_Flags & MATSYS_VIDCFG_FLAGS_LIGHTMAP_BICUBIC ) ? "true" : "false" );
 	Warning( "r_shadowrendertotexture: %s\n", r_shadowrendertotexture.GetInt() ? "true" : "false" );
 	Warning( "motionblur: %s\n", config.m_bMotionBlur ? "true" : "false" );
 	Warning( "shadowdepthtexture: %s\n", config.m_bShadowDepthTexture ? "true" : "false" );
@@ -925,14 +951,20 @@ CON_COMMAND( mat_configcurrent, "show the current video control panel config for
 #if !defined(SWDS) && !defined( _X360 )
 CON_COMMAND( mat_setvideomode, "sets the width, height, windowed state of the material system" )
 {
-	if ( args.ArgC() != 4 )
+	if ( args.ArgC() < 4 )
 		return;
 
 	int nWidth = Q_atoi( args[1] );
 	int nHeight = Q_atoi( args[2] );
 	bool bWindowed = Q_atoi( args[3] ) > 0 ? true : false;
 
-	videomode->SetMode( nWidth, nHeight, bWindowed );
+	bool bNoWindowBorder = videomode->NoWindowBorder();
+	if ( args.ArgC() >= 5 )
+	{
+		bNoWindowBorder = Q_atoi( args[4] ) > 0 ? true : false;
+	}
+
+	videomode->SetMode( nWidth, nHeight, bWindowed, bNoWindowBorder );
 }
 #endif
 
@@ -1058,6 +1090,17 @@ static ITexture *CreateCameraTexture( void )
 		CREATERENDERTARGETFLAGS_HDR );
 }
 
+static ITexture *CreateCameraTextureHD( void )
+{
+	return materials->CreateNamedRenderTargetTextureEx2(
+		"_rt_CameraHD",
+		1024, 1024, RT_SIZE_DEFAULT,
+		materials->GetBackBufferFormat(),
+		MATERIAL_RT_DEPTH_SHARED, 
+		0,
+		CREATERENDERTARGETFLAGS_HDR );
+}
+
 static ITexture *CreateBuildCubemaps16BitTexture( void )
 {
 	return materials->CreateNamedRenderTargetTextureEx2(
@@ -1107,7 +1150,7 @@ static ITexture *CreateFullFrameFBTexture( int textureIndex, int iExtraFlags = 0
 	}
 	else
 	{
-		V_strcpy_safe( textureName, "_rt_FullFrameFB" );
+		Q_strcpy( textureName, "_rt_FullFrameFB" );
 	}
 
 	int rtFlags = iExtraFlags | CREATERENDERTARGETFLAGS_HDR;
@@ -1248,6 +1291,7 @@ void InitWellKnownRenderTargets( void )
 		g_WaterReflectionTexture.Init( CreateWaterReflectionTexture() );
 		g_WaterRefractionTexture.Init( CreateWaterRefractionTexture() );
 		g_CameraTexture.Init( CreateCameraTexture() );
+		g_CameraTextureHD.Init( CreateCameraTextureHD() );
 	}
 
 	// End block in which all render targets should be allocated (kicking off an Alt-Tab type behavior)
@@ -2311,7 +2355,8 @@ void SurfSetupSurfaceContext( SurfaceCtx_t& ctx, SurfaceHandle_t surfID )
 
 	if ( ctx.m_LightmapPageSize[0] != 0.0f )
 	{
-		ctx.m_BumpSTexCoordOffset = ( float )ctx.m_LightmapSize[0] / ( float )ctx.m_LightmapPageSize[0];
+		// bumped lightmaps sit next to each other with a one texel border on each side
+		ctx.m_BumpSTexCoordOffset = ( float )( ctx.m_LightmapSize[0] + 2 ) / ( float )ctx.m_LightmapPageSize[0];
 	}
 	else
 	{

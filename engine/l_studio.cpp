@@ -44,7 +44,6 @@
 #include <xmmintrin.h>
 #endif
 #include "staticpropmgr.h"
-#include "materialsystem/hardwaretexels.h"
 #include "materialsystem/hardwareverts.h"
 #include "tier1/callqueue.h"
 #include "filesystem/IQueuedLoader.h"
@@ -71,7 +70,6 @@ void r_lod_f( IConVar *var, const char *pOldValue, float flOldValue );
 void FlushLOD_f();
 
 class CColorMeshData;
-static void CreateLightmapsFromData(CColorMeshData* _colorMeshData);
 
 
 //-----------------------------------------------------------------------------
@@ -91,10 +89,11 @@ ConVar r_rootlod( "r_rootlod", "0", FCVAR_MATERIAL_SYSTEM_THREAD | FCVAR_ARCHIVE
 static ConVar r_decalstaticprops( "r_decalstaticprops", "1", 0, "Decal static props test" );
 static ConCommand r_flushlod( "r_flushlod", FlushLOD_f, "Flush and reload LODs." );
 ConVar r_debugrandomstaticlighting( "r_debugrandomstaticlighting", "0", FCVAR_CHEAT, "Set to 1 to randomize static lighting for debugging.  Must restart for change to take affect." );
-ConVar r_proplightingfromdisk( "r_proplightingfromdisk", "1", FCVAR_CHEAT, "0=Off, 1=On, 2=Show Errors" );
+ConVar r_proplightingfromdisk( "r_proplightingfromdisk", "1", 0, "0=Off, 1=On, 2=Show Errors" );
 static ConVar r_itemblinkmax( "r_itemblinkmax", ".3", FCVAR_CHEAT );
 static ConVar r_itemblinkrate( "r_itemblinkrate", "4.5", FCVAR_CHEAT );
 static ConVar r_proplightingpooling( "r_proplightingpooling", "-1.0", FCVAR_CHEAT, "0 - off, 1 - static prop color meshes are allocated from a single shared vertex buffer (on hardware that supports stream offset)" );
+ConVar mat_specular_scalar( "mat_specular_scalar", "-1.0", 0 );
 
 //-----------------------------------------------------------------------------
 // StudioRender config 
@@ -655,9 +654,6 @@ public:
 		g_pFileSystem->AsyncFinish( m_hAsyncControlVertex, true );
 		g_pFileSystem->AsyncRelease( m_hAsyncControlVertex );
 
-		g_pFileSystem->AsyncFinish( m_hAsyncControlTexel, true );
-		g_pFileSystem->AsyncRelease( m_hAsyncControlTexel );
-
 		// release the array of meshes
 		CMatRenderContextPtr pRenderContext( materials );
 
@@ -672,18 +668,6 @@ public:
 			{
 				// Free this standalone mesh
 				pRenderContext->DestroyStaticMesh( m_pMeshInfos[i].m_pMesh );
-			}
-
-			if (m_pMeshInfos[i].m_pLightmap)
-			{
-				m_pMeshInfos[i].m_pLightmap->Release();
-				m_pMeshInfos[i].m_pLightmap = NULL;
-			}
-
-			if (m_pMeshInfos[i].m_pLightmapData)
-			{
-				delete [] m_pMeshInfos[i].m_pLightmapData->m_pTexelData;
-				delete m_pMeshInfos[i].m_pLightmapData;
 			}
 		}
 
@@ -712,11 +696,8 @@ public:
 
 		data->m_bHasInvalidVB = false;
 		data->m_bColorMeshValid = false;
-		data->m_bColorTextureValid = false;
-		data->m_bColorTextureCreated = false;
 		data->m_bNeedsRetry = false;
 		data->m_hAsyncControlVertex = NULL;
-		data->m_hAsyncControlTexel = NULL;
 		data->m_fnHandle = params.m_fnHandle;
 		
 		data->m_nTotalSize = params.m_nMeshes * sizeof( IMesh* ) + params.m_nTotalVertexes * 4;
@@ -736,8 +717,6 @@ public:
 			data->m_pMeshInfos[i].m_pPooledVBAllocator	= params.m_pPooledVBAllocator;
 			data->m_pMeshInfos[i].m_nVertOffsetInBytes	= 0;
 			data->m_pMeshInfos[i].m_nNumVerts			= params.m_nVertexes[i];
-			data->m_pMeshInfos[i].m_pLightmapData		= NULL;
-			data->m_pMeshInfos[i].m_pLightmap		= NULL;
 
 			if ( params.m_pPooledVBAllocator != NULL )
 			{
@@ -792,11 +771,8 @@ public:
 	unsigned char		**m_ppTargets;
 	unsigned int		m_nTotalSize;
 	FSAsyncControl_t	m_hAsyncControlVertex;
-	FSAsyncControl_t	m_hAsyncControlTexel;
 	unsigned int		m_bHasInvalidVB : 1;
 	unsigned int		m_bColorMeshValid : 1;
-	unsigned int		m_bColorTextureValid : 1;		// Whether the texture data is valid, but not necessarily created
-	unsigned int		m_bColorTextureCreated : 1;	// Whether the texture data has actually been created.
 	unsigned int		m_bNeedsRetry : 1;
 
 	FileNameHandle_t	m_fnHandle;
@@ -839,8 +815,6 @@ public:
 		const Vector& decalUp, int decalIndex, int body, bool noPokethru = false, int maxLODToDecal = ADDDECAL_TO_ALL_LODS );
 	virtual void AddColoredDecal( ModelInstanceHandle_t handle, Ray_t const& ray, 
 		const Vector& decalUp, int decalIndex, int body, Color cColor, bool noPokethru = false, int maxLODToDecal = ADDDECAL_TO_ALL_LODS );
-	
-	virtual void GetMaterialOverride( IMaterial** ppOutForcedMaterial, OverrideType_t* pOutOverrideType );
 
 	// Removes all the decals on a model instance
 	virtual void RemoveAllDecals( ModelInstanceHandle_t handle );
@@ -872,7 +846,11 @@ public:
 	virtual void SetupLighting( const Vector &vecCenter );
 	virtual void SuppressEngineLighting( bool bSuppress );
 
+#ifndef PLATFORM_64BITS
+	inline vertexFileHeader_t *CacheVertexData() { return g_pMDLCache->GetVertexData( (MDLHandle_t)(int)m_pStudioHdr->virtualModel & 0xffff ); }
+#else
 	inline vertexFileHeader_t *CacheVertexData() { return g_pMDLCache->GetVertexData( VoidPtrToMDLHandle( m_pStudioHdr->VirtualModel() ) ); }
+#endif
 
 	bool Init();
 	void Shutdown();
@@ -886,12 +864,10 @@ public:
 		int					m_nMeshes;
 		unsigned int		m_nRootLOD;
 		char				m_szFilenameVertex[MAX_PATH];
-		char				m_szFilenameTexel[MAX_PATH];
 	};
 
 
 	void StaticPropColorMeshCallback( void *pContext, const void *pData, int numReadBytes, FSAsyncStatus_t asyncStatus );
-	void StaticPropColorTexelCallback(void *pContext, const void *pData, int numReadBytes, FSAsyncStatus_t asyncStatus);
 
 
 	// 360 holds onto static prop color meshes during same map transitions
@@ -2155,13 +2131,9 @@ void CModelRender::DrawModelExecute( const DrawModelState_t &state, const ModelR
 			}
 		}
 
-		if ( pColorMeshData && ( pColorMeshData->m_bColorMeshValid || pColorMeshData->m_bColorTextureValid ) )
+		if ( pColorMeshData && pColorMeshData->m_bColorMeshValid )
 		{
 			pColorMeshes = pColorMeshData->m_pMeshInfos;
-			if (pColorMeshData->m_bColorTextureValid && !pColorMeshData->m_bColorTextureCreated)
-			{
-				CreateLightmapsFromData(pColorMeshData);
-			}
 		}
 		else
 		{
@@ -2308,15 +2280,9 @@ int CModelRender::DrawModel(
 int	CModelRender::ComputeLOD( const ModelRenderInfo_t &info, studiohwdata_t *pStudioHWData )
 {
 	int lod = r_lod.GetInt();
-	// "High" model detail (r_rootlod 0) must always show the highest detail
-	// version of a model, never swapping to a lower LOD based on distance.
-	if ( ( lod == -1 ) && ( r_rootlod.GetInt() == 0 ) )
-	{
-		lod = 0;
-	}
 	// FIXME!!!  This calc should be in studiorender, not here!!!!!  But since the bone setup
 	// is done here, and we need the bone mask, we'll do it here for now.
-	else if ( lod == -1 )
+	if ( lod == -1 )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
 		float screenSize = pRenderContext->ComputePixelWidthOfSphere(info.pRenderable->GetRenderOrigin(), 0.5f );
@@ -2631,13 +2597,9 @@ int	CModelRender::DrawModelExStaticProp( ModelRenderInfo_t &pInfo )
 			}
 		}
 
-		if ( pColorMeshData && ( pColorMeshData->m_bColorMeshValid || pColorMeshData->m_bColorTextureValid ) )
+		if ( pColorMeshData && pColorMeshData->m_bColorMeshValid )
 		{
 			pColorMeshes = pColorMeshData->m_pMeshInfos;
-			if (pColorMeshData->m_bColorTextureValid && !pColorMeshData->m_bColorTextureCreated)
-			{
-				CreateLightmapsFromData(pColorMeshData);
-			}
 		}
 		else
 		{
@@ -2958,13 +2920,9 @@ int CModelRender::DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int c
 					}
 				}
 
-				if ( pColorMeshData && ( pColorMeshData->m_bColorMeshValid || pColorMeshData->m_bColorTextureValid ) )
+				if ( pColorMeshData && pColorMeshData->m_bColorMeshValid )
 				{
 					obj.pColorMeshes = pColorMeshData->m_pMeshInfos;
-					if (pColorMeshData->m_bColorTextureValid && !pColorMeshData->m_bColorTextureCreated)
-					{
-						CreateLightmapsFromData(pColorMeshData);
-					}
 
 					if ( pCallQueue )
 					{
@@ -3643,7 +3601,7 @@ void CModelRender::ValidateStaticPropColorData( ModelInstanceHandle_t handle )
 	// fetch the header
 	CUtlBuffer utlBuf;
 	char fileName[MAX_PATH];
-	if ( !g_pMaterialSystemHardwareConfig->GetHDREnabled() || g_bBakedPropLightingNoSeparateHDR )
+	if ( g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_NONE || g_bBakedPropLightingNoSeparateHDR )
 	{
 		Q_snprintf( fileName, sizeof( fileName ), "sp_%d%s.vhv", StaticPropMgr()->GetStaticPropIndex( pProp ), GetPlatformExt() );
 	}
@@ -3702,6 +3660,10 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 	HardwareVerts::FileHeader_t *pVhvHdr;
 	byte *pOriginalData = NULL;
 	int numLightingComponents = 1;
+#if defined( PLATFORM_64BITS )
+	bool bColorMeshValid = false;
+	int populatedMeshes = 0;
+#endif
 
 	if ( asyncStatus != FSASYNC_OK )
 	{
@@ -3714,15 +3676,15 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 		// only the 360 has compressed VHV data
 		// the compressed data is after the header
 		byte *pCompressedData = (byte *)pData + sizeof( HardwareVerts::FileHeader_t );
-		if ( CLZMA::IsCompressed( pCompressedData ) )
+		if ( CLZMA().IsCompressed( pCompressedData ) )
 		{
 			// create a buffer that matches the original
-			int actualSize = CLZMA::GetActualSize( pCompressedData );
+			int actualSize = CLZMA().GetActualSize( pCompressedData );
 			pOriginalData = (byte *)malloc( sizeof( HardwareVerts::FileHeader_t ) + actualSize );
 
 			// place the header, then uncompress directly after it
 			V_memcpy( pOriginalData, pData, sizeof( HardwareVerts::FileHeader_t ) );
-			int outputLength = CLZMA::Uncompress( pCompressedData, pOriginalData + sizeof( HardwareVerts::FileHeader_t ) );
+			int outputLength = CLZMA().Uncompress( pCompressedData, pOriginalData + sizeof( HardwareVerts::FileHeader_t ) );
 			if ( outputLength != actualSize )
 			{
 				goto cleanUp;
@@ -3747,14 +3709,19 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 	int meshID;
 	for ( meshID = startMesh; meshID<pVhvHdr->m_nMeshes; meshID++ )
 	{
+		int nID = meshID-startMesh;
+#if defined( PLATFORM_64BITS )
+		if ( nID >= pStaticPropContext->m_nMeshes )
+		{
+			break;
+		}
+#endif
 		int numVertexes = pVhvHdr->pMesh( meshID )->m_nVertexes;
-		if ( numVertexes != pStaticPropContext->m_pColorMeshData->m_pMeshInfos[meshID-startMesh].m_nNumVerts )
+		if ( numVertexes <= 0 || numVertexes != pStaticPropContext->m_pColorMeshData->m_pMeshInfos[nID].m_nNumVerts )
 		{
 			// meshes are out of sync, discard data
 			break;
 		}
-
-		int nID = meshID-startMesh;
 
 		unsigned char *pIn = (unsigned char *) pVhvHdr->pVertexBase( meshID );
 		unsigned char *pOut = NULL;
@@ -3770,7 +3737,7 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 			pOut = meshBuilder.Specular();
 		}
 
-#ifdef DX_TO_GL_ABSTRACTION
+#ifdef OPENGL_SWAP_COLORS
 		// OPENGL_SWAP_COLORS
 		for ( int i=0; i < (numVertexes * numLightingComponents ); i++ )
 		{
@@ -3786,7 +3753,13 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 		V_memcpy( pOut, pIn, numVertexes * 4 * numLightingComponents );
 #endif
 		meshBuilder.End();
+#if defined( PLATFORM_64BITS )
+		populatedMeshes++;
+#endif
 	}
+#if defined( PLATFORM_64BITS )
+	bColorMeshValid = ( populatedMeshes > 0 && populatedMeshes == pStaticPropContext->m_nMeshes );
+#endif
 cleanUp:
 	if ( IsX360() )
 	{
@@ -3799,7 +3772,11 @@ cleanUp:
 	}
 
 	// mark as completed in single atomic operation
+#if defined( PLATFORM_64BITS )
+	pStaticPropContext->m_pColorMeshData->m_bColorMeshValid = bColorMeshValid;
+#else
 	pStaticPropContext->m_pColorMeshData->m_bColorMeshValid = true;
+#endif
 	CacheUnlock( pStaticPropContext->m_ColorMeshHandle );
 	delete pStaticPropContext;
 
@@ -3809,71 +3786,6 @@ cleanUp:
 	}
 }
 
-//-----------------------------------------------------------------------------
-// Async loader callback
-// Called from async i/o thread - must spend minimal cycles in this context
-//-----------------------------------------------------------------------------
-void CModelRender::StaticPropColorTexelCallback(void *pContext, const void *pData, int numReadBytes, FSAsyncStatus_t asyncStatus)
-{
-	// get our preserved data
-	Assert(pContext);
-	staticPropAsyncContext_t *pStaticPropContext = (staticPropAsyncContext_t *)pContext;
-
-	HardwareTexels::FileHeader_t *pVhtHdr;
-
-	// This needs to be above the goto or clang complains "goto into protected scope."
-	bool anyTextures = false;
-
-	if (asyncStatus != FSASYNC_OK)
-	{
-		// any i/o error
-		goto cleanUp;
-	}
-
-	pVhtHdr = (HardwareTexels::FileHeader_t *)pData;
-
-	int startMesh;
-	for (startMesh = 0; startMesh < pVhtHdr->m_nMeshes; startMesh++)
-	{
-		// skip past higher detail lod meshes that must be ignored
-		// find first mesh that matches desired lod
-		if (pVhtHdr->pMesh(startMesh)->m_nLod == pStaticPropContext->m_nRootLOD)
-		{
-			break;
-		}
-	}
-
-
-
-	int meshID;
-	for ( meshID = startMesh; meshID < pVhtHdr->m_nMeshes; meshID++ )
-	{
-		const HardwareTexels::MeshHeader_t* pMeshData = pVhtHdr->pMesh( meshID );
-
-		// We can't create the real texture here because that's just how the material system works.
-		// So instead, squirrel away what we need for later.
-		ColorTexelsInfo_t* newCTI = new ColorTexelsInfo_t;
-		newCTI->m_nWidth = pMeshData->m_nWidth;
-		newCTI->m_nHeight = pMeshData->m_nHeight;
-		newCTI->m_nMipmapCount = ImageLoader::GetNumMipMapLevels( newCTI->m_nWidth, newCTI->m_nHeight );
-		newCTI->m_ImageFormat = ( ImageFormat ) pVhtHdr->m_nTexelFormat;
-		newCTI->m_nByteCount = pVhtHdr->pMesh( meshID )->m_nBytes;
-		newCTI->m_pTexelData = new byte[ newCTI->m_nByteCount ];
-		Q_memcpy( newCTI->m_pTexelData, pVhtHdr->pTexelBase( meshID ), newCTI->m_nByteCount );
-
-		pStaticPropContext->m_pColorMeshData->m_pMeshInfos[ meshID - startMesh ].m_pLightmapData = newCTI;
-		Assert( pStaticPropContext->m_pColorMeshData->m_pMeshInfos[ meshID - startMesh ].m_pLightmap == NULL );
-		anyTextures = true;
-	}
-
-	// This only gets set if we actually have texel data. Otherwise, it remains false.
-	pStaticPropContext->m_pColorMeshData->m_bColorTextureValid = anyTextures;
-
-cleanUp:
-	// mark as completed in single atomic operation
-	CacheUnlock( pStaticPropContext->m_ColorMeshHandle );
-	delete pStaticPropContext;
-}
 
 //-----------------------------------------------------------------------------
 // Async loader callback
@@ -3882,15 +3794,6 @@ cleanUp:
 static void StaticPropColorMeshCallback( const FileAsyncRequest_t &request, int numReadBytes, FSAsyncStatus_t asyncStatus )
 {
 	s_ModelRender.StaticPropColorMeshCallback( request.pContext, request.pData, numReadBytes, asyncStatus );
-}
-
-//-----------------------------------------------------------------------------
-// Async loader callback
-// Called from async i/o thread - must spend minimal cycles in this context
-//-----------------------------------------------------------------------------
-static void StaticPropColorTexelCallback( const FileAsyncRequest_t &request, int numReadBytes, FSAsyncStatus_t asyncStatus )
-{
-	s_ModelRender.StaticPropColorTexelCallback( request.pContext, request.pData, numReadBytes, asyncStatus );
 }
 
 
@@ -3926,7 +3829,7 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 		return false;
 	}
 
-	if ( pColorMeshData->m_hAsyncControlVertex || pColorMeshData->m_hAsyncControlTexel )
+	if ( pColorMeshData->m_hAsyncControlVertex )
 	{
 		// load in progress, ignore additional request 
 		// or already loaded, ignore until discarded from cache
@@ -3936,7 +3839,7 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 
 	// each static prop has its own compiled color mesh
 	char fileName[MAX_PATH];
-	if ( !g_pMaterialSystemHardwareConfig->GetHDREnabled() || g_bBakedPropLightingNoSeparateHDR )
+	if ( g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_NONE || g_bBakedPropLightingNoSeparateHDR )
 	{
 	        Q_snprintf( fileName, sizeof( fileName ), "sp_%d%s.vhv", StaticPropMgr()->GetStaticPropIndex( pProp ), GetPlatformExt() );
 	}
@@ -3948,8 +3851,6 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 	// mark as invalid, async callback will set upon completion
 	// prevents rendering during async transfer into locked mesh, otherwise d3drip
 	pColorMeshData->m_bColorMeshValid = false;
-	pColorMeshData->m_bColorTextureValid = false;
-	pColorMeshData->m_bColorTextureCreated = false;
 
 
 	// async load high quality lighting from file
@@ -3991,31 +3892,10 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 	fileRequest.priority = -1;
 	fileRequest.pszPathID = "GAME";
 
-	// This must be done before sending pContextVertex down
-	staticPropAsyncContext_t* pContextTexel = new staticPropAsyncContext_t( *pContextVertex );
-	
 	// queue vertex data for async load
 	{
 		MEM_ALLOC_CREDIT();
 		g_pFileSystem->AsyncRead( fileRequest, &pColorMeshData->m_hAsyncControlVertex );
-	}
-
-	Q_snprintf( fileName, sizeof( fileName ), "texelslighting_%d.ppl", StaticPropMgr()->GetStaticPropIndex( pProp ) );
-	V_strncpy( pContextTexel->m_szFilenameTexel, fileName, sizeof( pContextTexel->m_szFilenameTexel ) );
-
-	
-	// We are already locked, but we will unlock twice--so lock once more for the texel processing. 
-	CacheLock( colorMeshHandle );
-
-	// queue texel data for async load
-	fileRequest.pContext = pContextTexel;
-	fileRequest.pfnCallback = ::StaticPropColorTexelCallback;
-	fileRequest.pData = NULL;
-	fileRequest.pszFilename = fileName; // This doesn't need to happen, but included for clarity.
-
-	{
-		MEM_ALLOC_CREDIT();
-		g_pFileSystem->AsyncRead( fileRequest, &pColorMeshData->m_hAsyncControlTexel );
 	}
 
 	return true;
@@ -4048,7 +3928,7 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 		return false;
 	}
 
-	unsigned char debugColor[3] = {0};
+	unsigned char debugColor[3];
 	bool bDebugColor = false;
 	if ( r_debugrandomstaticlighting.GetBool() )
 	{
@@ -4120,14 +4000,16 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 	// lighting calculation path
 	// calculation may abort due to lack of async requested data, caller should retry 
 	pColorMeshData->m_bColorMeshValid = false;
-	pColorMeshData->m_bColorTextureValid = false;
-	pColorMeshData->m_bColorTextureCreated = false;
 	pColorMeshData->m_bNeedsRetry = true;
 
 	if ( !bDebugColor )
 	{
 		// vertexes must be available for lighting calculation
+#ifndef PLATFORM_64BITS
+		vertexFileHeader_t *pVertexHdr = g_pMDLCache->GetVertexData( (MDLHandle_t)(int)pStudioHdr->virtualModel & 0xffff );
+#else
 		vertexFileHeader_t *pVertexHdr = g_pMDLCache->GetVertexData( VoidPtrToMDLHandle( pStudioHdr->VirtualModel() ) );
+#endif
 		if ( !pVertexHdr )
 		{
 			// data not available yet
@@ -4189,8 +4071,6 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 		{
 			mstudiomodel_t* pModel = pBodyPart->pModel(modelID);
 
-			if ( pModel->numvertices == 0 )
-				continue;
 
 			// Make sure we've got enough space allocated
 			tmpLightingMem.EnsureCapacity( pModel->numvertices );
@@ -4361,16 +4241,16 @@ ModelInstanceHandle_t CModelRender::CreateInstance( IClientRenderable *pRenderab
 		ValidateStaticPropColorData( handle );
 
 		// 360 persists the color meshes across same map loads
-#ifdef _X360
-		if ( r_decalstaticprops.GetBool() && instance.m_LightCacheHandle )
-			instance.m_AmbientLightingState = *(LightcacheGetStatic( *pCache, NULL, LIGHTCACHEFLAGS_STATIC ));
-#else
-		if ( instance.m_ColorMeshHandle == DC_INVALID_HANDLE )
+		if ( !IsX360() || instance.m_ColorMeshHandle == DC_INVALID_HANDLE )
 		{
 			// builds out color meshes or loads disk colors, now at load/create time
 			RecomputeStaticLighting( handle );
 		}
-#endif
+		else
+			if ( r_decalstaticprops.GetBool() && instance.m_LightCacheHandle )
+			{
+				instance.m_AmbientLightingState = *(LightcacheGetStatic( *pCache, NULL, LIGHTCACHEFLAGS_STATIC ));
+			}
 	}
 
 	return handle;
@@ -4671,11 +4551,6 @@ void CModelRender::AddColoredDecal( ModelInstanceHandle_t handle, Ray_t const& r
 	AddDecalInternal( handle, ray, decalUp, decalIndex, body, true, cColor, noPokeThru, maxLODToDecal );
 }
 
-//-----------------------------------------------------------------------------
-void CModelRender::GetMaterialOverride( IMaterial** ppOutForcedMaterial, OverrideType_t* pOutOverrideType )
-{
-	g_pStudioRender->GetMaterialOverride( ppOutForcedMaterial, pOutOverrideType );
-}
 
 //-----------------------------------------------------------------------------
 void CModelRender::AddDecalInternal( ModelInstanceHandle_t handle, Ray_t const& ray, 
@@ -4798,6 +4673,23 @@ void SetRootLOD_f( IConVar *pConVar, const char *pOldString, float flOldValue )
 		return;	// was called recursively.
 
 	ConVarRef var( pConVar );
+	// detail prop distance and model LOD follow the root LOD
+	int nModelDetail = 2 - var.GetInt();
+	int nLod = -1;
+	int nDetailDist = 1024;
+	if ( nModelDetail == 2 )
+	{
+		nDetailDist = 4096;
+		nLod = 0;
+	}
+	else if ( nModelDetail == 1 )
+	{
+		nDetailDist = 2048;
+	}
+	ConVarRef cl_detaildist( "cl_detaildist" );
+	cl_detaildist.SetValue( nDetailDist );
+	ConVarRef r_lod_ref( "r_lod" );
+	r_lod_ref.SetValue( nLod );
 	UpdateStudioRenderConfig();
 	if ( !g_LostVideoMemory && Q_strcmp( var.GetString(), pOldString ) )
 	{
@@ -5023,40 +4915,3 @@ void CPooledVBAllocator_ColorMesh::Deallocate( int offset, int numVerts )
 	}
 }
 
-//-----------------------------------------------------------------------------
-// CreateLightmapsFromData
-//  - Creates Lightmap Textures from data that was squirreled away during ASYNC load.
-//  This is necessary because the material system doesn't like us creating things from ASYNC loaders.
-//-----------------------------------------------------------------------------
-static void CreateLightmapsFromData(CColorMeshData* _colorMeshData)
-{
-	Assert(_colorMeshData->m_bColorTextureValid);
-	Assert(!_colorMeshData->m_bColorTextureCreated);
-
-	for (int mesh = 0; mesh < _colorMeshData->m_nMeshes; ++mesh)
-	{
-		ColorMeshInfo_t* meshInfo = &_colorMeshData->m_pMeshInfos[mesh];
-
-		// Ensure that we haven't somehow already messed with these.
-		Assert(meshInfo->m_pLightmapData);
-		Assert(!meshInfo->m_pLightmap);
-
-		ColorTexelsInfo_t* cti = meshInfo->m_pLightmapData;
-
-		Assert(cti->m_pTexelData);
-		
-		meshInfo->m_pLightmap = g_pMaterialSystem->CreateTextureFromBits(cti->m_nWidth, cti->m_nHeight, cti->m_nMipmapCount, cti->m_ImageFormat, cti->m_nByteCount, cti->m_pTexelData);
-
-		// If this triggers, we need to figure out if it's reasonable to fail. If it is, then we should figure out how to signal back
-		// that we shouldn't try to create this again (probably by clearing _colorMeshData->m_bColoTextureValid)
-		Assert(meshInfo->m_pLightmap);
-
-		// Cleanup after ourselves.
-		delete [] cti->m_pTexelData;
-		delete cti;
-
-		meshInfo->m_pLightmapData = NULL;
-	}
-
-	_colorMeshData->m_bColorTextureCreated = true;
-}

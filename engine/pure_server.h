@@ -69,7 +69,7 @@ private:
 	class CCommand
 	{
 	public:
-		CCommand() = default;
+		CCommand();
 		~CCommand();
 
 		EPureServerFileClass m_eFileClass;

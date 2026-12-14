@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <stdint.h>
+#include <stdarg.h>
 #ifdef OSX
 #include <malloc/malloc.h>
 #else
@@ -20,6 +22,9 @@
 #include <tier0/dbg.h>
 #include <vgui/ISurface.h>
 #include <utlbuffer.h>
+#if !defined( HAVE_FC )
+#define HAVE_FC 1
+#endif
 #if HAVE_FC
 #include <fontconfig/fontconfig.h>
 #endif
@@ -98,9 +103,11 @@ void CLinuxFont::CreateFontList()
 	if ( m_FriendlyNameCache.Count() > 0 ) 
 		return;
 
-#if HAVE_FC
+#if HAVE_FC && !defined( _WIN32 )
+#ifndef VGUI_FONT_INTERFACE
 	if(!FcInit())
 		return;
+#endif
     FcConfig *config;
     FcPattern *pat;
     FcObjectSet *os;
@@ -109,7 +116,11 @@ void CLinuxFont::CreateFontList()
     char *file;
 	const char *name;
 
+#ifdef VGUI_FONT_INTERFACE
+    config = FontManager().GetFcConfig();
+#else
     config = FcConfigGetCurrent();
+#endif
     pat = FcPatternCreate();
     os = FcObjectSetCreate();
     FcObjectSetAdd(os, FC_FILE);
@@ -212,7 +223,11 @@ static FcPattern* FontMatch(const char* type, ...)
 }
 #endif
 
+#ifdef VGUI_FONT_INTERFACE
+bool CLinuxFont::Create(const char *windowsFontName, void *data, int datasize, int tall, int weight, int blur, int scanlines, int flags)
+#else
 bool CLinuxFont::CreateFromMemory(const char *windowsFontName, void *data, int datasize, int tall, int weight, int blur, int scanlines, int flags)
+#endif
 {
 	// setup font properties
 	m_szName = windowsFontName;
@@ -228,6 +243,7 @@ bool CLinuxFont::CreateFromMemory(const char *windowsFontName, void *data, int d
 	m_bRotary = flags & vgui::ISurface::FONTFLAG_ROTARY;
 	m_bAdditive = flags & vgui::ISurface::FONTFLAG_ADDITIVE;
 
+#if defined( DBGFLAG_ASSERT ) && !defined( OSX )
 	if ( !HushAsserts() )
 	{
 		// These flags are NYI in Linux right now.
@@ -235,6 +251,7 @@ bool CLinuxFont::CreateFromMemory(const char *windowsFontName, void *data, int d
 		Assert( !m_bUnderlined );
 		Assert( !m_bAdditive );
 	}
+#endif
 
 	Assert( !m_faceValid );
 	FT_Error error = FT_New_Memory_Face( FontManager().GetFontLibraryHandle(), (FT_Byte *)data, datasize, 0, &m_face );
@@ -498,6 +515,80 @@ char *TryFindFont(const char *winFontName, bool bBold, int italic)
 //-----------------------------------------------------------------------------
 // Purpose: Given a font name from windows, match it to the filename and return that.
 //-----------------------------------------------------------------------------
+#ifdef VGUI_FONT_INTERFACE
+static double WeightFromOpenTypeDouble( double ot_weight )
+{
+	if ( ot_weight < 0.0 )
+		return -1.0;
+
+	if ( ot_weight > 1000.0 )
+		ot_weight = 1000.0;
+
+	static const struct { int ot; int fc; } map[] = {
+		{    0,   0 },
+		{  100,   0 },
+		{  200,  40 },
+		{  300,  50 },
+		{  380,  75 },
+		{  400,  80 },
+		{  500, 100 },
+		{  600, 180 },
+		{  700, 200 },
+		{  800, 205 },
+		{  900, 210 },
+		{ 1000, 215 },
+	};
+
+	int i;
+	for ( i = 1; ot_weight > map[i].ot; i++ )
+		;
+
+	if ( ot_weight == map[i].ot )
+		return map[i].fc;
+
+	double a = map[i - 1].ot;
+	double b = map[i].ot;
+	return map[i - 1].fc + ( ot_weight - a ) * ( map[i].fc - map[i - 1].fc ) / ( b - a );
+}
+
+char *CLinuxFont::GetFontFileName( const char *windowsFontName, int weight, bool italic )
+{
+	int nFcSlant = italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN;
+	int nFcWeight = (int)WeightFromOpenTypeDouble( (double)weight );
+
+	char szFontName[1024];
+	V_strncpy( szFontName, windowsFontName, sizeof( szFontName ) );
+
+	if ( V_stristr( windowsFontName, " black" ) || V_stristr( windowsFontName, "-black" ) )
+		nFcWeight = FC_WEIGHT_BLACK;
+	else if ( V_stristr( windowsFontName, " bold" ) || V_stristr( windowsFontName, "-bold" ) )
+		nFcWeight = FC_WEIGHT_BOLD;
+	else if ( V_stristr( windowsFontName, " regular" ) || V_stristr( windowsFontName, "-regular" ) )
+		nFcWeight = FC_WEIGHT_REGULAR;
+	else if ( V_stristr( windowsFontName, " semibold" ) || V_stristr( windowsFontName, "-semibold" ) )
+		nFcWeight = FC_WEIGHT_SEMIBOLD;
+	else if ( V_stristr( windowsFontName, " light" ) || V_stristr( windowsFontName, "-light" ) )
+		nFcWeight = FC_WEIGHT_LIGHT;
+
+	FcPattern *match = FontMatch( FC_FAMILY, FcTypeString, szFontName,
+								  FC_WEIGHT, FcTypeInteger, nFcWeight,
+								  FC_SLANT, FcTypeInteger, nFcSlant,
+								  NULL );
+	if ( !match )
+	{
+		return NULL;
+	}
+
+	char *filenameret = NULL;
+	FcChar8 *filename = NULL;
+	if ( FcPatternGetString( match, FC_FILE, 0, &filename ) == FcResultMatch )
+	{
+		filenameret = strdup( (const char *)filename );
+	}
+	FcPatternDestroy( match );
+	return filenameret;
+}
+#else
 char *CLinuxFont::GetFontFileName( const char *windowsFontName, int flags )
 {
 	bool bBold = false;
@@ -547,6 +638,7 @@ char *CLinuxFont::GetFontFileName( const char *windowsFontName, int flags )
 	}
 #endif
 }
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: writes the char into the specified 32bpp texture
@@ -593,6 +685,32 @@ void CLinuxFont::GetCharRGBA( wchar_t ch, int rgbaWide, int rgbaTall, unsigned c
 
 	if ( m_face->glyph->bitmap.width == 0 )
 	{
+#ifdef OSX
+		if ( m_bUnderlined && rgbaWide > 0 && rgbaTall > 0 )
+		{
+			int nThickness = MAX( 1, FIXED6_2INT( FT_MulFix( m_face->underline_thickness, m_face->size->metrics.y_scale ) ) );
+			int nUnderlineY = m_iAscent - FIXED6_2INT( FT_MulFix( m_face->underline_position, m_face->size->metrics.y_scale ) );
+			if ( nUnderlineY < 0 || nUnderlineY >= rgbaTall )
+				nUnderlineY = clamp( m_iAscent + 1, 0, rgbaTall - nThickness );
+			for ( int uy = nUnderlineY; uy < MIN( rgbaTall, nUnderlineY + nThickness ); uy++ )
+			{
+				unsigned char *row = prgba + uy * rgbaWide * 4;
+				for ( int ux = 0; ux < rgbaWide; ux++ )
+				{
+					row[ ux * 4 + 0 ] = 255;
+					row[ ux * 4 + 1 ] = 255;
+					row[ ux * 4 + 2 ] = 255;
+					row[ ux * 4 + 3 ] = 255;
+				}
+			}
+			ApplyDropShadowToTexture( rgbaWide, rgbaTall, prgba, m_iDropShadowOffset );
+			ApplyOutlineToTexture( rgbaWide, rgbaTall, prgba, m_iOutlineSize );
+			ApplyGaussianBlurToTexture( rgbaWide, rgbaTall, prgba, m_iBlur );
+			ApplyScanlineEffectToTexture( rgbaWide, rgbaTall, prgba, m_iScanLines );
+			ApplyRotaryEffectToTexture( rgbaWide, rgbaTall, prgba, m_bRotary );
+			return;
+		}
+#endif
 		Msg( "m_face->glyph->bitmap.width is 0 for ch:%d %s\n", (int)ch, m_face->family_name ? m_face->family_name : "??" );
 		return;
 	}
@@ -606,7 +724,17 @@ void CLinuxFont::GetCharRGBA( wchar_t ch, int rgbaWide, int rgbaTall, unsigned c
 	if( error == 0 )
 	{
 		uint32 alpha_scale = 1;
+#ifdef OSX
+		int nHorizPad = m_iBlur + m_iOutlineSize;
+		if ( m_bUnderlined )
+		{
+			int nBearingX = MAX( 0, (int)( slot->metrics.horiBearingX / 64 ) );
+			nHorizPad += nBearingX;
+		}
+		int Width = MIN( MAX( 0, rgbaWide - nHorizPad ), (int)bitmap.width );
+#else
 		int Width = MIN( rgbaWide, bitmap.width );
+#endif
 		unsigned char *rgba = prgba + ( nSkipRows * rgbaWide * 4 );
 
 		switch( m_face->glyph->bitmap.pixel_mode )
@@ -627,7 +755,11 @@ void CLinuxFont::GetCharRGBA( wchar_t ch, int rgbaWide, int rgbaTall, unsigned c
 		{
 			for ( int x = 0; x < Width; x++ )
 			{
+#ifdef OSX
+				int rgbaOffset = 4 * ( x + nHorizPad ); // +(rgbaTall-y-1)*rgbaWide*4
+#else
 				int rgbaOffset = 4 * ( x + m_iBlur ); // +(rgbaTall-y-1)*rgbaWide*4
+#endif
 				uint32 alpha = Min( 255U, alpha_scale * bitmap.buffer[ x + y * bitmap.pitch ] );
 
 				rgba[ rgbaOffset + 0 ] =  255;
@@ -637,6 +769,43 @@ void CLinuxFont::GetCharRGBA( wchar_t ch, int rgbaWide, int rgbaTall, unsigned c
 			}
 			rgba += ( rgbaWide * 4 );
 		}
+
+#ifdef OSX
+		if ( m_bUnderlined && rgbaWide > 0 && rgbaTall > 0 )
+		{
+			int nThickness = MAX( 1, FIXED6_2INT( FT_MulFix( m_face->underline_thickness, m_face->size->metrics.y_scale ) ) );
+			int nUnderlineY = m_iAscent - FIXED6_2INT( FT_MulFix( m_face->underline_position, m_face->size->metrics.y_scale ) );
+			if ( nUnderlineY < 0 || nUnderlineY >= rgbaTall )
+				nUnderlineY = clamp( m_iAscent + 1, 0, rgbaTall - nThickness );
+			for ( int uy = nUnderlineY; uy < MIN( rgbaTall, nUnderlineY + nThickness ); uy++ )
+			{
+				unsigned char *row = prgba + uy * rgbaWide * 4;
+				for ( int ux = 0; ux < rgbaWide; ux++ )
+				{
+					row[ ux * 4 + 0 ] = 255;
+					row[ ux * 4 + 1 ] = 255;
+					row[ ux * 4 + 2 ] = 255;
+					row[ ux * 4 + 3 ] = 255;
+				}
+			}
+		}
+		if ( ( m_iFlags & vgui::ISurface::FONTFLAG_STRIKEOUT ) && rgbaWide > 0 && rgbaTall > 0 )
+		{
+			int nThickness = MAX( 1, m_iTall / 16 );
+			int nStrikeY = clamp( ( m_iAscent * 2 ) / 3, 0, rgbaTall - nThickness );
+			for ( int sy = nStrikeY; sy < MIN( rgbaTall, nStrikeY + nThickness ); sy++ )
+			{
+				unsigned char *row = prgba + sy * rgbaWide * 4;
+				for ( int sx = 0; sx < rgbaWide; sx++ )
+				{
+					row[ sx * 4 + 0 ] = 255;
+					row[ sx * 4 + 1 ] = 255;
+					row[ sx * 4 + 2 ] = 255;
+					row[ sx * 4 + 3 ] = 255;
+				}
+			}
+		}
+#endif
 
 		// apply requested effects in specified order
 		ApplyDropShadowToTexture( rgbaWide, rgbaTall, prgba, m_iDropShadowOffset );
@@ -663,8 +832,13 @@ void CLinuxFont::GetKernedCharWidth( wchar_t ch, wchar_t chBefore, wchar_t chAft
 	unsigned short iKerned = m_ExtendedKernedABCWidthsCache.Find(finder);
 	if (m_ExtendedKernedABCWidthsCache.IsValidIndex(iKerned))
 	{
+#ifdef OSX
+		abcA = m_ExtendedKernedABCWidthsCache[iKerned].abc.abcA;
+		abcC = m_ExtendedKernedABCWidthsCache[iKerned].abc.abcC;
+#else
 		abcA = 0; //$ NYI. m_ExtendedKernedABCWidthsCache[iKerned].abc.abcA;
 		abcC = 0; //$ NYI. m_ExtendedKernedABCWidthsCache[iKerned].abc.abcC;
+#endif
 		wide = m_ExtendedKernedABCWidthsCache[iKerned].abc.wide;
 		return;
 	}
@@ -678,7 +852,7 @@ void CLinuxFont::GetKernedCharWidth( wchar_t ch, wchar_t chBefore, wchar_t chAft
 	wide = 0;
 
 	use_kerning = FT_HAS_KERNING( m_face );
-	previous    = chBefore;
+	previous    = chBefore ? FT_Get_Char_Index( m_face, chBefore ) : 0;
 	
 	/* convert character code to glyph index */
 	glyph_index = FT_Get_Char_Index( m_face, ch );
@@ -707,8 +881,15 @@ void CLinuxFont::GetKernedCharWidth( wchar_t ch, wchar_t chBefore, wchar_t chAft
 	if ( FIXED6_2INT(iFxpPenX) > wide )
 		wide = FIXED6_2INT(iFxpPenX);
 	
+#ifdef OSX
+	abcA = (float)( slot->metrics.horiBearingX / 64 - m_iBlur - m_iOutlineSize );
+	abcC = (float)( ( slot->metrics.horiAdvance - slot->metrics.horiBearingX - slot->metrics.width ) / 64 - m_iBlur - m_iDropShadowOffset - m_iOutlineSize );
+	finder.abc.abcA = abcA;
+	finder.abc.abcC = abcC;
+#else
 	//$ NYI: finder.abc.abcA = abcA;
 	//$ NYI: finder.abc.abcC = abcC;
+#endif
 	finder.abc.wide = wide;
 	m_ExtendedKernedABCWidthsCache.Insert(finder);
 }
@@ -716,7 +897,11 @@ void CLinuxFont::GetKernedCharWidth( wchar_t ch, wchar_t chBefore, wchar_t chAft
 //-----------------------------------------------------------------------------
 // Purpose: gets the abc widths for a character
 //-----------------------------------------------------------------------------
+#ifdef VGUI_FONT_INTERFACE
+void CLinuxFont::GetCharABCWidths(int ch, int &a, int &b, int &c, int *pColorGlyph)
+#else
 void CLinuxFont::GetCharABCWidths(int ch, int &a, int &b, int &c)
+#endif
 {
 	Assert(IsValid());
 

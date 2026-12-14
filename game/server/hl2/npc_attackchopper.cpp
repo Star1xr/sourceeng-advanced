@@ -213,7 +213,7 @@ class CGrenadeHelicopter : public CBaseGrenade
 
 public:
 	DECLARE_CLASS( CGrenadeHelicopter, CBaseGrenade );
-
+	HL2_EPISODIC_ONLY( CGrenadeHelicopter() : m_flLifetime( 0 ), m_bPickedUp( false ), m_flBlinkFastTime( 0 ) {} )
 	virtual void Precache( );
 	virtual void Spawn( );
 	virtual void UpdateOnRemove();
@@ -233,12 +233,12 @@ public:
 #ifdef HL2_EPISODIC
 	virtual void OnPhysGunPickup(CBasePlayer *pPhysGunUser, PhysGunPickup_t reason );
 	virtual void OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t reason );
-	virtual Class_T Classify( void ) {	return CLASS_MISSILE; }
+	virtual Class_T Classify( void ) { if ( IsHL2Episodic() ) return CLASS_MISSILE; return BaseClass::Classify(); }
 	void SetCollisionObject( CBaseEntity *pEntity ) { m_hCollisionObject = pEntity; }
 	void SendMissEvent();	
 	bool IsThrownByPlayer();
 
-	virtual bool	ShouldPuntUseLaunchForces( PhysGunForce_t reason ) { return ( reason == PHYSGUN_FORCE_LAUNCHED ); }
+	virtual bool	ShouldPuntUseLaunchForces( PhysGunForce_t reason ) { return ( IsHL2Episodic() && reason == PHYSGUN_FORCE_LAUNCHED ); }
 	virtual Vector  PhysGunLaunchVelocity( const Vector &forward, float flMass );
 
 	void InputExplodeIn( inputdata_t &inputdata );
@@ -1064,9 +1064,12 @@ void CNPC_AttackHelicopter::Spawn( void )
 	
 	SetHullSizeNormal();
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	CreateVPhysics();
-#endif // HL2_EPISODIC
+		CreateVPhysics();
+#endif
+	}
 
 	SetPauseState( PAUSE_NO_PAUSE );
 
@@ -1116,7 +1119,7 @@ void CNPC_AttackHelicopter::Spawn( void )
 //-----------------------------------------------------------------------------
 bool CNPC_AttackHelicopter::CreateVPhysics( void )
 {
-	InitBoneFollowers();
+	if ( IsHL2Episodic() ) InitBoneFollowers();
 	return BaseClass::CreateVPhysics();
 }
 #endif // HL2_EPISODIC
@@ -2047,7 +2050,7 @@ void CNPC_AttackHelicopter::ShootAtVehicle( const Vector &vBasePos, const Vector
 	DoMuzzleFlash();
 
 	// Do special code against episodic drivers
-	if ( hl2_episodic.GetBool() )
+	if ( IsHL2Episodic() )
 	{
 		Vector vecVelocity;
 		GetEnemyVehicle()->GetVelocity( &vecVelocity, NULL );
@@ -2466,12 +2469,15 @@ void CNPC_AttackHelicopter::ShootAtFacingDirection( const Vector &vBasePos, cons
 		}
 	}
 
-#ifdef HL2_EPISODIC 
-	if( GetEnemy() != NULL )
+	if ( HL2_EPISODIC_ACTIVE() )
 	{
-		CSoundEnt::InsertSound( SOUND_DANGER, GetEnemy()->WorldSpaceCenter(), 180.0f, 0.5f, this, SOUNDENT_CHANNEL_REPEATED_DANGER );
+#ifdef HL2_EPISODIC
+		if( GetEnemy() != NULL )
+		{
+			CSoundEnt::InsertSound( SOUND_DANGER, GetEnemy()->WorldSpaceCenter(), 180.0f, 0.5f, this, SOUNDENT_CHANNEL_REPEATED_DANGER );
+		}
+#endif
 	}
-#endif//HL2_EPISODIC
 
 	DoMuzzleFlash();
 
@@ -3626,8 +3632,8 @@ void Chopper_BecomeChunks( CBaseEntity *pChopper )
 	pChopper->GetVectors( &vecForward, NULL, &vecUp );
 
 #ifdef HL2_EPISODIC
-	CNPC_AttackHelicopter *pAttackHelicopter;
-	pAttackHelicopter = dynamic_cast<CNPC_AttackHelicopter*>(pChopper);
+	CNPC_AttackHelicopter *pAttackHelicopter = NULL;
+	if ( IsHL2Episodic() ) pAttackHelicopter = dynamic_cast<CNPC_AttackHelicopter*>(pChopper);
 	if( pAttackHelicopter != NULL )
 	{
 		// New for EP2, we may be tailspinning, (crashing) and playing an animation that is spinning
@@ -3651,7 +3657,7 @@ void Chopper_BecomeChunks( CBaseEntity *pChopper )
 
 	Vector vecRight(0,0,0);
 
-	if( hl2_episodic.GetBool() )
+	if( IsHL2Episodic() )
 	{
 		// We need to get a right hand vector to toss the cockpit and tail pieces
 		// so their motion looks like a continuation of the tailspin animation
@@ -3744,7 +3750,7 @@ void CNPC_AttackHelicopter::Event_Killed( const CTakeDamageInfo &info )
 			return;
 		}
 	}
-
+	SendOnKilledGameEvent( info );
 	Chopper_BecomeChunks( this );
 	StopLoopingSounds();
 
@@ -4225,7 +4231,7 @@ void CNPC_AttackHelicopter::UpdateFacingDirection( const Vector &vecActualDesire
 	{
 		if ( !IsLeading() )
 		{
-			if( IsCarpetBombing() && hl2_episodic.GetBool() )
+			if( IsCarpetBombing() && IsHL2Episodic() )
 			{
 				m_vecDesiredFaceDir = vecActualDesiredPosition - GetAbsOrigin();
 			}
@@ -4822,7 +4828,7 @@ void	CNPC_AttackHelicopter::PopulatePoseParameters( void )
 void CNPC_AttackHelicopter::InitBoneFollowers( void )
 {
 	// Don't do this if we're already loaded
-	if ( m_BoneFollowerManager.GetNumBoneFollowers() != 0 )
+	if ( !IsHL2Episodic() || m_BoneFollowerManager.GetNumBoneFollowers() != 0 )
 		return;
 
 	// Init our followers
@@ -5034,12 +5040,15 @@ void CGrenadeHelicopter::Spawn( void )
 	// use a lower gravity for grenades to make them easier to see
 	SetGravity( UTIL_ScaleForGravity( 400 ) );
 
-#ifdef HL2_EPISODIC
-	m_bPickedUp = false;
-	m_flLifetime = BOMB_LIFETIME * 2.0;
-#endif // HL2_EPISODIC
 
-	if ( hl2_episodic.GetBool() )
+	{
+#ifdef HL2_EPISODIC
+		m_bPickedUp = false;
+		m_flLifetime = BOMB_LIFETIME * 2.0;
+#endif
+	}
+
+	if ( IsHL2Episodic() )
 	{
 		// Disallow this, we'd rather deal with them as physobjects
 		m_takedamage = DAMAGE_NO;
@@ -5058,7 +5067,7 @@ void CGrenadeHelicopter::Spawn( void )
 
 	g_pNotify->AddEntity( this, this );
 
-	if( hl2_episodic.GetBool() )
+	if( IsHL2Episodic() )
 	{
 		SetContextThink( &CGrenadeHelicopter::AnimateThink, gpGlobals->curtime, s_pAnimateThinkContext );
 	}
@@ -5117,7 +5126,7 @@ void CGrenadeHelicopter::BecomeActive()
 
 	SetThink( &CGrenadeHelicopter::ExplodeThink );
 	
-	if ( hl2_episodic.GetBool() )
+	if ( IsHL2Episodic() )
 	{
 		if ( HasSpawnFlags( SF_HELICOPTER_GRENADE_DUD ) == false )
 		{
@@ -5147,9 +5156,12 @@ void CGrenadeHelicopter::BecomeActive()
 
 	SetContextThink( &CGrenadeHelicopter::WarningBlinkerThink, gpGlobals->curtime + (GetBombLifetime() - 2.0f), s_pWarningBlinkerContext );
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	m_flBlinkFastTime = gpGlobals->curtime + GetBombLifetime() - 1.0f;
-#endif//HL2_EPISODIC
+		m_flBlinkFastTime = gpGlobals->curtime + GetBombLifetime() - 1.0f;
+#endif
+	}
 }
 
 
@@ -5172,9 +5184,13 @@ void CGrenadeHelicopter::RampSoundThink( )
 //------------------------------------------------------------------------------
 void CGrenadeHelicopter::WarningBlinkerThink()
 {
-#ifndef HL2_EPISODIC
-	return;
-#endif
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
+	}
+	else
+	{
+		return;
+	}
 
 /*
 	if( !m_hWarningSprite.Get() )
@@ -5218,16 +5234,19 @@ void CGrenadeHelicopter::WarningBlinkerThink()
 	// Frighten people
 	CSoundEnt::InsertSound ( SOUND_DANGER, WorldSpaceCenter(), g_helicopter_bomb_danger_radius.GetFloat(), 0.2f, this, SOUNDENT_CHANNEL_REPEATED_DANGER );
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	if( gpGlobals->curtime >= m_flBlinkFastTime )
-	{
-		SetContextThink( &CGrenadeHelicopter::WarningBlinkerThink, gpGlobals->curtime + 0.1f, s_pWarningBlinkerContext );
+		if( gpGlobals->curtime >= m_flBlinkFastTime )
+		{
+			SetContextThink( &CGrenadeHelicopter::WarningBlinkerThink, gpGlobals->curtime + 0.1f, s_pWarningBlinkerContext );
+		}
+		else
+		{
+			SetContextThink( &CGrenadeHelicopter::WarningBlinkerThink, gpGlobals->curtime + 0.2f, s_pWarningBlinkerContext );
+		}
+#endif
 	}
-	else
-	{
-		SetContextThink( &CGrenadeHelicopter::WarningBlinkerThink, gpGlobals->curtime + 0.2f, s_pWarningBlinkerContext );
-	}
-#endif//HL2_EPISODIC
 }
 
 //------------------------------------------------------------------------------
@@ -5300,17 +5319,21 @@ void CGrenadeHelicopter::VPhysicsCollision( int index, gamevcollisionevent_t *pE
 	BaseClass::VPhysicsCollision( index, pEvent );
 	BecomeActive();
 
-#ifndef HL2_EPISODIC	// in ep2, don't do this here, do it in Touch()
-	if ( m_bExplodeOnContact )
+	if ( HL2_EPISODIC_ACTIVE() )
 	{
-		Vector vecVelocity;
-		GetVelocity( &vecVelocity, NULL );
-		DoExplosion( GetAbsOrigin(), vecVelocity );
 	}
-#endif
+	else
+	{
+		if ( m_bExplodeOnContact )
+		{
+			Vector vecVelocity;
+			GetVelocity( &vecVelocity, NULL );
+			DoExplosion( GetAbsOrigin(), vecVelocity );
+		}
+	}
 	
 
-	if( hl2_episodic.GetBool() )
+	if( IsHL2Episodic() )
 	{
 		float flImpactSpeed = pEvent->preVelocity->Length();
 		if( flImpactSpeed > 400.0f && pEvent->pEntities[ 1 ]->IsWorld() )
@@ -5328,7 +5351,7 @@ void CGrenadeHelicopter::VPhysicsCollision( int index, gamevcollisionevent_t *pE
 Vector CGrenadeHelicopter::PhysGunLaunchVelocity( const Vector &forward, float flMass )
 {
 	// return ( striderbuster_shot_velocity.GetFloat() * forward );
-
+	if ( !IsHL2Episodic() ) return BaseClass::PhysGunLaunchVelocity( forward, flMass );
 	return BaseClass::PhysGunLaunchVelocity(forward,flMass) * sk_helicopter_grenaderadius.GetFloat();
 }
 #endif
@@ -5339,10 +5362,10 @@ Vector CGrenadeHelicopter::PhysGunLaunchVelocity( const Vector &forward, float f
 float CGrenadeHelicopter::GetBombLifetime()
 {
 #if HL2_EPISODIC
-	return m_flLifetime;
-#else
-	return BOMB_LIFETIME;
+	if ( IsHL2Episodic() ) return m_flLifetime;
 #endif
+	return BOMB_LIFETIME;
+
 }
 
 
@@ -5416,18 +5439,21 @@ void CGrenadeHelicopter::ExplodeThink(void)
 	GetVelocity( &vecVelocity, NULL );
 	DoExplosion( GetAbsOrigin(), vecVelocity );
 
-#ifdef HL2_EPISODIC
-	// if we were thrown by player, look at health of helicopter after explosion and determine if we damaged it
-	if ( bIsThrownByPlayer && pOwner && ( iHealthBefore > 0 ) )
+	if ( HL2_EPISODIC_ACTIVE() )
 	{
-		int iHealthAfter = pOwner->GetHealth();
-		if ( iHealthAfter == iHealthBefore )
+#ifdef HL2_EPISODIC
+		// if we were thrown by player, look at health of helicopter after explosion and determine if we damaged it
+		if ( bIsThrownByPlayer && pOwner && ( iHealthBefore > 0 ) )
 		{
-			// The player threw us, we exploded due to timer, and we did not damage the helicopter that fired us.  Send a miss event
-			SendMissEvent();
+			int iHealthAfter = pOwner->GetHealth();
+			if ( iHealthAfter == iHealthBefore )
+			{
+				// The player threw us, we exploded due to timer, and we did not damage the helicopter that fired us.  Send a miss event
+				SendMissEvent();
+			}
 		}
+#endif
 	}
-#endif // HL2_EPISODIC
 
 }
 
@@ -5454,7 +5480,7 @@ void CGrenadeHelicopter::ExplodeConcussion( CBaseEntity *pOther )
 		if ( pOther->IsWorld() )
 			return;
 
-		if ( hl2_episodic.GetBool() )
+		if ( IsHL2Episodic() )
 		{
 			// Don't hit anything other than vehicles
 			if ( pOther->GetCollisionGroup() != COLLISION_GROUP_VEHICLE )
@@ -5462,21 +5488,24 @@ void CGrenadeHelicopter::ExplodeConcussion( CBaseEntity *pOther )
 		}
 	}
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	CBaseEntity *pEntityHit = pOther;
-	if ( pEntityHit->ClassMatches( "phys_bone_follower" ) && pEntityHit->GetOwnerEntity() )
-	{
-		pEntityHit = pEntityHit->GetOwnerEntity();
-	}
-	if ( ( CLASS_COMBINE_GUNSHIP != pEntityHit->Classify() ) || !pEntityHit->ClassMatches( "npc_helicopter" ) )
-	{
-		// We hit something other than a helicopter.  If the player threw us, send a miss event
-		if ( IsThrownByPlayer() )
+		CBaseEntity *pEntityHit = pOther;
+		if ( pEntityHit->ClassMatches( "phys_bone_follower" ) && pEntityHit->GetOwnerEntity() )
 		{
-			SendMissEvent();
-		}		
+			pEntityHit = pEntityHit->GetOwnerEntity();
+		}
+		if ( ( CLASS_COMBINE_GUNSHIP != pEntityHit->Classify() ) || !pEntityHit->ClassMatches( "npc_helicopter" ) )
+		{
+			// We hit something other than a helicopter.  If the player threw us, send a miss event
+			if ( IsThrownByPlayer() )
+			{
+				SendMissEvent();
+			}		
+		}
+#endif
 	}
-#endif // HL2_EPISODIC
 
 	Vector vecVelocity;
 	GetVelocity( &vecVelocity, NULL );
@@ -5490,7 +5519,7 @@ void CGrenadeHelicopter::ExplodeConcussion( CBaseEntity *pOther )
 //-----------------------------------------------------------------------------
 void CGrenadeHelicopter::OnPhysGunPickup(CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
-	if ( reason == PICKED_UP_BY_CANNON )
+	if ( IsHL2Episodic() && reason == PICKED_UP_BY_CANNON )
 	{
 		if ( !m_bPickedUp )
 		{
@@ -5519,10 +5548,13 @@ void CGrenadeHelicopter::OnPhysGunPickup(CBasePlayer *pPhysGunUser, PhysGunPicku
 
 			SetContextThink( &CGrenadeHelicopter::WarningBlinkerThink, gpGlobals->curtime + GetBombLifetime() - 2.0f, s_pWarningBlinkerContext );
 
+		if ( HL2_EPISODIC_ACTIVE() )
+		{
 #ifdef HL2_EPISODIC
-			m_nSkin = (int)SKIN_REGULAR;
-			m_flBlinkFastTime = gpGlobals->curtime + GetBombLifetime() - 1.0f;
-#endif//HL2_EPISODIC
+				m_nSkin = (int)SKIN_REGULAR;
+				m_flBlinkFastTime = gpGlobals->curtime + GetBombLifetime() - 1.0f;
+#endif
+		}
 			
 			// Stop us from sparing damage to the helicopter that dropped us
 			SetOwnerEntity( pPhysGunUser );
@@ -5543,7 +5575,7 @@ void CGrenadeHelicopter::OnPhysGunPickup(CBasePlayer *pPhysGunUser, PhysGunPicku
 //-----------------------------------------------------------------------------
 void CGrenadeHelicopter::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t reason )
 {
-	if ( reason == LAUNCHED_BY_CANNON )
+	if ( IsHL2Episodic() && reason == LAUNCHED_BY_CANNON )
 	{
 		// Enable world touches.
 		unsigned int flags = VPhysicsGetObject()->GetCallbackFlags();

@@ -37,7 +37,7 @@
 extern IServerGameDLL	*serverGameDLL;
 extern ConVar tv_enable;
 
-ConVar sv_namechange_cooldown_seconds( "sv_namechange_cooldown_seconds", "30.0", FCVAR_NONE, "When a client name change is received, wait N seconds before allowing another name change" );
+ConVar sv_namechange_cooldown_seconds( "sv_namechange_cooldown_seconds", "20.0", FCVAR_NONE, "When a client name change is received, wait N seconds allowing another name change" );
 ConVar sv_netspike_on_reliable_snapshot_overflow( "sv_netspike_on_reliable_snapshot_overflow", "0", FCVAR_NONE, "If nonzero, the server will dump a netspike trace if a client is dropped due to reliable snapshot overflow" );
 ConVar sv_netspike_sendtime_ms( "sv_netspike_sendtime_ms", "0", FCVAR_NONE, "If nonzero, the server will dump a netspike trace if it takes more than N ms to prepare a snapshot to a single client.  This feature does take some CPU cycles, so it should be left off when not in use." );
 ConVar sv_netspike_output( "sv_netspike_output", "1", FCVAR_NONE, "Where the netspike data be written?  Sum of the following values: 1=netspike.txt, 2=ordinary server log" );
@@ -58,14 +58,12 @@ CBaseClient::CBaseClient()
 	m_bIsReplay = false;
 #endif
 	m_bConVarsChanged = false;
-	m_bInitialConVarsSet = false;
 	m_bSendServerInfo = false;
 	m_bFullyAuthenticated = false;
 	m_fTimeLastNameChange = 0.0;
 	m_szPendingNameChange[0] = '\0';
 	m_bReportFakeClient = true;
 	m_iTracing = 0;
-	m_bPlayerNameLocked = false;
 }
 
 CBaseClient::~CBaseClient()
@@ -99,7 +97,7 @@ bool CBaseClient::FillUserInfo( player_info_s &userInfo )
 		return false; // inactive user, no more data available
 
 	Q_strncpy( userInfo.name, GetClientName(), MAX_PLAYER_NAME_LENGTH );
-	V_strcpy_safe( userInfo.guid, GetNetworkIDString() );
+	Q_memcpy( userInfo.guid, GetNetworkIDString(), SIGNED_GUID_LEN + 1 );
 	userInfo.friendsID = m_nFriendsID;
 	Q_strncpy( userInfo.friendsName, m_FriendsName, sizeof(m_FriendsName) );
 	userInfo.userID = GetUserID();
@@ -374,7 +372,6 @@ void ValidateName( char *pszName, int nBuffSize )
 	}
 	else
 	{
-		Q_RemoveAllEvilCharacters( pszName );
 
 		const unsigned char *pChar = (unsigned char *)pszName;
 
@@ -487,7 +484,7 @@ void CBaseClient::SetName(const char * playerName)
 				}
 			}
 
-			Q_snprintf(newname, sizeof(newname), "(%d)%-.*s", dupc++, MAX_PLAYER_NAME_LENGTH - 4, p );
+			Q_snprintf(newname, sizeof(newname), "(%d)%-0.*s", dupc++, MAX_PLAYER_NAME_LENGTH - 4, p );
 			Q_strncpy(m_Name, newname, sizeof(m_Name));
 			
 			val = m_Name;		
@@ -568,7 +565,6 @@ void CBaseClient::Connect( const char * szName, int nUserID, INetChannel *pNetCh
 	Clear();
 
 	m_ConVars = new KeyValues("userinfo");
-	m_bInitialConVarsSet = false;
 
 	m_UserID = nUserID;
 
@@ -833,24 +829,6 @@ bool CBaseClient::ProcessSetConVar( NET_SetConVar *msg )
 			continue;
 		}
 
-		// The initial set of convars must contain all client convars that are flagged userinfo. This is a simple fix to
-		// exploits that send bogus data later, and catches bugs (why are new userinfo convars appearing later?)
-		if ( m_bInitialConVarsSet && !m_ConVars->FindKey( name ) )
-		{
-#ifndef _DEBUG	// warn all the time in debug build
-			static double s_dblLastWarned = 0.0;
-			double dblTimeNow = Plat_FloatTime();
-			if ( dblTimeNow - s_dblLastWarned > 10 )
-#endif
-			{
-#ifndef _DEBUG
-				s_dblLastWarned = dblTimeNow;
-#endif
-				Warning( "Client \"%s\" userinfo ignored: \"%s\" = \"%s\"\n",
-				         this->GetClientName(), name, value );
-			}
-			continue;
-		}
 
 		m_ConVars->SetString( name, value );
 
@@ -858,7 +836,6 @@ bool CBaseClient::ProcessSetConVar( NET_SetConVar *msg )
 	}
 
 	m_bConVarsChanged = true;
-	m_bInitialConVarsSet = true;
 
 	return true;
 }
@@ -891,11 +868,6 @@ bool CBaseClient::ProcessSignonState( NET_SignonState *msg)
 
 bool CBaseClient::ProcessClientInfo( CLC_ClientInfo *msg )
 {
-	if ( m_nSignonState != SIGNONSTATE_NEW )
-	{
-		Warning( "Dropping ClientInfo packet from client not in appropriate state\n" );
-		return false;
-	}
 
 	m_nSendtableCRC = msg->m_nSendTableCRC;
 
@@ -1411,29 +1383,11 @@ void CBaseClient::UpdateSendState( void )
 
 void CBaseClient::UpdateUserSettings()
 {
-	int rate = m_ConVars->GetInt( "rate", DEFAULT_RATE );
-
-	if ( sv.IsActive() )
-	{
-		// If we're running a local listen server then set the rate very high
-		// in order to avoid delays due to network throttling. This allows for
-		// easier profiling of other issues (it removes most of the frame-render
-		// time which can otherwise dominate profiles) and saves developer time
-		// by making maps and models load much faster.
-		if ( rate == DEFAULT_RATE )
-		{
-			// Only override the rate if the user hasn't customized it.
-			// The max rate should be a million or so in order to truly
-			// eliminate networking delays.
-			rate = MAX_RATE;
-		}
-	}
-
 	// set server to client network rate
-	SetRate( rate, false );
+	SetRate( m_ConVars->GetInt( "rate", DEFAULT_RATE ), false );
 
 	// set server to client update rate
-	SetUpdateRate( m_ConVars->GetInt( "cl_updaterate", 60), false );
+	SetUpdateRate( m_ConVars->GetInt( "cl_updaterate", 20), false );
 
 	SetMaxRoutablePayloadSize( m_ConVars->GetInt( "net_maxroutable", MAX_ROUTABLE_PAYLOAD ) );
 
@@ -1444,22 +1398,16 @@ void CBaseClient::UpdateUserSettings()
 
 void CBaseClient::ClientRequestNameChange( const char *pszNewName )
 {
-	// This is called several times.  Only show a status message the first time.
-	bool bShowStatusMessage = ( m_szPendingNameChange[0] == '\0' );
-	
 	V_strcpy_safe( m_szPendingNameChange, pszNewName );
-	CheckFlushNameChange( bShowStatusMessage );
+	CheckFlushNameChange();
 }
 
-void CBaseClient::CheckFlushNameChange( bool bShowStatusMessage /*= false*/ )
+void CBaseClient::CheckFlushNameChange()
 {
 	if ( !IsConnected() )
 		return;
 	
 	if ( m_szPendingNameChange[0] == '\0' )
-		return;
-	
-	if ( m_bPlayerNameLocked )
 		return;
 
 	// Did they change it back to the original?
@@ -1474,36 +1422,18 @@ void CBaseClient::CheckFlushNameChange( bool bShowStatusMessage /*= false*/ )
 
 	// Check for throttling name changes
 	// Don't do it on bots
-	if ( !IsFakeClient() && IsNameChangeOnCooldown( bShowStatusMessage ) )
+	if ( !IsFakeClient() )
 	{
-		return;
+		// Check cooldown.  The first name change is free
+		double timeNow = Plat_FloatTime();
+		if ( m_fTimeLastNameChange > 0.0 && timeNow < m_fTimeLastNameChange + sv_namechange_cooldown_seconds.GetFloat() )
+			return;
+
+		m_fTimeLastNameChange = timeNow;
 	}
 
 	// Set the new name
-	m_fTimeLastNameChange = Plat_FloatTime();
 	SetName( m_szPendingNameChange );
-}
-
-bool CBaseClient::IsNameChangeOnCooldown( bool bShowStatusMessage /*= false*/ )
-{
-	// Check cooldown.  The first name change is free
-	if ( m_fTimeLastNameChange > 0.0 )
-	{
-		// Too recent?
-		double timeNow = Plat_FloatTime();
-		double dNextChangeTime = m_fTimeLastNameChange + sv_namechange_cooldown_seconds.GetFloat();
-		if ( timeNow < dNextChangeTime )
-		{
-			// Cooldown period still active; throttle the name change
-			if ( bShowStatusMessage )
-			{
-				ClientPrintf( "You have changed your name recently, and must wait %i seconds.\n", (int)abs( timeNow - dNextChangeTime ) );
-			}
-			return true;
-		}
-	}
-
-	return false;
 }
 
 void CBaseClient::OnRequestFullUpdate()

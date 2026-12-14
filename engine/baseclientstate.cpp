@@ -54,10 +54,10 @@ void CL_NotifyRPTOfDisconnect( );
 void UpdateNameFromSteamID( IConVar *pConVar, CSteamID *pSteamID )
 {
 #ifndef SWDS
-	if ( !pConVar || !pSteamID || !Steam3Client().SteamFriends() )
+	if ( !pConVar || !pSteamID || !SteamFriends() )
 		return;
 
-	const char *pszName = Steam3Client().SteamFriends()->GetFriendPersonaName( *pSteamID );
+	const char *pszName = SteamFriends()->GetFriendPersonaName( *pSteamID );
 	pConVar->SetValue( pszName );
 #endif // SWDS
 }
@@ -65,9 +65,9 @@ void UpdateNameFromSteamID( IConVar *pConVar, CSteamID *pSteamID )
 void SetNameToSteamIDName( IConVar *pConVar )
 {
 #ifndef SWDS
-	if ( Steam3Client().SteamUtils() && Steam3Client().SteamFriends() && Steam3Client().SteamUser() )
+	if ( SteamUtils() && SteamFriends() && SteamUser() )
 	{
-		CSteamID steamID = Steam3Client().SteamUser()->GetSteamID();
+		CSteamID steamID = SteamUser()->GetSteamID();
 		UpdateNameFromSteamID( pConVar, &steamID );
 	}
 #endif // SWDS
@@ -77,6 +77,25 @@ void SetNameToSteamIDName( IConVar *pConVar )
 
 void CL_NameCvarChanged( IConVar *pConVar, const char *pOldString, float flOldValue )
 {
+#if !defined( SWDS )
+	static bool bPreventRent = false;
+	if ( !bPreventRent )
+	{
+		bPreventRent = true;
+		SetNameToSteamIDName( pConVar );
+		bPreventRent = false;
+	}
+
+	ConVarRef var( pConVar );
+
+	// store off the last known name, that isn't default, in the registry
+	// this is a transition step so it can be used to display in friends
+	if ( 0 != Q_stricmp( var.GetString(), var.GetDefault()  ) 
+		&& 0 != Q_stricmp( var.GetString(), "player" ) )
+	{
+		Sys_SetRegKeyValue( "Software\\Valve\\Steam", "LastGameNameUsed", var.GetString() );
+	}
+#else
 	ConVarRef var( pConVar );
 
 	static bool bPreventRent = false;
@@ -89,7 +108,9 @@ void CL_NameCvarChanged( IConVar *pConVar, const char *pOldString, float flOldVa
 		// Remove any evil characters (ex: zero width no-break space)
 		char pchName[MAX_PLAYER_NAME_LENGTH];
 		V_strcpy_safe( pchName, var.GetString() );
+#ifndef SWDS
 		Q_RemoveAllEvilCharacters( pchName );
+#endif
 		pConVar->SetValue( pchName );
 
 		// store off the last known name, that isn't default, in the registry
@@ -102,6 +123,7 @@ void CL_NameCvarChanged( IConVar *pConVar, const char *pOldString, float flOldVa
 
 		bPreventRent = false;
 	}
+#endif
 }
 
 
@@ -149,7 +171,7 @@ void CL_ClanIdChanged( IConVar *pConVar, const char *pOldString, float flOldValu
 
 #if !defined( NO_STEAM )
 	// Make sure this player is actually part of the desired clan
-	ISteamFriends *pFriends = Steam3Client().SteamFriends();
+	ISteamFriends *pFriends = SteamFriends();
 	if ( pFriends )
 	{
 		int iGroupCount = pFriends->GetClanCount();
@@ -159,7 +181,7 @@ void CL_ClanIdChanged( IConVar *pConVar, const char *pOldString, float flOldValu
 			if ( clanID.GetAccountID() == newId )
 			{
 				// valid clan, accept the change
-				CSteamID clanIDNew( newId, Steam3Client().SteamUtils()->GetConnectedUniverse(), k_EAccountTypeClan );
+				CSteamID clanIDNew( newId, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeClan );
 				SendClanTag( pFriends->GetClanTag( clanIDNew ) );
 				return;
 			}
@@ -303,7 +325,6 @@ CBaseClientState::CBaseClientState()
 	m_nCurrentSequence = 0;
 	m_nDeltaTick = 0;
 	m_bPaused = 0;
-	m_flPausedExpireTime = -1.f;
 	m_nViewEntity = 0;
 	m_nPlayerSlot = 0;
 	m_szLevelFileName[0] = 0;
@@ -358,7 +379,6 @@ void CBaseClientState::Clear( void )
 		m_NetChannel->Reset();
 	
 	m_bPaused = 0;
-	m_flPausedExpireTime = -1.f;
 	m_nViewEntity = 0;
 	m_nChallengeNr = 0;
 	m_flConnectTime = 0.0f;
@@ -427,7 +447,6 @@ void CBaseClientState::ConnectionStart(INetChannel *chan)
 	REGISTER_SVC_MSG( GameEventList );
 	REGISTER_SVC_MSG( GetCvarValue );
 	REGISTER_SVC_MSG( CmdKeyValues );
-	REGISTER_SVC_MSG( SetPauseTimed );
 }
 
 void CBaseClientState::ConnectionClosing( const char *reason )
@@ -526,7 +545,7 @@ void CBaseClientState::SendConnectPacket (int challengeNr, int authProtocol, uin
 	msg.WriteLong( m_retryChallenge );
 	msg.WriteString( GetClientName() );	// Name
 	msg.WriteString( password.GetString() );		// password
-	msg.WriteString( GetSteamInfIDVersionInfo().szVersionString );	// product version
+	msg.WriteString( gpszVersionString );	// product version
 //	msg.WriteByte( ( g_pServerPluginHandler->GetNumLoadedPlugins() > 0 ) ? 1 : 0 ); // have any client-side server plug-ins been loaded?
 
 	switch ( authProtocol )
@@ -571,8 +590,8 @@ bool CBaseClientState::PrepareSteamConnectResponse( uint64 unGSSteamID, bool bGS
 		return true;
 	}
 
-#if 0 //!defined( NO_STEAM ) && !defined( SWDS  ) 
-	if ( !Steam3Client().SteamUser() )
+#if !defined( NO_STEAM ) && !defined( SWDS ) 
+	if ( !SteamUser() )
 	{
 		COM_ExplainDisconnection( true, "#GameUI_ServerRequireSteam" );
 		Disconnect( "#GameUI_ServerRequireSteam", true );
@@ -586,7 +605,7 @@ bool CBaseClientState::PrepareSteamConnectResponse( uint64 unGSSteamID, bool bGS
 		checkAdr.SetIP( net_local_adr.GetIPHostByteOrder() );
 	}
 
-#if 0 // #ifndef SWDS
+#if !defined( SWDS )
 	// now append the steam3 cookie
 	char steam3Cookie[ STEAM_KEYSIZE ];
 	uint32 steam3CookieLen = 0;
@@ -611,24 +630,6 @@ bool CBaseClientState::PrepareSteamConnectResponse( uint64 unGSSteamID, bool bGS
 // Tracks how we connected to the current server.
 static ConVar cl_connectmethod( "cl_connectmethod", "", FCVAR_USERINFO | FCVAR_HIDDEN, "Method by which we connected to the current server." );
 
-/* static */ bool CBaseClientState::ConnectMethodAllowsRedirects()
-{
-	// Only HLTV should be allowed to redirect clients, but malicious servers can answer a connect
-	// attempt as HLTV and then redirect elsewhere. A somewhat-more complete fix for this would
-	// involve tracking our redirected status and refusing to interact with non-HLTV servers. For
-	// now, however, we just blacklist server browser / matchmaking connect methods from allowing
-	// redirects and allow it for other types.
-	const char *pConnectMethod = cl_connectmethod.GetString();
-	if ( V_strcmp( pConnectMethod, "serverbrowser_internet" ) == 0 ||
-		 V_strncmp( pConnectMethod, "quickpick", 9 ) == 0 ||
-		 V_strncmp( pConnectMethod, "quickplay", 9 ) == 0 ||
-		 V_strcmp( pConnectMethod, "matchmaking" ) == 0 ||
-		 V_strcmp( pConnectMethod, "coaching" ) == 0 )
-	 {
-		 return false;
-	 }
-	return true;
-}
 
 void CBaseClientState::Connect(const char* adr, const char *pszSourceTag)
 {
@@ -876,7 +877,6 @@ bool CBaseClientState::ProcessConnectionlessPacket( netpacket_t *packet )
 
 	Assert( packet );
 
-	master->ProcessConnectionlessPacket( packet );
 
 	bf_read &msg = packet->message;	// handy shortcut 
 
@@ -939,7 +939,6 @@ bool CBaseClientState::ProcessConnectionlessPacket( netpacket_t *packet )
 								int authprotocol = msg.ReadLong();
 								uint64 unGSSteamID = 0;
 								bool bGSSecure = false;
-#if 0
 								if ( authprotocol == PROTOCOL_STEAM )
 								{
 									if ( msg.ReadShort() != 0 )
@@ -967,7 +966,6 @@ bool CBaseClientState::ProcessConnectionlessPacket( netpacket_t *packet )
 										return false;
 									}
 								}
-#endif
 								SendConnectPacket( challenge, authprotocol, unGSSteamID, bGSSecure );
 							}
 							break;
@@ -983,7 +981,7 @@ bool CBaseClientState::ProcessConnectionlessPacket( netpacket_t *packet )
 
 								msg.ReadString( string, sizeof(string) );
 								// Force failure dialog to come up now.
-								COM_ExplainDisconnection( true, "%s", string );
+								COM_ExplainDisconnection( true, string );
 								Disconnect( string, true );
 								// Host_Disconnect();
 							}
@@ -1034,10 +1032,27 @@ bool CBaseClientState::ProcessStringCmd( NET_StringCmd *msg )
 {
 	VPROF( "ProcessStringCmd" );
 
+	return InternalProcessStringCmd( msg, false );
+}
+
+bool CBaseClientState::InternalProcessStringCmd( NET_StringCmd *msg, bool bIsHLTV )
+{
 	// Don't restrict commands from the server in single player or if cl_restrict_stuffed_commands is 0.
 	if ( !m_bRestrictServerCommands || sv.IsActive() )
 	{
 		Cbuf_AddText ( msg->m_szCommand );
+		return true;
+	}
+
+	CCommand args;
+	args.Tokenize( msg->m_szCommand );
+	if ( args.ArgC() <= 0 )
+		return true;
+
+	// A relay may send the client on to another server unless matchmaking put it here
+	if ( bIsHLTV && !V_stricmp( args[0], "Connect" ) && !cl.IsClientConnectionViaMatchMaking() )
+	{
+		Cbuf_AddText( msg->m_szCommand );
 		return true;
 	}
 
@@ -1330,15 +1345,6 @@ bool CBaseClientState::ProcessSetPause( SVC_SetPause *msg )
 	return true;
 }
 
-bool CBaseClientState::ProcessSetPauseTimed( SVC_SetPauseTimed *msg )
-{
-	VPROF( "ProcessSetPauseTimed" );
-
-	m_bPaused = msg->m_bPaused;
-	m_flPausedExpireTime = msg->m_flExpireTime;
-	return true;
-}
-
 
 bool CBaseClientState::ProcessCreateStringTable( SVC_CreateStringTable *msg )
 {
@@ -1369,40 +1375,23 @@ bool CBaseClientState::ProcessCreateStringTable( SVC_CreateStringTable *msg )
 		unsigned int msgUncompressedSize = msg->m_DataIn.ReadLong();
 		unsigned int msgCompressedSize = msg->m_DataIn.ReadLong();
 		unsigned int uncompressedSize = msgUncompressedSize;
-		/// XXX(JohnS): 11/08/2016 - The PAD_NUMBER() call below was overflowing on UINT32_MAX-3 values.  Enforcing
-		//              resource-usage limits at this level is a lost cause without a massive overhaul, but clamp these
-		//              to somewhat reasonable ranges to prevent overflows with less-audited code in the engine.
-		bool bSuccess = false;
-		if ( msg->m_DataIn.TotalBytesAvailable() > 0 &&
-		     msgCompressedSize <= (unsigned int)msg->m_DataIn.TotalBytesAvailable() &&
-		     msgCompressedSize < UINT_MAX/2 &&
-		     msgUncompressedSize < UINT_MAX/2 )
-		{
-			// allocate buffer for uncompressed data, align to 4 bytes boundary
-			char *uncompressedBuffer = new char[PAD_NUMBER( msgUncompressedSize, 4 )];
-			char *compressedBuffer = new char[PAD_NUMBER( msgCompressedSize, 4 )];
 
-			msg->m_DataIn.ReadBits( compressedBuffer, msgCompressedSize * 8 );
+		// allocate buffer for uncompressed data, align to 4 bytes boundary
+		char *uncompressedBuffer = new char[PAD_NUMBER( msgUncompressedSize, 4 )];
+		char *compressedBuffer = new char[PAD_NUMBER( msgCompressedSize, 4 )];
 
-			// uncompress data
-			bSuccess = COM_BufferToBufferDecompress( uncompressedBuffer, &uncompressedSize, compressedBuffer, msgCompressedSize );
-			bSuccess &= ( uncompressedSize == msgUncompressedSize );
+		msg->m_DataIn.ReadBits( compressedBuffer, msgCompressedSize * 8 );
 
-			if ( bSuccess )
-			{
-				bf_read data( uncompressedBuffer, uncompressedSize );
-				table->ParseUpdate( data, msg->m_nNumEntries );
-			}
+		// uncompress data
+		COM_BufferToBufferDecompress( uncompressedBuffer, &uncompressedSize, compressedBuffer, msgCompressedSize );
 
-			delete[] uncompressedBuffer;
-			delete[] compressedBuffer;
-		}
+		Assert( uncompressedSize == msgUncompressedSize );
 
-		if ( !bSuccess )
-		{
-			Assert( false );
-			Warning("Malformed message in CBaseClientState::ProcessCreateStringTable\n");
-		}
+		bf_read data( uncompressedBuffer, uncompressedSize );
+		table->ParseUpdate( data, msg->m_nNumEntries );
+
+		delete[] uncompressedBuffer;
+		delete[] compressedBuffer;
 	}
 	else
 	{

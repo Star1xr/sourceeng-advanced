@@ -21,7 +21,7 @@
 // Flow control bytes per second limits
 #define MAX_RATE		(1024*1024)				
 #define MIN_RATE		1000
-#define DEFAULT_RATE	80000
+#define DEFAULT_RATE	30000
 
 #define SIGNON_TIME_OUT				300.0f  // signon disconnect timeout
 
@@ -98,9 +98,6 @@ enum
 	NS_HLTV,
 	NS_MATCHMAKING,
 	NS_SYSTEMLINK,
-#ifdef LINUX
-	NS_SVLAN,	// LAN udp port for Linux. See NET_OpenSockets for info.
-#endif
 	MAX_SOCKETS
 };
 

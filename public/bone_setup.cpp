@@ -380,18 +380,14 @@ void CalcBoneQuaternion( int frame, float s,
 {
 	if ( panim->flags & STUDIO_ANIM_RAWROT )
 	{
-		Quaternion48 tmp;
-		V_memcpy( &tmp, panim->pQuat48(), sizeof(Quaternion48) );
-		q = tmp;
+		q = *(panim->pQuat48());
 		Assert( q.IsValid() );
 		return;
 	}
 
 	if ( panim->flags & STUDIO_ANIM_RAWROT2 )
 	{
-		Quaternion64 tmp;
-		V_memcpy( &tmp, panim->pQuat64(), sizeof(Quaternion64) );
-		q = tmp;
+		q = *(panim->pQuat64());
 		Assert( q.IsValid() );
 		return;
 	}
@@ -1060,7 +1056,7 @@ static void CalcAnimation( const CStudioHdr *pStudioHdr,	Vector *pos, Quaternion
 	mstudiobone_t *pbone = pStudioHdr->pBone( 0 );
 	const mstudiolinearbone_t *pLinearBones = pStudioHdr->pLinearBones();
 
-//	int					i;
+	int					i;
 	int					iFrame;
 	float				s;
 
@@ -1080,7 +1076,7 @@ static void CalcAnimation( const CStudioHdr *pStudioHdr,	Vector *pos, Quaternion
 	{
 		// Msg("zeroframe %s\n", animdesc.pszName() );
 		// pre initialize
-		for (int i = 0; i < pStudioHdr->numbones(); i++, pbone++, pweight++)
+		for (i = 0; i < pStudioHdr->numbones(); i++, pbone++, pweight++)
 		{
 			if (*pweight > 0 && (pStudioHdr->boneFlags(i) & boneMask))
 			{
@@ -1103,7 +1099,7 @@ static void CalcAnimation( const CStudioHdr *pStudioHdr,	Vector *pos, Quaternion
 	}
 
 	// BUGBUG: the sequence, the anim, and the model can have all different bone mappings.
-	for (int i = 0; i < pStudioHdr->numbones(); i++, pbone++, pweight++)
+	for (i = 0; i < pStudioHdr->numbones(); i++, pbone++, pweight++)
 	{
 		if (panim && panim->bone == i)
 		{
@@ -1694,12 +1690,6 @@ void ScaleBones(
 //-----------------------------------------------------------------------------
 void Studio_LocalPoseParameter( const CStudioHdr *pStudioHdr, const float poseParameter[], mstudioseqdesc_t &seqdesc, int iSequence, int iLocalIndex, float &flSetting, int &index )
 {
-	if (!pStudioHdr)
-	{
-		flSetting = 0;
-		index = 0;
-		return;
-	}
 
 	int iPose = pStudioHdr->GetSharedPoseParameter( iSequence, seqdesc.paramindex[iLocalIndex] );
 
@@ -3296,7 +3286,7 @@ void CIKContext::AddDependencies( mstudioseqdesc_t &seqdesc, int iSequence, floa
 		}
 		else
 		{
-			flCycle = max( 0.f, min( flCycle, 0.9999f ) );
+			flCycle = max( 0.0, min( flCycle, 0.9999 ) );
 		}
 	}
 
@@ -5123,6 +5113,8 @@ float Studio_SetPoseParameter( const CStudioHdr *pStudioHdr, int iParameter, flo
 	const mstudioposeparamdesc_t &PoseParam = ((CStudioHdr *)pStudioHdr)->pPoseParameter( iParameter );
 
 	Assert( IsFinite( flValue ) );
+	if ( !IsFinite( flValue ) )
+		flValue = 0.0f;
 
 	if (PoseParam.loop)
 	{
@@ -5612,9 +5604,7 @@ bool Studio_AnimPosition( mstudioanimdesc_t *panim, float flCycle, Vector &vecPo
 
 	for (int i = 0; i < panim->nummovements; i++)
 	{
-		mstudiomovement_t pmove;
-		// TODO(nillerusr): fix alignment on model loading
-		V_memcpy(&pmove, panim->pMovement( i ), sizeof(mstudiomovement_t));
+		mstudiomovement_t &pmove = *panim->pMovement( i );
 
 		if (pmove.endframe >= flFrame)
 		{
@@ -5909,7 +5899,6 @@ int Studio_FindRandomAttachment( const CStudioHdr *pStudioHdr, const char *pAtta
 
 int Studio_BoneIndexByName( const CStudioHdr *pStudioHdr, const char *pName )
 {
-	if ( pStudioHdr )
 	{
 		// binary search for the bone matching pName
 		int start = 0, end = pStudioHdr->numbones()-1;
@@ -5945,7 +5934,6 @@ const char *Studio_GetDefaultSurfaceProps( CStudioHdr *pstudiohdr )
 
 float Studio_GetMass( CStudioHdr *pstudiohdr )
 {
-	if( pstudiohdr == NULL ) return 0.f;
 
 	return pstudiohdr->mass();
 }

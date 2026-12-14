@@ -146,8 +146,9 @@ CMatSystemSurface g_MatSystemSurface;
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CMatSystemSurface, ISurface, 
 						VGUI_SURFACE_INTERFACE_VERSION, g_MatSystemSurface );
 
-#if defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
-#include "embedded_font_trebuchet.h"
+#if defined( VGUI_FONT_FREETYPE ) && defined( VGUI_FONT_INTERFACE )
+CUtlDict< CUtlVector< CMatSystemSurface::font_entry > *, unsigned short > CMatSystemSurface::m_FontData;
+#elif defined( VGUI_FONT_FREETYPE )
 CUtlDict< CMatSystemSurface::font_entry, unsigned short > CMatSystemSurface::m_FontData;
 #endif
 
@@ -198,6 +199,8 @@ CMatSystemSurface::CMatSystemSurface() : m_pEmbeddedPanel(NULL), m_pWhite(NULL)
 	m_bAllowJavaScript = false;
 	m_bAppDrivesInput = false;
 	m_nLastInputPollCount = 0;
+	m_pChromeHTMLController = NULL;
+	m_nUnused = 0;
 
 	m_hCurrentFont = NULL;
 	m_pRestrictedPanel = NULL;
@@ -209,6 +212,8 @@ CMatSystemSurface::CMatSystemSurface() : m_pEmbeddedPanel(NULL), m_pWhite(NULL)
 
 	memset( m_WorkSpaceInsets, 0, sizeof( m_WorkSpaceInsets ) );
 	m_nBatchedCharVertCount = 0;
+	m_bBatchedColorGlyphs = false;
+	m_bUnused = false;
 
 	m_nFullscreenViewportX = m_nFullscreenViewportY = 0;
 	m_nFullscreenViewportWidth = m_nFullscreenViewportHeight = 0;
@@ -408,7 +413,7 @@ InitReturnVal_t CMatSystemSurface::Init( void )
 		FontManager().SetLanguage( "english" );
 	}
 
-#if defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
+#ifdef VGUI_FONT_FREETYPE
 	FontManager().SetFontDataHelper( &CMatSystemSurface::FontDataHelper );
 #endif
 
@@ -670,8 +675,8 @@ void CMatSystemSurface::StartDrawingIn3DSpace( const VMatrix &screenToWorld, int
 // so in theory we shouldn't need to do any adjustments for setting up the screen
 // HOWEVER, we must do the offset, else the driver will think the text is something that should
 // be antialiased, so the text will look broken if antialiasing is turned on (usually forced on in the driver)
-float g_flPixelOffsetX = 0.5f;
-float g_flPixelOffsetY = 0.5f;
+float g_flPixelOffsetX = 0.0f;
+float g_flPixelOffsetY = 0.0f;
 
 bool g_bCheckedCommandLine = false;
 
@@ -1324,7 +1329,7 @@ void CMatSystemSurface::DrawFilledRectFade( int x0, int y0, int x1, int y1, unsi
 	
 	InternalSetMaterial();
 
-	unsigned char colors[4][4] = {{0}};
+	unsigned char colors[4][4] = {0};
 	for ( int i=0; i<4; i++ )
 	{
 		// copy the rgb and leave the alpha at zero
@@ -1537,10 +1542,6 @@ int CMatSystemSurface::DrawGetTextureId( char const *filename )
 // Input  : *pTexture
 // Output : int
 //-----------------------------------------------------------------------------
-int CMatSystemSurface::DrawGetTextureId( ITexture *pTexture )
-{
-	return TextureDictionary()->CreateTextureByTexture( pTexture );
-}
 
 
 //-----------------------------------------------------------------------------
@@ -1848,10 +1849,9 @@ bool CMatSystemSurface::AddCustomFontFile( const char *fontName, const char *fon
 	}
 	MAT_FUNC;
 
-	char fullPath[MAX_PATH];
-	bool bFound = false;
-	// windows needs an absolute path for ttf
-	bFound = g_pFullFileSystem->GetLocalPath( fontFileName, fullPath, sizeof( fullPath ) );
+	// fonts packed in VPKs are extracted to a temp file
+	char fullPath[2048];
+	bool bFound = g_pFullFileSystem->GetFontTempFile( fontFileName, fullPath, sizeof( fullPath ) );
 	if ( !bFound )
 	{
 		Warning( "Couldn't find custom font file '%s'\n", fontFileName );
@@ -1871,18 +1871,25 @@ bool CMatSystemSurface::AddCustomFontFile( const char *fontName, const char *fon
 	{
 	 	m_CustomFontFileNames.AddToTail( fullPath );
 
-		if ( IsPC() )
-		{
-			// make sure it's on disk
-			// only do this once for each font since in steam it will overwrite the
-			// registered font file, causing windows to invalidate the font
-			g_pFullFileSystem->GetLocalCopy( fullPath );
-		}
 	}
 
 	// try and use the optimal custom font loader, will makes sure fonts are unloaded properly
 	// this function is in a newer version of the gdi library (win2k+), so need to try get it directly
 #if defined( WIN32 ) && !defined( _X360 )
+#if defined( VGUI_FONT_FREETYPE ) && defined( VGUI_FONT_INTERFACE )
+	int size;
+	CMatSystemSurface::FontDataHelper( fontName, size, fullPath, true, 0, false );
+
+	char szFullPath[2048];
+	if ( !g_pFullFileSystem->RelativePathToFullPath( fullPath, "GAME", szFullPath, sizeof( szFullPath ) ) &&
+		 !g_pFullFileSystem->RelativePathToFullPath( fullPath, "PLATFORM", szFullPath, sizeof( szFullPath ) ) )
+	{
+		return false;
+	}
+	const char *pFontPath = szFullPath;
+#else
+	const char *pFontPath = fullPath;
+#endif
 	bool successfullyAdded = false;
 	HMODULE gdiModule = ::LoadLibrary("gdi32.dll");
 	if (gdiModule)
@@ -1891,7 +1898,7 @@ bool CMatSystemSurface::AddCustomFontFile( const char *fontName, const char *fon
 		AddFontResourceExProc pAddFontResourceEx = (AddFontResourceExProc)::GetProcAddress(gdiModule, "AddFontResourceExA");
 		if (pAddFontResourceEx)
 		{
-			int result = (*pAddFontResourceEx)(fullPath, 0x10, NULL);
+			int result = (*pAddFontResourceEx)(pFontPath, 0x10, NULL);
 			if (result > 0)
 			{
 				successfullyAdded = true;
@@ -1901,17 +1908,30 @@ bool CMatSystemSurface::AddCustomFontFile( const char *fontName, const char *fon
 	}
 
 	// add to windows
-	bool success = successfullyAdded || (::AddFontResource(fullPath) > 0);
+	bool success = successfullyAdded || (::AddFontResource(pFontPath) > 0);
 	if ( !success )
 	{
-		Msg( "Failed to load custom font file '%s'\n", fullPath );
+		Msg( "Failed to load custom font file '%s'\n", pFontPath );
 	}
 	Assert( success );
 	return success;
-#elif defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
+#elif defined(OSX) && !defined(VGUI_FONT_FREETYPE)
+
+	FSRef ref;
+	OSStatus err = FSPathMakeRef( (const UInt8*)fullPath, &ref, NULL );
+	if ( err == noErr )
+		err = ATSFontActivateFromFileReference( &ref, kATSFontContextLocal, kATSFontFormatUnspecified, NULL, kATSOptionFlagsDefault, NULL );
+
+	return err == noErr;
+
+#elif defined(VGUI_FONT_FREETYPE)
 
 	int size;
+#ifdef VGUI_FONT_INTERFACE
+	if ( CMatSystemSurface::FontDataHelper( fontName, size, fullPath, true, 0, false ) )
+#else
 	if ( CMatSystemSurface::FontDataHelper( fontName, size, fontFileName ) )
+#endif
 		return true;
 	return false;
 
@@ -1922,7 +1942,7 @@ bool CMatSystemSurface::AddCustomFontFile( const char *fontName, const char *fon
 #endif
 }
 
-#if defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
+#ifdef VGUI_FONT_FREETYPE
 
 static void RemoveSpaces( CUtlString &str )
 {
@@ -1939,6 +1959,101 @@ static void RemoveSpaces( CUtlString &str )
 	*dst = 0;
 }
 
+#ifdef VGUI_FONT_INTERFACE
+void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, const char *fontFileName, bool bRegister, int weight, bool italic )
+{
+	size = 0;
+
+	if ( fontFileName )
+	{
+		CUtlBuffer buf;
+		if ( !g_pFullFileSystem->ReadFile( fontFileName, "GAME", buf ) )
+		{
+			buf.Clear();
+			if ( !g_pFullFileSystem->ReadFile( fontFileName, "PLATFORM", buf ) )
+			{
+				Msg( "Failed to load custom font file '%s'\n", fontFileName );
+				return NULL;
+			}
+		}
+
+		FT_Face face;
+		const FT_Error error = FT_New_Memory_Face( FontManager().GetFontLibraryHandle(), (FT_Byte *)buf.Base(), buf.TellPut(), 0, &face );
+		if ( error )
+		{
+			Msg( "ERROR %d: UNABLE TO LOAD FONT FILE %s\n", error, fontFileName );
+			return NULL;
+		}
+
+		if ( !pchFontName )
+		{
+			pchFontName = face->family_name;
+			if ( !pchFontName || !pchFontName[ 0 ] )
+			{
+				pchFontName = FT_Get_Postscript_Name( face );
+			}
+		}
+
+		if ( bRegister )
+		{
+			char szFullPath[2048];
+			if ( g_pFullFileSystem->RelativePathToFullPath( fontFileName, "GAME", szFullPath, sizeof( szFullPath ) ) ||
+				 g_pFullFileSystem->RelativePathToFullPath( fontFileName, "PLATFORM", szFullPath, sizeof( szFullPath ) ) )
+			{
+				if ( !FcConfigAppFontAddFile( FontManager().GetFcConfig(), (const FcChar8 *)szFullPath ) )
+				{
+					Log( "[CMatSystemSurface] FcConfigAppFontAddFile failed for %s\n", szFullPath );
+				}
+			}
+			return NULL;
+		}
+
+		CUtlString strFontName( pchFontName );
+		RemoveSpaces( strFontName );
+
+		font_entry entry;
+		entry.size = buf.TellPut();
+		entry.data = malloc( entry.size );
+		entry.weight = weight;
+		entry.italic = ( face->style_flags & FT_STYLE_FLAG_ITALIC ) != 0;
+		memcpy( entry.data, buf.Base(), entry.size );
+
+		unsigned short iIndex = m_FontData.Find( strFontName.Get() );
+		if ( iIndex == m_FontData.InvalidIndex() )
+		{
+			CUtlVector< font_entry > *pVec = new CUtlVector< font_entry >();
+			iIndex = m_FontData.Insert( strFontName.Get(), pVec );
+		}
+		m_FontData[ iIndex ]->AddToTail( entry );
+
+		FT_Done_Face( face );
+
+		size = entry.size;
+		return entry.data;
+	}
+	else
+	{
+		CUtlString strFontName( pchFontName );
+		RemoveSpaces( strFontName );
+
+		unsigned short iIndex = m_FontData.Find( strFontName.Get() );
+		if ( iIndex != m_FontData.InvalidIndex() )
+		{
+			CUtlVector< font_entry > *pVec = m_FontData[ iIndex ];
+			for ( int i = 0; i < pVec->Count(); i++ )
+			{
+				if ( (*pVec)[i].weight == weight && (*pVec)[i].italic == italic )
+				{
+					size = (*pVec)[i].size;
+					return (*pVec)[i].data;
+				}
+			}
+		}
+	}
+
+	return NULL;
+}
+#else
 void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, const char *fontFileName )
 {
 	size = 0;
@@ -1979,6 +2094,19 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 		CUtlString strFontName( pchFontName );
 		RemoveSpaces( strFontName );
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+		// Avoid duplicating identical font buffers across multiple schemes / reloads.
+		int iExisting = m_FontData.Find( strFontName.Get() );
+		if ( iExisting != m_FontData.InvalidIndex() &&
+			 m_FontData[ iExisting ].size == buf.TellPut() &&
+			 memcmp( m_FontData[ iExisting ].data, buf.Base(), buf.TellPut() ) == 0 )
+		{
+			FT_Done_Face( face );
+			size = m_FontData[ iExisting ].size;
+			return m_FontData[ iExisting ].data;
+		}
+#endif
+
 		font_entry entry;
 		entry.size = buf.TellPut();
 		entry.data = malloc( entry.size );
@@ -2002,17 +2130,11 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 			size = m_FontData[ iIndex ].size;
 			return m_FontData[ iIndex ].data;
 		}
-
-		// built-in fonts
-		if ( !Q_stricmp( strFontName.Get(), "TrebuchetMS" ) )
-		{
-			size = sizeof( g_EmbeddedTrebuchetTTF );
-			return (void *)g_EmbeddedTrebuchetTTF;
-		}
 	}
 
 	return NULL;
 }
+#endif
 
 #endif // LINUX
 
@@ -2168,7 +2290,15 @@ void CMatSystemSurface::DrawFlushText()
 		
 		IMaterial *pMaterial = TextureDictionary()->GetTextureMaterial(m_iBoundTexture);
 		InternalSetMaterial( pMaterial );
-		DrawQuadArray( m_nBatchedCharVertCount / 2, m_BatchedCharVerts, m_DrawTextColor );
+		if ( m_bBatchedColorGlyphs )
+		{
+			unsigned char color[4] = { 255, 255, 255, m_DrawTextColor[3] };
+			DrawQuadArray( m_nBatchedCharVertCount / 2, m_BatchedCharVerts, color );
+		}
+		else
+		{
+			DrawQuadArray( m_nBatchedCharVertCount / 2, m_BatchedCharVerts, m_DrawTextColor );
+		}
 		m_nBatchedCharVertCount = 0;
 	}
 }
@@ -2241,7 +2371,7 @@ void CMatSystemSurface::DrawUnicodeString( const wchar_t *pString, FontDrawType_
 		return;
 
 	//hushed MAT_FUNC;
-#ifdef POSIX
+#if defined( POSIX ) && ( defined( OSX ) && defined( PLATFORM_64BITS ) )
 	DrawPrintText( pString, V_wcslen( pString ) , drawType );
 #else
 	wchar_t	ch;
@@ -2308,13 +2438,26 @@ bool CMatSystemSurface::DrawGetUnicodeCharRenderInfo( wchar_t ch, CharRenderInfo
 	// get the character texture from the cache
 	info.textureId = 0;
 	float *texCoords = NULL;
-	if (!g_FontTextureCache.GetTextureForChar(m_hCurrentFont, info.drawType, ch, &info.textureId, &texCoords))
+	int bColorGlyph = 0;
+	if (!g_FontTextureCache.GetTextureForChar(m_hCurrentFont, info.drawType, ch, &info.textureId, &texCoords, &bColorGlyph))
 	{
 		info.valid = false;
 		return info.valid;
 	}
 
+	// colour glyphs are batched separately since they are drawn untinted
+	if ( m_bBatchedColorGlyphs != ( bColorGlyph != 0 ) )
+	{
+		DrawFlushText();
+		m_bBatchedColorGlyphs = ( bColorGlyph != 0 );
+	}
+
+#if !( defined( OSX ) && defined( PLATFORM_64BITS ) )
+	// glyphs are cached with a texel of padding on each side
+	int fontWide = info.abcB + 2;
+#else
 	int fontWide = info.abcB;
+#endif
 	if ( bUnderlined )
 	{
 		fontWide += ( info.abcA + info.abcC );
@@ -2331,7 +2474,11 @@ bool CMatSystemSurface::DrawGetUnicodeCharRenderInfo( wchar_t ch, CharRenderInfo
 	// This avoid copying the data in the nonclipped case!!! (X360)
 	info.verts = &m_BatchedCharVerts[ m_nBatchedCharVertCount ];
 	InitVertex( info.verts[0], info.x, info.y, texCoords[0], texCoords[1] );
+#if !( defined( OSX ) && defined( PLATFORM_64BITS ) )
+	InitVertex( info.verts[1], info.x + fontWide, info.y + info.fontTall + 2, texCoords[2], texCoords[3] );
+#else
 	InitVertex( info.verts[1], info.x + fontWide, info.y + info.fontTall, texCoords[2], texCoords[3] );
+#endif
 
 	info.shouldclip = true;
 
@@ -2409,10 +2556,17 @@ void CMatSystemSurface::DrawPrintText(const wchar_t *text, int iTextLen, FontDra
 	int x = m_pDrawTextPos[0] + m_nTranslateX;
 	int y = m_pDrawTextPos[1] + m_nTranslateY;
 
+#if !( defined( OSX ) && defined( PLATFORM_64BITS ) )
+	// glyphs are cached with a texel of padding on each side
+	int iTall = GetFontTall(m_hCurrentFont) + 2;
+#else
 	int iTall = GetFontTall(m_hCurrentFont);
+#endif
 	int iLastTexId = -1;
+	int iLastColorGlyph = -1;
 
 	int iCount = 0;
+	int bColorGlyph = 0;
 	vgui::Vertex_t *pQuads = (vgui::Vertex_t*)stackalloc((2 * iTextLen) * sizeof(vgui::Vertex_t) );
 	bool bUnderlined = FontManager().GetFontUnderlined( m_hCurrentFont );
 
@@ -2439,7 +2593,12 @@ void CMatSystemSurface::DrawPrintText(const wchar_t *text, int iTextLen, FontDra
 		// different to the amount we step ahead once rendered
 		GetCharABCwide(m_hCurrentFont, ch, abcA, abcB, abcC);
 		
+#if !( defined( OSX ) && defined( PLATFORM_64BITS ) )
+		// glyphs are cached with a texel of padding on each side
+		int textureWide = abcB + 2;
+#else
 		int textureWide = abcB;
+#endif
 		if ( bUnderlined )
 		{
 			textureWide += ( abcA + abcC );
@@ -2448,7 +2607,11 @@ void CMatSystemSurface::DrawPrintText(const wchar_t *text, int iTextLen, FontDra
 #else
 		int abcA,abcB,abcC;
 		GetCharABCwide(m_hCurrentFont, ch, abcA, abcB, abcC);
+#if !( defined( OSX ) && defined( PLATFORM_64BITS ) )
+		int textureWide = abcB + 2;
+#else
 		int textureWide = abcB;
+#endif
 		if ( bUnderlined )
 		{
 			textureWide += ( abcA + abcC );
@@ -2463,12 +2626,10 @@ void CMatSystemSurface::DrawPrintText(const wchar_t *text, int iTextLen, FontDra
 			// get the character texture from the cache
 			int iTexId = 0;
 			float *texCoords = NULL;
-			if (!g_FontTextureCache.GetTextureForChar(m_hCurrentFont, drawType, ch, &iTexId, &texCoords))
+			if (!g_FontTextureCache.GetTextureForChar(m_hCurrentFont, drawType, ch, &iTexId, &texCoords, &bColorGlyph))
 				continue;
 
-			Assert( texCoords );
-
-			if (iTexId != iLastTexId)
+			if (iTexId != iLastTexId || iLastColorGlyph != bColorGlyph)
 			{
 				// FIXME: At the moment, we just draw all the batched up
 				// text when the font changes. We Should batch up per material
@@ -2477,11 +2638,21 @@ void CMatSystemSurface::DrawPrintText(const wchar_t *text, int iTextLen, FontDra
 				{
 					IMaterial *pMaterial = TextureDictionary()->GetTextureMaterial(iLastTexId);
 					InternalSetMaterial( pMaterial );
-					DrawQuadArray( iCount, pQuads, m_DrawTextColor, IsPC() );
+					if ( iLastColorGlyph )
+					{
+						// colour glyphs are drawn untinted
+						unsigned char color[4] = { 255, 255, 255, m_DrawTextColor[3] };
+						DrawQuadArray( iCount, pQuads, color, IsPC() );
+					}
+					else
+					{
+						DrawQuadArray( iCount, pQuads, m_DrawTextColor, IsPC() );
+					}
 					iCount = 0;
 				}
 
 				iLastTexId = iTexId;
+				iLastColorGlyph = bColorGlyph;
 			}
 
  			vgui::Vertex_t &ul = pQuads[2*iCount];
@@ -2520,7 +2691,15 @@ void CMatSystemSurface::DrawPrintText(const wchar_t *text, int iTextLen, FontDra
 	{
 		IMaterial *pMaterial = TextureDictionary()->GetTextureMaterial(iLastTexId);
 		InternalSetMaterial( pMaterial );
-		DrawQuadArray( iCount, pQuads, m_DrawTextColor, IsPC() );
+		if ( bColorGlyph )
+		{
+			unsigned char color[4] = { 255, 255, 255, m_DrawTextColor[3] };
+			DrawQuadArray( iCount, pQuads, color, IsPC() );
+		}
+		else
+		{
+			DrawQuadArray( iCount, pQuads, m_DrawTextColor, IsPC() );
+		}
 	}
 
 	m_pDrawTextPos[0] += iTotalWidth;
@@ -2602,6 +2781,9 @@ void CMatSystemSurface::OnScreenSizeChanged( int nOldWidth, int nOldHeight )
 	// update the root panel size
 	ipanel()->SetSize(m_pEmbeddedPanel, iNewWidth, iNewHeight);
 
+	// clear font texture cache
+	ResetFontCaches();
+
 	// notify every panel
 	VPANEL panel = GetEmbeddedPanel();
 	ivgui()->PostMessage(panel, new KeyValues("OnScreenSizeChanged", "oldwide", nOldWidth, "oldtall", nOldHeight), NULL);
@@ -2609,8 +2791,6 @@ void CMatSystemSurface::OnScreenSizeChanged( int nOldWidth, int nOldHeight )
 	// Run a frame of the GUI to notify all subwindows of the message size change
 	ivgui()->RunFrame();
 
-	// clear font texture cache
-	ResetFontCaches();
 }
 
 // Causes fonts to get reloaded, etc.
@@ -2626,6 +2806,15 @@ void CMatSystemSurface::ResetFontCaches()
 
 	// reload fonts
 	FontManager().ClearAllFonts();
+#if defined( OSX ) && defined( PLATFORM_64BITS ) && defined( VGUI_FONT_FREETYPE ) && !defined( VGUI_FONT_INTERFACE )
+	// All CLinuxFont / FT_Face instances were just destroyed above; purge cached
+	// TTF buffers so Workshop custom font overrides / removals reload cleanly.
+	for ( unsigned short i = m_FontData.First(); m_FontData.IsValidIndex( i ); i = m_FontData.Next( i ) )
+	{
+		free( m_FontData[ i ].data );
+	}
+	m_FontData.RemoveAll();
+#endif
 	scheme()->ReloadFonts();
 	
 	// Run a frame of the GUI to notify all subwindows of the message size change
@@ -3040,8 +3229,6 @@ void CMatSystemSurface::InternalSolveTraverse(VPANEL panel)
 {
 	VPanel * RESTRICT vp = (VPanel *)panel;
 
-	vp->TraverseLevel( 1 );
-	tmZone( TELEMETRY_LEVEL1, TMZF_NONE, "%s - %s", __FUNCTION__, vp->GetName() );
 
 	// solve the parent
 	vp->Solve();
@@ -3050,7 +3237,8 @@ void CMatSystemSurface::InternalSolveTraverse(VPANEL panel)
 
 	// WARNING: Some of the think functions add/remove children, so make sure we
 	//  explicitly check for children.Count().
-	for ( int i = 0; i < children.Count(); ++i )
+	int nChildCount = children.Count();
+	for ( int i = 0; i < nChildCount; ++i )
 	{
 		VPanel *child = children[ i ];
 		if (child->IsVisible())
@@ -3059,7 +3247,6 @@ void CMatSystemSurface::InternalSolveTraverse(VPANEL panel)
 		}
 	}
 
-	vp->TraverseLevel( -1 );
 }
 
 //-----------------------------------------------------------------------------
@@ -3071,8 +3258,6 @@ void CMatSystemSurface::InternalThinkTraverse(VPANEL panel)
 {
 	VPanel * RESTRICT vp = (VPanel *)panel;
 
-	vp->TraverseLevel( 1 );
-	tmZone( TELEMETRY_LEVEL1, TMZF_NONE, "%s - %s", __FUNCTION__, vp->GetName() );
 
 	// think the parent
 	vp->Client()->Think();
@@ -3081,7 +3266,8 @@ void CMatSystemSurface::InternalThinkTraverse(VPANEL panel)
 
 	// WARNING: Some of the think functions add/remove children, so make sure we
 	//  explicitly check for children.Count().
-	for ( int i = 0; i < children.Count(); ++i )
+	int nChildCount = children.Count();
+	for ( int i = 0; i < nChildCount; ++i )
 	{
 		VPanel *child = children[ i ];
 		if ( child->IsVisible() )
@@ -3090,7 +3276,6 @@ void CMatSystemSurface::InternalThinkTraverse(VPANEL panel)
 		}
 	}
 	
-	vp->TraverseLevel( -1 );
 }
 
 //-----------------------------------------------------------------------------
@@ -3100,13 +3285,12 @@ void CMatSystemSurface::InternalSchemeSettingsTraverse(VPANEL panel, bool forceA
 {
 	VPanel * RESTRICT vp = (VPanel *)panel;
 
-	vp->TraverseLevel( 1 );
-	tmZone( TELEMETRY_LEVEL1, TMZF_NONE, "%s - %s", __FUNCTION__, vp->GetName() );
 
 	CUtlVector< VPanel * > &children = vp->GetChildren();
 
 	// apply to the children...
-	for ( int i = 0; i < children.Count(); ++i )
+	int nChildCount = children.Count();
+	for ( int i = 0; i < nChildCount; ++i )
 	{
 		VPanel *child = children[ i ];
 		if ( forceApplySchemeSettings || child->IsVisible() )
@@ -3117,7 +3301,6 @@ void CMatSystemSurface::InternalSchemeSettingsTraverse(VPANEL panel, bool forceA
 	// and then the parent
 	vp->Client()->PerformApplySchemeSettings();
 
-	vp->TraverseLevel( -1 );
 }
 
 //-----------------------------------------------------------------------------
@@ -3127,19 +3310,16 @@ void CMatSystemSurface::SolveTraverse(VPANEL panel, bool forceApplySchemeSetting
 {
 	{
 		VPROF( "InternalSchemeSettingsTraverse" );
-		tmZone( TELEMETRY_LEVEL1, TMZF_NONE, "%s - InternalSchemeSettingsTraverse", __FUNCTION__ );
 		InternalSchemeSettingsTraverse(panel, forceApplySchemeSettings);
 	}
 
 	{
 		VPROF( "InternalThinkTraverse" );
-		tmZone( TELEMETRY_LEVEL1, TMZF_NONE, "%s - InternalThinkTraverse", __FUNCTION__ );
 		InternalThinkTraverse(panel);
 	}
 
 	{
 		VPROF( "InternalSolveTraverse" );
-		tmZone( TELEMETRY_LEVEL1, TMZF_NONE, "%s - InternalSolveTraverse", __FUNCTION__ );
 		InternalSolveTraverse(panel);
 	}
 }
@@ -3444,28 +3624,6 @@ void CMatSystemSurface::End3DPaint()
 }
 
 
-//-----------------------------------------------------------------------------
-// skin composition, force drawing
-//-----------------------------------------------------------------------------
-void CMatSystemSurface::BeginSkinCompositionPainting()
-{
-	g_bInDrawing = true;
-}
-
-
-//-----------------------------------------------------------------------------
-// end drawing when finish skin composition
-//-----------------------------------------------------------------------------
-void CMatSystemSurface::ClearFontGlyphTextures()
-{
-	g_FontTextureCache.Clear();
-	m_iBoundTexture = -1;
-}
-
-void CMatSystemSurface::EndSkinCompositionPainting()
-{
-	g_bInDrawing = false;
-}
 
 
 //-----------------------------------------------------------------------------
@@ -4465,6 +4623,10 @@ void CMatSystemSurface::SetFullscreenViewportAndRenderTarget( int x, int y, int 
 	m_pFullscreenRenderTarget = pRenderTarget;
 }
 
+void CMatSystemSurface::DrawSetTextureRGBAEx2( int id, const unsigned char *rgba, int wide, int tall, ImageFormat imageFormat, bool bNoPointSample, bool bAdditive )
+{
+	TextureDictionary()->SetTextureRGBAEx2( id, (const char *)rgba, wide, tall, imageFormat, true, bNoPointSample, bAdditive );
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Gets the origin of the viewport to render into if we were 
@@ -4620,4 +4782,9 @@ void CMatSystemSurface::DrawSetTextureFrame( int id, int nFrame, unsigned int *p
 	{
 		pFrameVar->SetIntValue( nFrame % nTotalFrames );
 	}
+}
+
+CON_COMMAND( vgui_font_reload, "" )
+{
+	g_MatSystemSurface.ResetFontCaches();
 }

@@ -10,6 +10,8 @@ PROJECT_NAME = 'server'
 
 games = {
 	'hl2': ['server_base.vpc', 'server_hl2.vpc'],
+	'hl2_complete': ['server_base.vpc', 'server_episodic.vpc'],
+	'lostcoast': ['server_base.vpc', 'server_hl2.vpc'],
 	'episodic':['server_base.vpc', 'server_episodic.vpc'],
 	'hl2mp': ['server_base.vpc', 'server_hl2mp.vpc'],
 	'portal': ['server_base.vpc', 'server_portal.vpc'],
@@ -64,11 +66,16 @@ def build(bld):
 		install_path += '/'+bld.env.GAMES+'/bin'
 
 	source = game["sources"] + ['../../public/tier0/memoverride.cpp']
+	if bld.env.GAMES in ('hl2_complete', 'episodic'):
+		for extra in ('hl2/npc_alyx.cpp', 'episodic/weapon_oldmanharpoon.cpp', '../shared/hl2/achievements_hl2.cpp'):
+			if extra not in source:
+				source.append(extra)
 	includes += game["includes"]
 	defines = game["defines"]
 
 	defines.remove('PROTECTED_THINGS_ENABLE')
-
+	if bld.env.GAMES == 'lostcoast':
+		defines.append('HL2_LOSTCOAST')
 	bld.shlib(
 		source   = source,
 		target   = PROJECT_NAME,
@@ -82,3 +89,7 @@ def build(bld):
 		idx      = bld.get_taskgen_count()
 	)
 
+	if bld.env.GAMES == 'hl2_complete' and bld.env.DEST_OS != 'android':
+		out_node = bld.path.find_or_declare(bld.env.cxxshlib_PATTERN % PROJECT_NAME)
+		for extra_mod in ('hl2', 'episodic', 'lostcoast'):
+			bld.install_files(bld.env.PREFIX + '/' + extra_mod + '/bin', [out_node])

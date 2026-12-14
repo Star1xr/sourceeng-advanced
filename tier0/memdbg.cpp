@@ -1566,7 +1566,6 @@ void CDbgMemAlloc::SetCRTAllocFailed( size_t nSize )
 {
 	m_sMemoryAllocFailed = nSize;
 
-	MemAllocOOMError( nSize );
 }
 
 size_t CDbgMemAlloc::MemoryAllocFailed()

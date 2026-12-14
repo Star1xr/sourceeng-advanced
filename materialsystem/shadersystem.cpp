@@ -32,7 +32,6 @@
 
 //#define DEBUG_DEPTH 1
 
-CDummyTextureInternal g_BitchCubemapTexture("bitch_cubemap");
 
 //-----------------------------------------------------------------------------
 // Lovely convars
@@ -447,8 +446,7 @@ extern "C"
 
 void CShaderSystem::VerifyBaseShaderDLL( CSysModule *pModule )
 {
-//#if defined( _WIN32 ) && !defined( _X360 )
-#if 0
+#if defined( _WIN32 ) && !defined( _X360 )
 	const char *pErrorStr = "Corrupt save data settings.";
 
 	unsigned char *testData1 = new unsigned char[SHADER_DLL_VERIFY_DATA_LEN1];
@@ -1027,13 +1025,6 @@ void CShaderSystem::InitShaderParameters( IShader *pShader, IMaterialVar **param
 			params[i]->SetFourCCValue( 0, 0 );
 			break;
 		case SHADER_PARAM_TYPE_MATRIX:
-			{
-				VMatrix identity;
-				MatrixSetIdentity( identity );
-				params[i]->SetMatrixValue( identity );
-			}
-			break;
-		case SHADER_PARAM_TYPE_MATRIX4X2:
 			{
 				VMatrix identity;
 				MatrixSetIdentity( identity );
@@ -1879,7 +1870,6 @@ ShaderAPITextureHandle_t CShaderSystem::GetShaderAPITextureBindHandle( ITexture 
 		// CTexture::Bind for whatever reason. So let's request the mipmaps here. If you run into this, in a situation
 		// where we shouldn't be doing the request, we could relocate this code to the appropriate callsites instead. 
 		ITextureInternal* pTex = assert_cast< ITextureInternal* >( pTexture );
-		TextureManager()->RequestAllMipmaps( pTex );		
 
 		return pTex->GetTextureHandle( nFrame, nTextureChannel );
 	}
@@ -1956,7 +1946,7 @@ void CShaderSystem::LoadTexture( IMaterialVar *pTextureVar, const char *pTexture
 	// Force local cubemaps when using the editor
 	if ( MaterialSystem()->CanUseEditorMaterials() && ( stricmp( pName, "env_cubemap" ) == 0 ) )
 	{
-		pTexture = &g_BitchCubemapTexture;
+		pTexture = (ITextureInternal*)-1;
 	}
 	else
 	{
@@ -2027,9 +2017,10 @@ void CShaderSystem::LoadCubeMap( IMaterialVar **ppParams, IMaterialVar *pTexture
 
 	if ( stricmp( pTextureVar->GetStringValue(), "env_cubemap" ) == 0 )
 	{
-		// don't have to load anything here. . just set the texture value to DummyTexture
+		// garymcthack 
+		// don't have to load anything here. . just set the texture value to something
 		// special that says to use the cubemap entity.
-		pTextureVar->SetTextureValue( &g_BitchCubemapTexture );
+		pTextureVar->SetTextureValue( ( ITexture * )-1 );
 		SetFlags2( ppParams, MATERIAL_VAR2_USES_ENV_CUBEMAP );
 	}
 	else

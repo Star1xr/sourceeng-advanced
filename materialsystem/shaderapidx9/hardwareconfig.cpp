@@ -144,6 +144,7 @@ CON_COMMAND_F( ccs_create_convars_from_hwconfig, "Create convars from the curren
 	HWCFG( m_bSoftwareVertexProcessing );
 	HWCFG( m_bScissorSupported );
 	HWCFG( m_bSupportsFloat32RenderTargets );
+	HWCFG( m_bSupportsNormalMapCompression );
 	HWCFG( m_bSupportsBorderColor );
 	HWCFG( m_bDX10Card );							
 	HWCFG( m_bDX10Blending );						
@@ -151,7 +152,6 @@ CON_COMMAND_F( ccs_create_convars_from_hwconfig, "Create convars from the curren
 	HWCFG( m_FakeSRGBWrite );						
 	HWCFG( m_CanDoSRGBReadFromRTs );				
 	HWCFG( m_bSupportsGLMixedSizeTargets );			
-	HWCFG( m_bCanStretchRectFromTextures );
 
 	HWCFG( m_MaxHDRType );
 #undef HWCFG
@@ -263,6 +263,7 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_bSupportsShadowDepthTextures = false;
 		pCaps->m_bSupportsFetch4 = false;
 		pCaps->m_bSupportsBorderColor = false;
+		pCaps->m_bSupportsNormalMapCompression = false;
 		// m_bSoftwareVertexProcessing
 		pCaps->m_nVertexTextureCount = 0;
 		pCaps->m_nMaxVertexTextureDimension = 0;
@@ -280,7 +281,6 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		// m_nGammaControlPointCount
 		pCaps->m_MaxVertexShader30InstructionSlots = 0;
 		pCaps->m_MaxPixelShader30InstructionSlots = 0;
-		pCaps->m_bCanStretchRectFromTextures = false;
 		break;
 
 	case 70:
@@ -345,6 +345,7 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_bSupportsShadowDepthTextures = false;
 		pCaps->m_bSupportsFetch4 = false;
 		pCaps->m_bSupportsBorderColor = false;
+		pCaps->m_bSupportsNormalMapCompression = false;
 		// m_bSoftwareVertexProcessing
 		pCaps->m_nVertexTextureCount = 0;
 		pCaps->m_nMaxVertexTextureDimension = 0;
@@ -354,7 +355,6 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_bSupportsFloat32RenderTargets = false;
 		pCaps->m_bDX10Card = false;
 		pCaps->m_bDX10Blending = false;
-		pCaps->m_bCanStretchRectFromTextures = false;
 		break;
 
 	case 80:
@@ -428,6 +428,7 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_bSupportsGLMixedSizeTargets = false;
 		pCaps->m_bSupportsFetch4 = false;
 		pCaps->m_bSupportsBorderColor = false;
+		pCaps->m_bSupportsNormalMapCompression = false;
 		pCaps->m_bSupportsFloat32RenderTargets = false;
 		// ImageFormat m_ShadowDepthTextureFormat;
 		// ImageFormat m_NullTextureFormat;
@@ -441,7 +442,6 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_MaxPixelShader30InstructionSlots = 0;
 		pCaps->m_bDX10Card = false;
 		pCaps->m_bDX10Blending = false;
-		pCaps->m_bCanStretchRectFromTextures = false;
 		break;
 
 	case 81:
@@ -506,6 +506,7 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_bSupportsShadowDepthTextures = false;
 		pCaps->m_bSupportsFetch4 = false;
 		pCaps->m_bSupportsBorderColor = false;
+		pCaps->m_bSupportsNormalMapCompression = false;
 		// m_bSoftwareVertexProcessing
 		pCaps->m_nVertexTextureCount = 0;
 		pCaps->m_nMaxVertexTextureDimension = 0;
@@ -525,7 +526,6 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_MaxPixelShader30InstructionSlots = 0;
 		pCaps->m_bDX10Card = false;
 		pCaps->m_bDX10Blending = false;
-		pCaps->m_bCanStretchRectFromTextures = false;
 		break;
 
 	case 90:
@@ -566,12 +566,12 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		}
 
 		pCaps->m_bSupportsBorderColor = false;
+		pCaps->m_bSupportsNormalMapCompression = false;
 		pCaps->m_nMaxViewports = 1;
 		pCaps->m_NumPixelShaderConstants = 32;
 		pCaps->m_nMaxVertexTextureDimension = 0;
 		pCaps->m_MaxVertexShader30InstructionSlots = 0;
 		pCaps->m_MaxPixelShader30InstructionSlots  = 0;
-		pCaps->m_bCanStretchRectFromTextures = false;
 		break;
 
 	case 92:
@@ -579,6 +579,7 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_nMaxVertexTextureDimension = 0;
 		pCaps->m_bSupportsVertexTextures = false;
 		pCaps->m_bSupportsBorderColor = false;
+		pCaps->m_bSupportsNormalMapCompression = false;
 
 		// 2b gets four lights, 2.0 gets two...
 		pCaps->m_SupportsShaderModel_3_0 = false;
@@ -609,7 +610,6 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_bDX10Blending = false;
 		pCaps->m_MaxVertexShader30InstructionSlots = 0;
 		pCaps->m_MaxPixelShader30InstructionSlots  = 0;
-		pCaps->m_bCanStretchRectFromTextures = false;
 		break;
 
 	case 95:
@@ -620,7 +620,6 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_MaxNumLights = MAX_NUM_LIGHTS;
 		pCaps->m_nMaxViewports = 1;
 		pCaps->m_bSupportsBorderColor = false;
-		pCaps->m_bCanStretchRectFromTextures = false;
 		break;
 
 	case 100:
@@ -644,11 +643,7 @@ void CHardwareConfig::SetupHardwareCaps( int nDXLevel, const HardwareCaps_t &act
 	memcpy( &m_UnOverriddenCaps, &actualCaps, sizeof(HardwareCaps_t) );
 
 	// Don't bother with fallbacks for DX10 or consoles
-#ifdef DX_TO_GL_ABSTRACTION
-	if ( nDXLevel >= 100 )
-#else
-	if ( !( IsPC() || IsPosix() ) || ( nDXLevel >= 100 ) )
-#endif
+	if ( ( IsOpenGL() && ( nDXLevel >= 100 ) ) || g_pMaterialSystem->GetRenderBackend() == RENDER_BACKEND_VULKAN || ( nDXLevel >= 100 ) )
 		return;
 
 	// Slam the support level to what we were requested
@@ -770,6 +765,11 @@ VertexCompressionType_t CHardwareConfig::SupportsCompressedVertices() const
 	return m_Caps.m_SupportsCompressedVertices;
 }
 
+bool CHardwareConfig::SupportsNormalMapCompression() const
+{
+	return m_Caps.m_bSupportsNormalMapCompression;
+}
+
 bool CHardwareConfig::SupportsBorderColor() const
 {
 	return m_Caps.m_bSupportsBorderColor;
@@ -780,10 +780,6 @@ bool CHardwareConfig::SupportsFetch4() const
 	return m_Caps.m_bSupportsFetch4;
 }
 
-bool CHardwareConfig::CanStretchRectFromTextures() const
-{
-	return m_Caps.m_bCanStretchRectFromTextures;
-}
 
 bool CHardwareConfig::SupportsVertexAndPixelShaders() const
 {
@@ -887,7 +883,7 @@ int CHardwareConfig::GetShadowFilterMode() const
 	return 0;
 }
 
-static ConVar r_shader_srgb( "r_shader_srgb", "0", FCVAR_ALLOWED_IN_COMPETITIVE, "-1 = use hardware caps. 0 = use hardware srgb. 1 = use shader srgb(software lookup)" );		// -1=use caps 0=off 1=on
+static ConVar r_shader_srgb( "r_shader_srgb", "0", 0, "-1 = use hardware caps. 0 = use hardware srgb. 1 = use shader srgb(software lookup)" );		// -1=use caps 0=off 1=on
 
 int CHardwareConfig::NeedsShaderSRGBConversion() const
 {
@@ -917,7 +913,7 @@ bool CHardwareConfig::UsesSRGBCorrectBlending() const
 	return ( cValue == 0 ) && ( ( m_Caps.m_bDX10Blending ) || IsX360() );
 }
 
-static ConVar mat_disablehwmorph( "mat_disablehwmorph", "0", FCVAR_ALLOWED_IN_COMPETITIVE, "Disables HW morphing for particular mods" );
+static ConVar mat_disablehwmorph( "mat_disablehwmorph", "0", 0, "Disables HW morphing for particular mods" );
 bool CHardwareConfig::HasFastVertexTextures() const
 {
 	static int bEnableFastVertexTextures = -1;
@@ -1240,7 +1236,7 @@ int CHardwareConfig::GetMaxVertexTextureDimension() const
 
 HDRType_t CHardwareConfig::GetHDRType() const
 {
-	bool enabled = (mat_hdr_level.GetInt() >= 2) && GetHDREnabled();
+	bool enabled = m_bHDREnabled;
 	int dxlev = GetDXSupportLevel();
 	int dxsupp = dxlev >= 90;
 	HDRType_t caps_hdr = m_Caps.m_HDRType;

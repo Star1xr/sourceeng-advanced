@@ -58,7 +58,6 @@
 
 void SV_DetermineMulticastRecipients( bool usepas, const Vector& origin, CBitVec< ABSOLUTE_PLAYER_LIMIT >& playerbits );
 
-int MapList_ListMaps( const char *pszSubString, bool listobsolete, bool verbose, int maxcount, int maxitemlength, char maplist[][ 64 ] );
 
 extern CNetworkStringTableContainer *networkStringTableContainerServer;
 
@@ -275,35 +274,27 @@ public:
 
 	virtual void ChangeLevel( const char* s1, const char* s2)
 	{
+		static int	last_spawncount;
+		char		cmd[ 256 ];
+
+		// make sure we don't issue two changelevels
+		if ( sv.GetSpawnCount() == last_spawncount )
+			return;
+
+		last_spawncount = sv.GetSpawnCount();
+
 		if ( !s1 )
 		{
 			Sys_Error( "CVEngineServer::Changelevel with NULL s1\n" );
 		}
 
-		char cmd[ 256 ];
-		char s1Escaped[ sizeof( cmd ) ];
-		char s2Escaped[ sizeof( cmd ) ];
-		if ( !Cbuf_EscapeCommandArg( s1, s1Escaped, sizeof( s1Escaped ) ) ||
-		     ( s2 && !Cbuf_EscapeCommandArg( s2, s2Escaped, sizeof( s2Escaped ) )))
-		{
-			Warning( "Illegal map name in ChangeLevel\n" );
-			return;
-		}
-
-		int cmdLen = 0;
 		if ( !s2 ) // no indication of where they are coming from;  so just do a standard old changelevel
 		{
-			cmdLen = Q_snprintf( cmd, sizeof( cmd ), "changelevel %s\n", s1Escaped );
+			Q_snprintf( cmd, sizeof( cmd ), "changelevel %s\n", s1 );
 		}
 		else
 		{
-			cmdLen = Q_snprintf( cmd, sizeof( cmd ), "changelevel2 %s %s\n", s1Escaped, s2Escaped );
-		}
-
-		if ( !cmdLen || cmdLen >= sizeof( cmd ) )
-		{
-			Warning( "Paramter overflow in ChangeLevel\n" );
-			return;
+			Q_snprintf( cmd, sizeof( cmd ), "changelevel2 %s %s\n", s1, s2 );
 		}
 
 		Cbuf_AddText( cmd );
@@ -568,90 +559,7 @@ public:
 
 	}
 	
-	virtual bool IsPlayerNameLocked( const edict_t *pEdict )
-	{
-		if ( !sv.IsActive() || !pEdict )
-			return false;
 
-		for ( int i = 0; i < sv.GetClientCount(); i++ )
-		{
-			CGameClient *pClient = sv.Client( i );
-
-			if ( pClient->edict == pEdict )
-			{
-				return pClient->IsPlayerNameLocked();
-			}
-		}
-
-		return false;
-	}
-
-	virtual bool CanPlayerChangeName( const edict_t *pEdict )
-	{
-		if ( !sv.IsActive() || !pEdict )
-			return false;
-
-		for ( int i = 0; i < sv.GetClientCount(); i++ )
-		{
-			CGameClient *pClient = sv.Client( i );
-
-			if ( pClient->edict == pEdict )
-			{
-				return ( !pClient->IsPlayerNameLocked() && !pClient->IsNameChangeOnCooldown() );
-			}
-		}
-
-		return false;
-	}
-
-	// See header comment. This is the canonical map lookup spot, and a superset of the server gameDLL's
-	// CanProvideLevel/PrepareLevelResources
-	virtual eFindMapResult FindMap( /* in/out */ char *pMapName, int nMapNameMax )
-	{
-		char szOriginalName[256] = { 0 };
-		V_strncpy( szOriginalName, pMapName, sizeof( szOriginalName ) );
-
-		IServerGameDLL::eCanProvideLevelResult eCanGameDLLProvide = IServerGameDLL::eCanProvideLevel_CannotProvide;
-		if ( g_iServerGameDLLVersion >= 10 )
-		{
-			eCanGameDLLProvide = serverGameDLL->CanProvideLevel( pMapName, nMapNameMax );
-		}
-
-		if ( eCanGameDLLProvide == IServerGameDLL::eCanProvideLevel_Possibly )
-		{
-			return eFindMap_PossiblyAvailable;
-		}
-		else if ( eCanGameDLLProvide == IServerGameDLL::eCanProvideLevel_CanProvide )
-		{
-			// See if the game dll fixed up the map name
-			return ( V_strcmp( szOriginalName, pMapName ) == 0 ) ? eFindMap_Found : eFindMap_NonCanonical;
-		}
-
-		AssertMsg( eCanGameDLLProvide == IServerGameDLL::eCanProvideLevel_CannotProvide,
-		           "Unhandled enum member" );
-
-		char szDiskName[MAX_PATH] = { 0 };
-		// Check if we can directly use this as a map
-		Host_DefaultMapFileName( pMapName, szDiskName, sizeof( szDiskName ) );
-		if ( *szDiskName && modelloader->Map_IsValid( szDiskName, true ) )
-		{
-			return eFindMap_Found;
-		}
-
-		// Fuzzy match in map list and check file
-		char match[1][64] = { {0} };
-		if ( MapList_ListMaps( pMapName, false, false, 1, sizeof( match[0] ), match ) && *(match[0]) )
-		{
-			Host_DefaultMapFileName( match[0], szDiskName, sizeof( szDiskName ) );
-			if ( modelloader->Map_IsValid( szDiskName, true ) )
-			{
-				V_strncpy( pMapName, match[0], nMapNameMax );
-				return eFindMap_FuzzyMatch;
-			}
-		}
-
-		return eFindMap_NotFound;
-	}
 
 	virtual int IndexOfEdict(const edict_t *pEdict)
 	{
@@ -689,7 +597,7 @@ public:
 	
 	virtual int	GetEntityCount( void )
 	{
-		return sv.num_edicts - sv.free_edicts;
+		return sv.num_edicts;
 	}
 	
 	
@@ -815,7 +723,7 @@ public:
 			sound.nSoundNum = SV_SoundIndex( samp );
 			if (sound.nSoundNum <= 0)
 			{
-				ConMsg ("EmitAmbientSound:  sound not precached: %s\n", samp);
+				ConMsg ("EmitAmbientSound:  sound note precached: %s\n", samp);
 				return;
 			}
 		}
@@ -1712,7 +1620,7 @@ public:
 
 	virtual int GetServerVersion() const OVERRIDE
 	{
-		return GetSteamInfIDVersionInfo().ServerVersion;
+		return ::GetServerVersion();
 	}
 
 	virtual float GetServerTime() const OVERRIDE
@@ -1720,15 +1628,6 @@ public:
 		return sv.GetTime();
 	}
 
-	virtual IServer *GetIServer() OVERRIDE
-	{
-		return (IServer *)&sv;
-	}
-
-	virtual void SetPausedForced( bool bPaused, float flDuration /*= -1.f*/ ) OVERRIDE
-	{
-		sv.SetPausedForced( bPaused, flDuration );
-	}
 
 private:
 	
@@ -1755,37 +1654,17 @@ private:
 	virtual void 		DestroySpatialPartition( ISpatialPartition *pPartition )						{ ::DestroySpatialPartition( pPartition );					}
 };
 
-// Backwards-compat shim that inherits newest then provides overrides for the legacy behavior
-class CVEngineServer22 : public CVEngineServer
-{
-	virtual int	IsMapValid( const char *filename ) OVERRIDE
-	{
-		// For users of the older interface, preserve here the old modelloader behavior of wrapping maps/%.bsp around
-		// the filename. This went away in newer interfaces since maps can now live in other places.
-		char szWrappedName[MAX_PATH] = { 0 };
-		V_snprintf( szWrappedName, sizeof( szWrappedName ), "maps/%s.bsp", filename );
-
-		return modelloader->Map_IsValid( szWrappedName );
-	}
-};
-
 //-----------------------------------------------------------------------------
 // Expose CVEngineServer to the game DLL.
 //-----------------------------------------------------------------------------
-static CVEngineServer   g_VEngineServer;
-static CVEngineServer22 g_VEngineServer22;
-// INTERFACEVERSION_VENGINESERVER_VERSION_21 is compatible with 22 latest since we only added virtuals to the end, so expose that as well.
-EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CVEngineServer, IVEngineServer021, INTERFACEVERSION_VENGINESERVER_VERSION_21, g_VEngineServer22 );
-EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CVEngineServer, IVEngineServer022, INTERFACEVERSION_VENGINESERVER_VERSION_22, g_VEngineServer22 );
+static CVEngineServer	g_VEngineServer;
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CVEngineServer, IVEngineServer, INTERFACEVERSION_VENGINESERVER, g_VEngineServer );
-
-// When bumping the version to this interface, check that our assumption is still valid and expose the older version in the same way
-COMPILE_TIME_ASSERT( INTERFACEVERSION_VENGINESERVER_INT == 23 );
 
 //-----------------------------------------------------------------------------
 // Expose CVEngineServer to the engine.
 //-----------------------------------------------------------------------------
 IVEngineServer *g_pVEngineServer = &g_VEngineServer;
+
 
 
 //-----------------------------------------------------------------------------
@@ -1842,7 +1721,7 @@ void CVEngineServer::PlaybackTempEntity( IRecipientFilter& filter, float delay, 
 
 	newEvent->bits = buffer.GetNumBitsWritten();
 	int size = Bits2Bytes( buffer.GetNumBitsWritten() );
-	newEvent->pData = new byte[ALIGN_VALUE(size,4)];
+	newEvent->pData = new byte[size];
 	Q_memcpy( newEvent->pData, data, size );
 
 	// add to list

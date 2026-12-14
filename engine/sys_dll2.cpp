@@ -126,9 +126,38 @@ const SteamInfVersionInfo_t& GetSteamInfIDVersionInfo()
 	return g_SteamInfIDVersionInfo;
 }
 
-int build_number( void )
+#ifndef SWDS
+//-----------------------------------------------------------------------------
+// Purpose: Disables the simulation and returns focus to the editor
+//-----------------------------------------------------------------------------
+void EditorToggle_f();
+
+static ConCommand editor_toggle( "editor_toggle", EditorToggle_f, "Disables the simulation and returns focus to the editor", FCVAR_CHEAT );
+
+static void MoveConsoleWindowToFront();
+
+CUtlVector<char> g_TextModeLine;
+
+void EatTextModeKeyPresses()
 {
-	return GetSteamInfIDVersionInfo().ServerVersion;
+	if ( !g_bTextMode )
+		return;
+
+	static bool bFirstRun = true;
+	if ( bFirstRun )
+	{
+		bFirstRun = false;
+		MoveConsoleWindowToFront();
+	}
+}
+#endif
+
+static unsigned int s_unSteamAppID = 0;
+
+void Sys_SetSteamAppID( unsigned int unAppID )
+{
+	s_unSteamAppID = unAppID;
+	SteamAPI_SetBreakpadAppID( s_unSteamAppID );
 }
 
 //-----------------------------------------------------------------------------
@@ -329,176 +358,120 @@ static bool IsSourceModLoaded()
 	return false;
 }
 
-template< int _SIZE >
+static PAGED_POOL_INFO_t g_final;
+static char g_ppi[ 512 ];
+
 class CErrorText
 {
 public:
-	CErrorText() : m_bIsDedicatedServer( false ) {}
-	~CErrorText() {}
-
-	void Steam_SetMiniDumpComment()
+	CErrorText() : m_nSize( 95000 ), m_errorText( new char[ m_nSize ] )
 	{
-#if !defined( NO_STEAM )
-		SteamAPI_SetMiniDumpComment( m_errorText );
-#endif
+		Q_memset( m_errorText, 0, m_nSize );
 	}
-
-	void CommentCat( const char * str )
+	~CErrorText()
 	{
-		V_strcat_safe( m_errorText, str );
-	}
-
-	void CommentPrintf( const char *fmt, ... )
-	{
-		va_list args;
-		va_start( args, fmt );
-		
-		size_t len = strlen( m_errorText );
-		vsnprintf( m_errorText + len, sizeof( m_errorText ) - len - 1, fmt, args );
-		m_errorText[ sizeof( m_errorText ) - 1 ] = 0;
-
-		va_end( args );
+		delete[] m_errorText;
 	}
 
 	void BuildComment( char const *pchSysErrorText, bool bRealCrash )
 	{
-		// Try and detect whether this
-		bool bSourceModLoaded = false;
-		if ( m_bIsDedicatedServer )
-		{
-			bSourceModLoaded = IsSourceModLoaded();
-			if ( bSourceModLoaded )
-			{
-				AppId_t AppId = GetSteamInfIDVersionInfo().ServerAppID;
-				// Bump up the number and report the crash. This should be something
-				//  like 232251 (instead of 232250). 232251 is for the TF2 Windows client,
-				//  but we actually report those crashes under ID 440, so this should be ok.
-				SteamAPI_SetBreakpadAppID( AppId + 1 );
-			}
-		}
-
 #ifdef IS_WINDOWS_PC
-		// This warning only applies if you want to catch structured exceptions (crashes)
-		// using C++ exceptions. We do not want to do that so we can build with C++ exceptions
-		// completely disabled, and just suppress this warning.
-		// warning C4535: calling _set_se_translator() requires /EHa
 		#pragma warning( suppress : 4535 )
 		_se_translator_function curfilter = _set_se_translator( &FailSafe );
-#elif defined( POSIX )
-		// Only need to worry about this function crashing when we're dealing with a real crash.
-		sig_t curfilter = bRealCrash ? signal( SIGSEGV, posix_signal_handler ) : 0;
-#endif
-
+		try
+#elif defined( LINUX )
+		sig_t curfilter = signal( SIGSEGV, posix_signal_handler );
 		DO_TRY
+#else
+		try
+#endif
 		{
-			Q_memset( m_errorText, 0x00, sizeof( m_errorText ) );
+			int nCommentLength = m_nSize;
+			bool bExtendedSpew = sys_minidumpexpandedspew.GetBool();
+			if ( !bExtendedSpew )
+			{
+				// Keep the comment small unless extended spew is wanted
+				nCommentLength = Min( m_nSize, 3500 );
+			}
+
+			Q_memset( m_errorText, 0x00, nCommentLength );
 
 			if ( pchSysErrorText )
 			{
-				CommentCat( "Sys_Error( " );
-				CommentCat( pchSysErrorText );
-
 				// Trim trailing \n.
-				int len = V_strlen( m_errorText );
-				if ( len > 0 && m_errorText[ len - 1 ] == '\n' )
-					m_errorText[ len - 1 ] = 0;
+				int len = V_strlen( pchSysErrorText );
+				if ( pchSysErrorText[ len - 1 ] == '\n' )
+					const_cast< char * >( pchSysErrorText )[ len - 1 ] = 0;
 
-				CommentCat( " )\n" );
+				Q_snprintf( m_errorText, nCommentLength, "Sys_Error( %s )\nUptime( %f )\n", pchSysErrorText, Plat_FloatTime() );
 			}
 			else
 			{
-				CommentCat( "Crash\n" );
+				Q_snprintf( m_errorText, nCommentLength, "Crash\nUptime( %f )\n", Plat_FloatTime() );
 			}
-			CommentPrintf( "Uptime( %f )\n", Plat_FloatTime() );
-			CommentPrintf( "SourceMod:%d,DS:%d,Crash:%d\n\n", bSourceModLoaded, m_bIsDedicatedServer, bRealCrash );
 
-			// Add g_minidumpinfo from CL_SetSteamCrashComment().
-			CommentCat( g_minidumpinfo );
+			V_strncat( m_errorText, g_minidumpinfo, nCommentLength, COPY_ALL_CHARACTERS );
 
 			// Latch in case extended stuff below crashes
-			Steam_SetMiniDumpComment();
+			SteamAPI_SetMiniDumpComment( m_errorText );
 
-			// Add Memory Status
-			BuildCommentMemStatus();
+#ifdef _WIN32
+			BuildCommentMemStatus( nCommentLength );
+#endif
 
 			// Spew out paged pool stuff, etc.
-			PAGED_POOL_INFO_t ppi_info;
-			if ( Plat_GetPagedPoolInfo( &ppi_info ) != SYSCALL_UNSUPPORTED )
-			{
-				CommentPrintf( "\nPaged Pool\nprev PP PAGES: used: %lu, free %lu\nfinal PP PAGES: used: %lu, free %lu\n",
-				            g_pagedpoolinfo.numPagesUsed, g_pagedpoolinfo.numPagesFree, 
-				            ppi_info.numPagesUsed, ppi_info.numPagesFree );
-			}
+			Plat_GetPagedPoolInfo( &g_final );
 
-			CommentPrintf( "memallocfail? = %u\nActive: %s\nSpawnCount %d MapLoad Count %d\nError count %d, end demo %d, abort count %d\n",
-			            MemAlloc_MemoryAllocFailed(),
-			            ( game && game->IsActiveApp() ) ? "active" : "inactive", 
-			            gHostSpawnCount, 
-			            g_nMapLoadCount,
-			            g_HostErrorCount,
-			            g_HostEndDemo,
-			            g_HostServerAbortCount );
+			Q_snprintf( g_ppi, sizeof( g_ppi ), "\nPaged Pool\nprev PP PAGES: used: %lu, free %lu\nfinal PP PAGES: used: %lu, free %lu\nmemallocfail? = %u\nActive: %s SpawnCount %d MapLoad Count %d\nError count %d, end demo %d, abort count %d\n",
+				g_pagedpoolinfo.numPagesUsed, g_pagedpoolinfo.numPagesFree,
+				g_final.numPagesUsed, g_final.numPagesFree,
+				MemAlloc_MemoryAllocFailed(),
+				( game && game->IsActiveApp() ) ? "active" : "inactive",
+				gHostSpawnCount,
+				g_nMapLoadCount,
+				g_HostErrorCount,
+				g_HostEndDemo,
+				g_HostServerAbortCount );
+
+			V_strncat( m_errorText, g_ppi, nCommentLength, COPY_ALL_CHARACTERS );
 
 			// Latch in case extended stuff below crashes
-			Steam_SetMiniDumpComment();
+			SteamAPI_SetMiniDumpComment( m_errorText );
 
-			// Add user comment strings. 4096 is just a large sanity number we should
-			//  never ever reach (currently our minidump supports 32 of these.)
-			for( int i = 0; i < 4096; i++ )
-			{
-				const char *pUserStreamInfo = MinidumpUserStreamInfoGet( i );
-				if( !pUserStreamInfo )
-					break;
-
-				if ( pUserStreamInfo[ 0 ] )
-					CommentPrintf( "%s", pUserStreamInfo );
-			}
-
-			bool bExtendedSpew = sys_minidumpexpandedspew.GetBool();
 			if ( bExtendedSpew )
 			{
-				BuildCommentExtended();
-				Steam_SetMiniDumpComment();
-
-#if defined( LINUX )
-				if ( bRealCrash )
-				{
-					// bRealCrash is set when we're actually making a comment for a dump or error.
-					AddFileToComment( "/proc/meminfo" );
-					AddFileToComment( "/proc/self/status" );
-					Steam_SetMiniDumpComment();
-
-					// Useful, but really big, so disable for now.
-					//$ AddFileToComment( "/proc/self/maps" );
-				}
-#endif
+				BuildCommentExtended( nCommentLength );
+				SteamAPI_SetMiniDumpComment( m_errorText );
 			}
 		}
+#if defined( LINUX )
 		DO_CATCH
+#else
+		catch ( ... )
+#endif
 		{
 			// Oh oh
 		}
-		
 #ifdef IS_WINDOWS_PC
 		_set_se_translator( curfilter );
-#elif defined( POSIX )
-		if ( bRealCrash )
-			signal( SIGSEGV, curfilter );
+#elif defined( LINUX )
+		signal( SIGSEGV, curfilter );
 #endif
 	}
 
-	void BuildCommentMemStatus()
-	{
 #ifdef _WIN32
+	void BuildCommentMemStatus( int nCommentLength )
+	{
 		const double MbDiv = 1024.0 * 1024.0;
+		char buf[ 256 ];
 
-		MEMORYSTATUSEX	memStat;
+		MEMORYSTATUSEX memStat;
 		ZeroMemory( &memStat, sizeof( MEMORYSTATUSEX ) );
 		memStat.dwLength = sizeof( MEMORYSTATUSEX );
 
 		if ( GlobalMemoryStatusEx( &memStat ) )
 		{
-			CommentPrintf( "\nMemory\nmemusage( %d %% )\ntotalPhysical Mb(%.2f)\nfreePhysical Mb(%.2f)\ntotalPaging Mb(%.2f)\nfreePaging Mb(%.2f)\ntotalVirtualMem Mb(%.2f)\nfreeVirtualMem Mb(%.2f)\nextendedVirtualFree Mb(%.2f)\n",
+			Q_snprintf( buf, sizeof( buf ), "\nMemory\nmemusage( %d %% )\ntotalPhysical Mb(%.2f)\nfreePhysical Mb(%.2f)\ntotalPaging Mb(%.2f)\nfreePaging Mb(%.2f)\ntotalVirtualMem Mb(%.2f)\nfreeVirtualMem Mb(%.2f)\nextendedVirtualFree Mb(%.2f)\n",
 				memStat.dwMemoryLoad,
 				(double)memStat.ullTotalPhys / MbDiv,
 				(double)memStat.ullAvailPhys / MbDiv,
@@ -506,7 +479,8 @@ public:
 				(double)memStat.ullAvailPageFile / MbDiv,
 				(double)memStat.ullTotalVirtual / MbDiv,
 				(double)memStat.ullAvailVirtual / MbDiv,
-				(double)memStat.ullAvailExtendedVirtual / MbDiv);
+				(double)memStat.ullAvailExtendedVirtual / MbDiv );
+			V_strncat( m_errorText, buf, nCommentLength, COPY_ALL_CHARACTERS );
 		}
 
 		HINSTANCE hInst = LoadLibrary( "Psapi.dll" );
@@ -523,151 +497,105 @@ public:
 
 				if ( fn( GetCurrentProcess(), &counters, sizeof( PROCESS_MEMORY_COUNTERS ) ) )
 				{
-					CommentPrintf( "\nProcess Memory\nWorkingSetSize Mb(%.2f)\nQuotaPagedPoolUsage Mb(%.2f)\nQuotaNonPagedPoolUsage: Mb(%.2f)\nPagefileUsage: Mb(%.2f)\n",
+					Q_snprintf( buf, sizeof( buf ), "\nProcess Memory\nWorkingSetSize Mb(%.2f)\nQuotaPagedPoolUsage Mb(%.2f)\nQuotaNonPagedPoolUsage: Mb(%.2f)\nPagefileUsage: Mb(%.2f)\n",
 						(double)counters.WorkingSetSize / MbDiv,
 						(double)counters.QuotaPagedPoolUsage / MbDiv,
 						(double)counters.QuotaNonPagedPoolUsage / MbDiv,
 						(double)counters.PagefileUsage / MbDiv );
+					V_strncat( m_errorText, buf, nCommentLength, COPY_ALL_CHARACTERS );
 				}
 			}
 
 			FreeLibrary( hInst );
 		}
-
-#elif defined( OSX ) || defined(PLATFORM_BSD)
-
-		static const struct
-		{
-			int ctl;
-			const char *name;
-		} s_ctl_names[] =
-		{
-		#define _XTAG( _x ) { _x, #_x }
-			_XTAG( HW_PHYSMEM ),
-			_XTAG( HW_USERMEM ),
-#ifdef PLATFORM_BSD
-			_XTAG( HW_PHYSMEM ),
-			_XTAG( HW_NCPU ),
-#else
-			_XTAG( HW_MEMSIZE ),
-			_XTAG( HW_AVAILCPU ),
-#endif
-		#undef _XTAG
-		};
-
-		for ( size_t i = 0; i < Q_ARRAYSIZE( s_ctl_names ); i++ )
-		{
-			uint64_t val = 0;
-			size_t len = sizeof( val );
-			int mib[] = { CTL_HW, s_ctl_names[ i ].ctl };
-
-			if ( sysctl( mib, Q_ARRAYSIZE( mib ), &val, &len, NULL, 0 ) == 0 )
-			{
-				CommentPrintf( " %s: %d\n", s_ctl_names[ i ].name, val );
-			}
-		}
-
-#endif
 	}
+#endif
 
-	void BuildCommentExtended()
+	void BuildCommentExtended( int nCommentLength )
 	{
 		try
 		{
-			CommentCat( "\nConVars (non-default)\n\n" );
-			CommentPrintf( "%s %s %s\n", "var", "value", "default" );
+			V_strncat( m_errorText, "\nConVars (non-default)\n\n", nCommentLength, COPY_ALL_CHARACTERS );
 
-			for ( const ConCommandBase *var = g_pCVar->GetCommands() ; var ; var = var->GetNext())
+			char buf[ 128 ];
+			Q_snprintf( buf, sizeof( buf ), "%s\t%s\t%s\n", "var", "value", "default" );
+			V_strncat( m_errorText, buf, nCommentLength, COPY_ALL_CHARACTERS );
+
+			int len = V_strlen( m_errorText );
+			if ( len < nCommentLength )
 			{
-				if ( var->IsCommand() )
-					continue;
+				int nRemaining = nCommentLength - len;
+				char *pDest = m_errorText + len;
 
-				ConVar *pCvar = ( ConVar * )var;
-				if ( pCvar->IsFlagSet( FCVAR_SERVER_CANNOT_QUERY | FCVAR_PROTECTED ) )
-					continue;
-
-				if ( !(pCvar->IsFlagSet( FCVAR_NEVER_AS_STRING ) ) )
+				for ( const ConCommandBase *var = g_pCVar->GetCommands() ; var ; var = var->GetNext())
 				{
-					char var1[ MAX_OSPATH ];
-					char var2[ MAX_OSPATH ];
-
-					Q_strncpy( var1, Host_CleanupConVarStringValue( pCvar->GetString() ), sizeof( var1 ) );
-					Q_strncpy( var2, Host_CleanupConVarStringValue( pCvar->GetDefault() ), sizeof( var2 ) );
-
-					if ( !Q_stricmp( var1, var2 ) )
+					if ( var->IsCommand() )
 						continue;
-				}
-				else
-				{
-					if ( pCvar->GetFloat() == Q_atof( pCvar->GetDefault() ) )
-						continue;
-				}
 
-				if ( !(pCvar->IsFlagSet( FCVAR_NEVER_AS_STRING ) ) )
-					CommentPrintf( "%s '%s' '%s'\n", pCvar->GetName(), Host_CleanupConVarStringValue( pCvar->GetString() ), pCvar->GetDefault() );
-				else
-					CommentPrintf( "%s '%f' '%f'\n", pCvar->GetName(), pCvar->GetFloat(), Q_atof( pCvar->GetDefault() ) );
+					ConVar *pCvar = ( ConVar * )var;
+					if ( pCvar->IsFlagSet( FCVAR_SERVER_CANNOT_QUERY | FCVAR_PROTECTED ) )
+						continue;
+
+					if ( !pCvar->IsFlagSet( FCVAR_NEVER_AS_STRING ) )
+					{
+						char var1[ MAX_OSPATH ];
+						char var2[ MAX_OSPATH ];
+
+						Q_strncpy( var1, Host_CleanupConVarStringValue( pCvar->GetString() ), sizeof( var1 ) );
+						Q_strncpy( var2, Host_CleanupConVarStringValue( pCvar->GetDefault() ), sizeof( var2 ) );
+
+						if ( !Q_stricmp( var1, var2 ) )
+							continue;
+					}
+					else
+					{
+						if ( pCvar->GetFloat() == Q_atof( pCvar->GetDefault() ) )
+							continue;
+					}
+
+					char line[ MAX_OSPATH ];
+					int nLen;
+					if ( !pCvar->IsFlagSet( FCVAR_NEVER_AS_STRING ) )
+						nLen = Q_snprintf( line, sizeof( line ), "%s\n\t'%s' '%s'\n", pCvar->GetName(), Host_CleanupConVarStringValue( pCvar->GetString() ), pCvar->GetDefault() );
+					else
+						nLen = Q_snprintf( line, sizeof( line ), "%s\n\t'%f' '%f'\n", pCvar->GetName(), pCvar->GetFloat(), Q_atof( pCvar->GetDefault() ) );
+
+					nLen = MIN( nLen, nRemaining );
+					if ( nLen <= 0 )
+						break;
+
+					memcpy( pDest, line, nLen );
+					pDest += nLen;
+					nRemaining -= nLen;
+					if ( nRemaining <= 0 )
+						break;
+				}
+				*pDest = 0;
 			}
 
-			CommentCat( "\nConsole History (reversed)\n\n" );
+			V_strncat( m_errorText, "\nConsole History (reversed)\n\n", nCommentLength, COPY_ALL_CHARACTERS );
 
 			// Get console
-			int len = V_strlen( m_errorText );
-			if ( len < sizeof( m_errorText ) )
+			len = V_strlen( m_errorText );
+			if ( len < nCommentLength )
 			{
-				GetSpew( m_errorText + len, sizeof( m_errorText ) - len - 1 );
-				m_errorText[ sizeof( m_errorText ) - 1 ] = 0;
+				GetSpew( m_errorText + len, nCommentLength - len );
 			}
 		}
 		catch ( ... )
 		{
-			CommentCat( "Exception thrown building console/convar history.\n" );
+			V_strncat( m_errorText, "exception thrown building console/convar history!!!\n", nCommentLength, COPY_ALL_CHARACTERS );
 		}
 	}
 
-#if defined( LINUX )
-
-	void AddFileToComment( const char *filename )
-	{
-		CommentPrintf( "\n%s:\n", filename );
-
-		int nStart = Q_strlen( m_errorText );
-		int nMaxLen = sizeof( m_errorText ) - nStart - 1;
-
-		if ( nMaxLen > 0 )
-		{
-			FILE *fh = fopen( filename, "r" );
-
-			if ( fh )
-			{
-				size_t ret = fread( m_errorText + nStart, 1, nMaxLen, fh );
-				fclose( fh );
-
-				// Replace tab characters with spaces.
-				for ( size_t i = 0; i < ret; i++ )
-				{
-					if ( m_errorText[ nStart + i ] == '\t' )
-						m_errorText[ nStart + i ] = ' ';
-				}
-			}
-
-			// Entire buffer should have been zeroed out, but just super sure...
-			m_errorText[ sizeof( m_errorText ) - 1 ] = 0;
-		}
-	}
-
-#endif // LINUX
-
-public:
-	char m_errorText[ _SIZE ];
-	bool m_bIsDedicatedServer;
+	int m_nSize;
+	char *m_errorText;
 };
 
-#if defined( _X360 )
-static CErrorText<3500> errorText;
-#else
-static CErrorText<95000> errorText;
-#endif
+static CErrorText errorText;
+
+void _bm_dead_sys_dll2_0() {}
+void _bm_dead_sys_dll2_1() {}
 
 void BuildMinidumpComment( char const *pchSysErrorText, bool bRealCrash )
 {
@@ -899,12 +827,9 @@ static eSteamInfoInit Sys_TryInitSteamInfo( void *pvAPI, SteamInfVersionInfo_t& 
 		SteamAPI_SetBreakpadAppID( BreakpadAppId );
 		SteamAPI_UseBreakpadCrashHandler( pchVersion, __DATE__, __TIME__, bFullMemoryDump, pvMiniDumpContext, pfnPreMinidumpCallback );
 
-		// Tell errorText class if this is dedicated server.
-		errorText.m_bIsDedicatedServer = bDedicated;
 	}
 #endif // NO_STEAM
 
-	MinidumpUserStreamInfoSetHeader( "%sLaunching \"%s\"\n", ( bDedicated ? "DedicatedServerAPI " : "" ), CommandLine()->GetCmdLine() );
 
 
 	return initState;
@@ -1083,9 +1008,29 @@ void *CEngineAPI::QueryInterface( const char *pInterfaceName )
 //-----------------------------------------------------------------------------
 void CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 {
-	// Setup and write out steam_appid.txt before we launch
-	bool bDedicated = false; // Dedicated comes through CDedicatedServerAPI
-	eSteamInfoInit steamInfo = Sys_TryInitSteamInfo( this, g_SteamInfIDVersionInfo, info.m_pInitialMod, info.m_pBaseDirectory, bDedicated );
+#ifndef NO_STEAM
+	if ( !CommandLine()->FindParm( "-nobreakpad" ) )
+	{
+#if defined( LINUX )
+		const char szSuffix[] = "_client";
+#else
+		const char szSuffix[] = "";
+#endif
+		const char *pchVersion = va( "%d%s", build_number(), szSuffix );
+		SteamAPI_UseBreakpadCrashHandler( pchVersion, __DATE__, __TIME__,
+#ifdef _WIN32
+			CommandLine()->FindParm( "-full_memory_dumps" ) != 0,
+#else
+			false,
+#endif
+#ifdef LINUX
+			this, PosixPreMinidumpCallback
+#else
+			NULL, NULL
+#endif
+			);
+	}
+#endif
 
 	g_bTextMode = info.m_bTextMode;
 
@@ -1095,6 +1040,9 @@ void CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 	// Copy off all the startup info
 	m_StartupInfo = info;
 
+	// Setup and write out steam_appid.txt before we launch
+	Host_InitAppID( m_StartupInfo.m_pInitialMod, info.m_pBaseDirectory );
+
 #if !defined( SWDS )
 	// turn on the Steam3 API early so we can query app data up front
 	TRACEINIT( Steam3Client().Activate(), Steam3Client().Shutdown() );
@@ -1103,17 +1051,6 @@ void CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 	// Needs to be done prior to init material system config
 	TRACEINIT( COM_InitFilesystem( m_StartupInfo.m_pInitialMod ), COM_ShutdownFileSystem() );
 
-	if ( steamInfo != eSteamInfo_Initialized )
-	{
-		// Try again with filesystem available. This is commonly needed for SDK mods which need the filesystem to find
-		// their steam.inf, due to mounting SDK search paths.
-		steamInfo = Sys_TryInitSteamInfo( this, g_SteamInfIDVersionInfo, info.m_pInitialMod, info.m_pBaseDirectory, bDedicated );
-		Assert( steamInfo == eSteamInfo_Initialized );
-		if ( steamInfo != eSteamInfo_Initialized )
-		{
-			Warning( "Failed to find steam.inf or equivalent steam info. May not have proper information to connect to Steam.\n" );
-		}
-	}
 
 	m_bSupportsVR = false;
 	if ( IsPC() )
@@ -1135,16 +1072,16 @@ void CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 				g_pFileSystem->EnableWhitelistFileTracking( true, false, false );
 			}
 
-			m_bSupportsVR = modinfo->GetInt( "supportsvr" ) > 0 && CommandLine()->CheckParm( "-vr" );
+			m_bSupportsVR = modinfo->GetInt( "supportsvr" ) > 0;
 			if ( m_bSupportsVR )
 			{
 				// This also has to happen before CreateGameWindow to know where to put
 				// the window and how big to make it
 				if ( InitVR() )
 				{
-					if ( Steam3Client().SteamUtils() )
+					if ( SteamUtils() )
 					{
-						if ( Steam3Client().SteamUtils()->IsSteamRunningInVR() && g_pSourceVR->IsHmdConnected() )
+						if ( SteamUtils()->IsSteamRunningInVR() && g_pSourceVR && g_pSourceVR->IsHmdConnected() )
 						{
 							int nForceVRAdapterIndex = g_pSourceVR->GetVRModeAdapter();
 							materials->SetAdapter( nForceVRAdapterIndex, 0 );
@@ -1293,6 +1230,18 @@ void CEngineAPI::ActivateSimulation( bool bActive )
 	}
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: Disables the simulation and returns focus to the editor
+//-----------------------------------------------------------------------------
+void EditorToggle_f()
+{
+	if ( IsPC() )
+	{
+		bool bActive = ( eng->GetState() != IEngine::DLL_PAUSED );
+		s_EngineAPI.ActivateSimulation( !bActive );
+	}
+}
+
 static void MoveConsoleWindowToFront()
 {
 #ifdef _WIN32
@@ -1351,15 +1300,7 @@ void CEngineAPI::PumpMessages()
 
 	game->DispatchAllStoredGameMessages();
 
-	if ( IsPC() )
-	{
-		static bool s_bFirstRun = true;
-		if ( s_bFirstRun )
-		{
-			s_bFirstRun = false;
-			MoveConsoleWindowToFront();
-		}
-	}
+	EatTextModeKeyPresses();
 }
 
 //-----------------------------------------------------------------------------
@@ -1694,12 +1635,12 @@ void CEngineAPI::OnShutdown()
 static bool IsValveMod( const char *pModName )
 {
 	// Figure out if we're running a Valve mod or not.
-	return ( Q_stricmp( GetCurrentMod(), "cstrike" ) == 0 ||
-		Q_stricmp( GetCurrentMod(), "dod" ) == 0 ||
-		Q_stricmp( GetCurrentMod(), "hl1mp" ) == 0 ||
-		Q_stricmp( GetCurrentMod(), "tf" ) == 0 || 
-		Q_stricmp( GetCurrentMod(), "tf_beta" ) == 0 ||
-		Q_stricmp( GetCurrentMod(), "hl2mp" ) == 0 );
+	return ( Q_stricmp( pModName, "cstrike" ) == 0 ||
+		Q_stricmp( pModName, "dod" ) == 0 ||
+		Q_stricmp( pModName, "hl1mp" ) == 0 ||
+		Q_stricmp( pModName, "tf" ) == 0 || 
+		Q_stricmp( pModName, "tf_beta" ) == 0 ||
+		Q_stricmp( pModName, "hl2mp" ) == 0 );
 }
 
 //-----------------------------------------------------------------------------
@@ -1708,7 +1649,15 @@ static bool IsValveMod( const char *pModName )
 bool CEngineAPI::ModInit( const char *pModName, const char *pGameDir )
 {
 	// Set up the engineparms_t which contains global information about the mod
-	host_parms.mod = COM_StringCopy( GetModDirFromPath( pModName ) );
+	char szExpansionId[16];
+	if ( g_pFileSystem->GetCurrentGameExpansionId( szExpansionId, sizeof( szExpansionId ) ) )
+	{
+		host_parms.mod = COM_StringCopy( GetModDirFromPath( szExpansionId ) );
+	}
+	else
+	{
+		host_parms.mod = COM_StringCopy( GetModDirFromPath( pModName ) );
+	}
 	host_parms.game = COM_StringCopy( pGameDir );
 
 	// By default, restrict server commands in Valve games and don't restrict them in mods.
@@ -1734,9 +1683,10 @@ bool CEngineAPI::ModInit( const char *pModName, const char *pGameDir )
 		bWindowed = true;
 	}
 
+
 	// Create the game window now that we have a search path
 	// FIXME: Deal with initial window width + height better
-	if ( !videomode || !videomode->CreateGameWindow( g_pMaterialSystemConfig->m_VideoMode.m_Width, g_pMaterialSystemConfig->m_VideoMode.m_Height, bWindowed ) )
+	if ( !videomode || !videomode->CreateGameWindow( g_pMaterialSystemConfig->m_VideoMode.m_Width, g_pMaterialSystemConfig->m_VideoMode.m_Height, bWindowed, g_pMaterialSystemConfig->NoWindowBorder() ) )
 	{
 		return false;
 	}
@@ -1876,7 +1826,7 @@ extern "C" void __cdecl WriteSteamMiniDumpWithComment( unsigned int uStructuredE
 //-----------------------------------------------------------------------------
 int CEngineAPI::Run()
 {
-	if ( CommandLine()->FindParm( "-insecure" ) || CommandLine()->FindParm( "-textmode" ) )
+	if ( CommandLine()->FindParm( "-insecure" ) )
 	{
 		Host_DisallowSecureServers();
 	}
@@ -2167,6 +2117,9 @@ public:
 	virtual void UpdateHostname(char *pszHostname, int maxlen);
 
 	CModAppSystemGroup *m_pDedicatedServer;
+
+private:
+	static void PreMinidumpCallback( void *context );
 };
 
 //-----------------------------------------------------------------------------
@@ -2178,6 +2131,10 @@ EXPOSE_SINGLE_INTERFACE( CDedicatedServerAPI, IDedicatedServerAPI, VENGINE_HLDS_
 #define MIN_TIME_BETWEEN_DUMPED_TICKS	5.0f;
 #define MAX_DUMPS_PER_LONG_TICK			10
 void Sys_Sleep ( int msec );
+
+void CDedicatedServerAPI::PreMinidumpCallback( void *context )
+{
+}
 
 bool g_bLongTickWatcherThreadEnabled = false;
 bool g_bQuitLongTickWatcherThread = false;
@@ -2258,12 +2215,12 @@ bool EnableLongTickWatcher()
 		g_bQuitLongTickWatcherThread = false;
 		g_bLongTickWatcherThreadEnabled = true;
 
-		DWORD nThreadID;
+		ThreadId_t nThreadID;
 		VCRHook_CreateThread(NULL, 0,
 #ifdef POSIX
 			(void*)
 #endif
-			LongTickWatcherThread, NULL, 0, (uintp *)&nThreadID );
+			LongTickWatcherThread, NULL, 0, &nThreadID );
 
 		bRet = true;
 	}
@@ -2284,6 +2241,14 @@ bool EnableLongTickWatcher()
 //-----------------------------------------------------------------------------
 bool CDedicatedServerAPI::Connect( CreateInterfaceFn factory ) 
 { 
+#ifndef NO_STEAM
+	if ( !CommandLine()->FindParm( "-nobreakpad" ) )
+	{
+		Msg( "Using breakpad minidump system\n" );
+		SteamAPI_UseBreakpadCrashHandler( CFmtStr( "%d", build_number() ), __DATE__, __TIME__, false, this, PreMinidumpCallback );
+	}
+#endif
+
 	if ( CommandLine()->FindParm( "-sv_benchmark" ) != 0 )
 	{
 		Plat_SetBenchmarkMode( true );
@@ -2366,11 +2331,10 @@ void *CDedicatedServerAPI::QueryInterface( const char *pInterfaceName )
 //			*cmdline - 
 //			launcherFactory - 
 //-----------------------------------------------------------------------------
+void _bm_dead_sys_dll2_2() {}
+
 bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 {
-	// Setup and write out steam_appid.txt before we launch
-	bool bDedicated = true;
-	eSteamInfoInit steamInfo = Sys_TryInitSteamInfo( this, g_SteamInfIDVersionInfo, info.m_pInitialMod, info.m_pBaseDirectory, bDedicated );
 
 	eng->SetQuitting( IEngine::QUIT_NOTQUITTING );
 
@@ -2381,19 +2345,11 @@ bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 
 	g_bTextMode = info.m_bTextMode;
 
+	// Setup and write out steam_appid.txt before we launch
+	Host_InitAppID( info.m_pInitialMod, info.m_pBaseDirectory );
+
 	TRACEINIT( COM_InitFilesystem( info.m_pInitialMod ), COM_ShutdownFileSystem() );
 
-	if ( steamInfo != eSteamInfo_Initialized )
-	{
-		// Try again with filesystem available. This is commonly needed for SDK mods which need the filesystem to find
-		// their steam.inf, due to mounting SDK search paths.
-		steamInfo = Sys_TryInitSteamInfo( this, g_SteamInfIDVersionInfo, info.m_pInitialMod, info.m_pBaseDirectory, bDedicated );
-		Assert( steamInfo == eSteamInfo_Initialized );
-		if ( steamInfo != eSteamInfo_Initialized )
-		{
-			Warning( "Failed to find steam.inf or equivalent steam info. May not have proper information to connect to Steam.\n" );
-		}
-	}
 
 	// set this up as early as possible, if the server isn't going to run pure, stop CRCing bits as we load them
 	// this happens even before the ConCommand's are processed, but we need to be sure to either CRC every file
@@ -2485,6 +2441,10 @@ void CDedicatedServerAPI::UpdateHostname(char *pszHostname, int maxlen)
 
 #ifndef SWDS
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+extern void VideoMode_RebuildModeList( void );
+#endif
+
 class CGameUIFuncs : public IGameUIFuncs
 {
 public:
@@ -2514,6 +2474,9 @@ public:
 	{
 		if ( videomode )
 		{
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+			VideoMode_RebuildModeList();
+#endif
 			*pCount = videomode->GetModeCount();
 			*ppListStart = videomode->GetMode( 0 );
 		}

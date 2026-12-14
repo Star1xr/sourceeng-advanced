@@ -113,11 +113,9 @@ bool VoiceRecord_OpenAL::RecordStart()
 	if ( !m_Device )
 		return false;
 
-	alcGetError(m_Device);
-	
 	alcCaptureStart(m_Device);
 
-	const ALenum error = alcGetError(m_Device);
+	const ALenum error = alGetError();
 	return error == AL_NO_ERROR;
 }
 
@@ -138,9 +136,7 @@ void VoiceRecord_OpenAL::RecordStop()
 bool VoiceRecord_OpenAL::InitalizeInterfaces()
 {	
 	m_Device = alcCaptureOpenDevice( NULL, m_nSampleRate, AL_FORMAT_MONO16, m_nSampleRate * 10 * 2);
-	const ALenum error = alcGetError(m_Device);
-	const bool result = error == AL_NO_ERROR;
-	return m_Device != NULL && result;
+	return m_Device != NULL && alGetError() == AL_NO_ERROR;
 }
 
 bool VoiceRecord_OpenAL::Init(int sampleRate)
@@ -179,7 +175,7 @@ int VoiceRecord_OpenAL::GetRecordedData(short *pOut, int nSamples )
 	{
 		frameCount = min( nSamples, frameCount );
 		alcCaptureSamples( m_Device, pOut, frameCount );
-		if ( alcGetError(m_Device) != ALC_NO_ERROR )
+		if ( alGetError() != AL_NO_ERROR )
 		{
 			return 0;
 		}
@@ -190,7 +186,7 @@ int VoiceRecord_OpenAL::GetRecordedData(short *pOut, int nSamples )
 
 
 
-IVoiceRecord* CreateVoiceRecord_OpenAL(int sampleRate)
+IVoiceRecord* CreateVoiceRecord_DSound(int sampleRate)
 {
 	VoiceRecord_OpenAL *pRecord = new VoiceRecord_OpenAL;
 	if ( pRecord && pRecord->Init(sampleRate) )

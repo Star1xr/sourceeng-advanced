@@ -13,7 +13,7 @@
 #include "inputsystem/ButtonCode.h"
 
 #include "togl/rendermechanism.h"
-
+#include "materialsystem/imaterialsystem.h"
 #include "tier0/vprof_telemetry.h"
 #include "tier0/icommandline.h"
 
@@ -44,7 +44,7 @@
 #define GLMPRINTF(args)
 #endif
 
-#if defined( OSX ) || defined( ANDROID )
+#if defined( ANDROID )
 ConVar rawinput_set_one_time( "rawinput_set_one_time", "0", FCVAR_ARCHIVE|FCVAR_HIDDEN, "");
 #endif
 
@@ -332,6 +332,10 @@ public:
 	virtual void SetForbidMouseGrab( bool bForbidMouseGrab ) { m_bForbidMouseGrab = bForbidMouseGrab; }
 
 	virtual void OnFrameRendered();
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	void UpdateMouseScaleFromWindow();
+	void PrintScreenInfo();
+#endif
 
 	virtual void SetGammaRamp( const uint16 *pRed, const uint16 *pGreen, const uint16 *pBlue );
 			
@@ -355,7 +359,7 @@ private:
 #endif
 
 #if defined( OSX )
-	// bool					m_leopard;					// true if <10.6.3 and we have to do extra work for fullscreen handling
+	bool					m_leopard;					// true if <10.6.3 and we have to do extra work for fullscreen handling
 	bool					m_force_vsync;				// true if 10.6.4 + bad NV driver
 #endif
 
@@ -365,6 +369,7 @@ private:
 
 	bool m_bCursorVisible;
 	bool m_bSetMouseVisibleCalled;
+	int m_nAppliedMouseState; // what OnFrameRendered last applied to SDL (-1: nothing yet)
 	SDL_Cursor *m_hCursor;
 	bool m_bSetMouseCursorCalled;
 
@@ -416,8 +421,10 @@ private:
 	int m_MouseButtonDownX;
 	int m_MouseButtonDownY;
 
+#ifdef ANDROID
 	bool m_bResetVsync;
 	int m_nFramesToSkip;
+#endif
 
 #if defined( ANDROID ) && defined( TOGLES )
 	bool m_bMangoHudDrew;
@@ -531,10 +538,15 @@ InitReturnVal_t CSDLMgr::Init()
 
 	if (!SDL_WasInit(SDL_INIT_VIDEO))
 	{
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+		SDL_SetHint( "SDL_MOUSE_FOCUS_CLICKTHROUGH", "1" );
+#endif
 		if (SDL_Init(SDL_INIT_VIDEO) == -1)
 			Error( "SDL_Init(SDL_INIT_VIDEO) failed: %s", SDL_GetError() );
 
 #if defined( DX_TO_GL_ABSTRACTION )
+		if ( GetCommandLineRenderBackend() == RENDER_BACKEND_TOGL )
+		{
 		if ( CommandLine()->FindParm( "-gl_debug" ) )
 		{
 			SDL_GL_SetAttribute( SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG );
@@ -546,6 +558,7 @@ InitReturnVal_t CSDLMgr::Init()
 		if (SDL_GL_LoadLibrary(NULL) == -1)
 #endif
 			Error( "SDL_GL_LoadLibrary(NULL) failed: %s", SDL_GetError() );
+		}
 #endif
 	}
 
@@ -562,6 +575,7 @@ InitReturnVal_t CSDLMgr::Init()
 
 	m_bCursorVisible = true;
 	m_bSetMouseVisibleCalled = false;
+	m_nAppliedMouseState = -1;
 	m_hCursor = NULL;
 	m_bSetMouseCursorCalled = false;
 
@@ -603,8 +617,10 @@ InitReturnVal_t CSDLMgr::Init()
 	m_nWarpDelta = 0;
 	m_bRawInput = false;
 
+#ifdef ANDROID
 	m_nFramesToSkip = 0;
 	m_bResetVsync = false;
+#endif
 
 #if defined( ANDROID ) && defined( TOGLES )
 	m_bMangoHudDrew = false;
@@ -696,7 +712,7 @@ InitReturnVal_t CSDLMgr::Init()
 	//  GL entry points, but the game hasn't made a window yet. So it's time
 	//  to make a window! We make a 640x480 one here, and later, when asked
 	//  to really actually make a window, we just resize the one we built here.
-	if ( !CreateHiddenGameWindow( "", 1280, 720 ) )
+	if ( !CreateHiddenGameWindow( "", 640, 480 ) )
 		Error( "CreateGameWindow failed" );
 
 	SDL_HideWindow( m_Window );
@@ -725,17 +741,17 @@ void *CSDLMgr::QueryInterface( const char *pInterfaceName )
 	return NULL;
 }
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+void DisplaySync_WaitForVBlank( SDL_Window *pWindow, int nInterval );
+void DisplaySync_Shutdown();
+#endif
 void CSDLMgr::Shutdown()
 {
 	SDLAPP_FUNC;
 
-	if (gGL && m_readFBO)
-#ifdef TOGLES
-		gGL->glDeleteFramebuffers(1, &m_readFBO);
-#else
-		gGL->glDeleteFramebuffersEXT(1, &m_readFBO);
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	DisplaySync_Shutdown();
 #endif
-	m_readFBO = 0;
 
 	if ( m_Window )
 	{
@@ -826,9 +842,12 @@ bool CSDLMgr::CreateHiddenGameWindow( const char *pTitle, int width, int height 
 
 #if defined( DX_TO_GL_ABSTRACTION )
 	// Set up GL context...
+	if ( GetCommandLineRenderBackend() == RENDER_BACKEND_TOGL )
+	{
 	const int *attrib = m_pixelFormatAttribs;
 	for (int i = 0; i < m_pixelFormatAttribCount; i++, attrib += 2)
 		SDL_GL_SetAttribute((SDL_GLattr) attrib[0], attrib[1]);
+	}
 #endif
 
 	// no window yet? Create one now!
@@ -838,7 +857,10 @@ bool CSDLMgr::CreateHiddenGameWindow( const char *pTitle, int width, int height 
 	int y = SDL_WINDOWPOS_CENTERED;
 	int flags = SDL_WINDOW_HIDDEN;
 #if defined( DX_TO_GL_ABSTRACTION )
-	flags |= SDL_WINDOW_OPENGL;
+	if ( GetCommandLineRenderBackend() == RENDER_BACKEND_TOGL )
+		flags |= SDL_WINDOW_OPENGL;
+	else if ( GetCommandLineRenderBackend() == RENDER_BACKEND_VULKAN )
+		flags |= SDL_WINDOW_VULKAN;
 #endif
 	m_Window = SDL_CreateWindow( pTitle, x, y, width, height, flags );
 
@@ -854,13 +876,8 @@ bool CSDLMgr::CreateHiddenGameWindow( const char *pTitle, int width, int height 
 	//- enforce minimum system requirements for multiplayer branch (CSS / DOD / TF2) : no GMA950, X3100, or NV G7x.
 	if (!CommandLine()->FindParm("-glmnosystemcheck"))	// escape hatch
 	{
-		if ( rendererInfo.m_osComboVersion < 0x0A0607 )
-		{
-			Error( "This game requires OS X version 10.6.7 or higher" );
-			exit(1);
-		}
 		// forbidden chipsets
-		if ( rendererInfo.m_atiR5xx || rendererInfo.m_intel95x || rendererInfo.m_intel3100 || rendererInfo.m_nvG7x )
+		if ( rendererInfo.m_intel95x || rendererInfo.m_intel3100 || rendererInfo.m_nvG7x )
 		{
 			Error( "This game does not support this type of graphics processor" );
 			exit(1);
@@ -869,6 +886,8 @@ bool CSDLMgr::CreateHiddenGameWindow( const char *pTitle, int width, int height 
 #endif
 
 #if defined( DX_TO_GL_ABSTRACTION )
+	if ( GetCommandLineRenderBackend() == RENDER_BACKEND_TOGL )
+	{
 	m_GLContext = SDL_GL_CreateContext(m_Window);
 	if (m_GLContext == NULL)
 		Error( "Failed to create GL context: %s", SDL_GetError() );
@@ -891,11 +910,14 @@ bool CSDLMgr::CreateHiddenGameWindow( const char *pTitle, int width, int height 
 	static CDynamicFunctionOpenGL< true, const GLubyte *( APIENTRY *)(GLenum name), const GLubyte * > glGetString("glGetString");
 	static CDynamicFunctionOpenGL< true, GLvoid ( APIENTRY *)(GLenum pname, GLint *params), GLvoid > glGetIntegerv("glGetIntegerv");
 
-#ifdef DBGFLAG_ASSERT
 	const char *pszString = ( const char * )glGetString(GL_VENDOR);
 	pszString = ( const char * )glGetString(GL_RENDERER);
 	pszString = ( const char * )glGetString(GL_VERSION);
 	pszString = ( const char * )glGetString(GL_EXTENSIONS);
+	GLint nCurrentProfile = 0;
+	glGetIntegerv( GL_CONTEXT_PROFILE_MASK, &nCurrentProfile );
+	if ( !( nCurrentProfile & GL_CONTEXT_COMPATIBILITY_PROFILE_BIT ) )
+		Warning( "SDL failed to create GL compatibility profile (whichProfile=%x!\n", nCurrentProfile );
 
 	// If we specified -gl_debug, make sure the extension string is present now.
 	if ( CommandLine()->FindParm( "-gl_debug" ) )
@@ -904,7 +926,6 @@ bool CSDLMgr::CreateHiddenGameWindow( const char *pTitle, int width, int height 
 		Assert( V_strstr(pszString, "GL_ARB_debug_output") );
 #endif
 	}
-#endif // DBGFLAG_ASSERT
 
 	gGL = GetOpenGLEntryPoints(VoidFnPtrLookup_GlMgr);
 
@@ -945,6 +966,7 @@ bool CSDLMgr::CreateHiddenGameWindow( const char *pTitle, int width, int height 
 	SDL_GL_SwapWindow(m_Window);
 	gGL->glClear(GL_COLOR_BUFFER_BIT);
 	SDL_GL_SwapWindow(m_Window);
+	}
 #endif // DX_TO_GL_ABSTRACTION
 
 	m_WindowWidth = width;
@@ -1148,6 +1170,53 @@ void CSDLMgr::SetMouseCursor( SDL_Cursor *hCursor )
 	}
 }
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+//-----------------------------------------------------------------------------
+// Window points -> backbuffer pixels, the inverse of the present blit, which
+// stretches the whole backbuffer (RenderedSize) over SDL_GetWindowSize. Cached
+// scales from the fullscreen switch go stale: macOS finishes fullscreen
+// asynchronously and below the notch the window is shorter than the display.
+//-----------------------------------------------------------------------------
+void CSDLMgr::UpdateMouseScaleFromWindow()
+{
+	int nWindowWide = 0, nWindowTall = 0;
+	SDL_GetWindowSize( m_Window, &nWindowWide, &nWindowTall );
+
+	int nRenderWide = m_renderedWidth, nRenderTall = m_rendererHeight;
+	if ( nRenderWide <= 0 || nRenderTall <= 0 )
+	{
+		nRenderWide = m_WindowWidth;
+		nRenderTall = m_WindowHeight;
+	}
+
+	if ( nWindowWide > 0 && nWindowTall > 0 && nRenderWide > 0 && nRenderTall > 0 )
+	{
+		m_flMouseXScale = ( float )nRenderWide / ( float )nWindowWide;
+		m_flMouseYScale = ( float )nRenderTall / ( float )nWindowTall;
+	}
+}
+
+void CSDLMgr::PrintScreenInfo()
+{
+	int nWindowWide = 0, nWindowTall = 0, nDrawWide = 0, nDrawTall = 0, nX = 0, nY = 0;
+	SDL_GetWindowSize( m_Window, &nWindowWide, &nWindowTall );
+	SDL_GL_GetDrawableSize( m_Window, &nDrawWide, &nDrawTall );
+	SDL_GetWindowPosition( m_Window, &nX, &nY );
+	int nDisplay = SDL_GetWindowDisplayIndex( m_Window );
+	SDL_Rect bounds = { 0, 0, 0, 0 }, usable = { 0, 0, 0, 0 };
+	SDL_GetDisplayBounds( nDisplay, &bounds );
+	SDL_GetDisplayUsableBounds( nDisplay, &usable );
+	Msg( "launcher: window %dx%d at %d,%d drawable %dx%d flags 0x%x fullscreen %d\n", nWindowWide, nWindowTall, nX, nY, nDrawWide, nDrawTall, ( unsigned )SDL_GetWindowFlags( m_Window ), m_bFullScreen ? 1 : 0 );
+	Msg( "launcher: display %d bounds %d,%d %dx%d usable %d,%d %dx%d\n", nDisplay, bounds.x, bounds.y, bounds.w, bounds.h, usable.x, usable.y, usable.w, usable.h );
+	Msg( "launcher: SizeWindow %dx%d rendered %dx%d mouse scale %.4f %.4f\n", m_WindowWidth, m_WindowHeight, m_renderedWidth, m_rendererHeight, m_flMouseXScale, m_flMouseYScale );
+}
+
+CON_COMMAND( mac_launcherinfo, "Print the launcher's window, display and mouse scaling state." )
+{
+	static_cast< CSDLMgr * >( g_pLauncherMgr )->PrintScreenInfo();
+}
+#endif
+
 void CSDLMgr::OnFrameRendered()
 {
 	SDLAPP_FUNC;
@@ -1165,8 +1234,8 @@ void CSDLMgr::OnFrameRendered()
 
 		ConVarRef rawinput( "m_rawinput" );
 
-#if defined( OSX ) || defined( ANDROID )
-		// We default raw input to on on Mac/Android and set it one time for all users since
+#if defined( ANDROID )
+		// We default raw input to on on Android and set it one time for all users since
 		// it didn't used to be the default.
 		if ( !rawinput_set_one_time.GetBool() )
 		{
@@ -1175,6 +1244,13 @@ void CSDLMgr::OnFrameRendered()
 		}
 #endif
 		m_bRawInput = !m_bCursorVisible && rawinput.IsValid() && rawinput.GetBool();
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+		// Without relative mode the OS cursor keeps moving and is only hidden by the window's
+		// cursor rect, so it shows whenever it slips outside the window or over the menu bar
+		// or Dock before it is warped back. Relative mode freezes and hides it; the game reads
+		// the same motion deltas either way.
+		m_bRawInput = !m_bCursorVisible;
+#endif
 
 		SDL_bool bWindowGrab = !m_bCursorVisible ? SDL_TRUE : SDL_FALSE;
 		SDL_bool bRelativeMouseMode = bWindowGrab;
@@ -1187,15 +1263,27 @@ void CSDLMgr::OnFrameRendered()
 			bRelativeMouseMode = SDL_FALSE;
 		}
 
-		SDL_SetWindowGrab( m_Window, bWindowGrab );
-		SDL_SetRelativeMouseMode( bRelativeMouseMode );
-
-		SDL_ShowCursor( m_bCursorVisible ? 1 : 0 );
-
-		// force non-fullscreen windows to the foreground if grabbed, so you can't get your mouse locked to something in the background.
-		if ( bWindowGrab && !m_bFullScreen )
+		// HideHardwareCursor calls SetMouseVisible(false) whenever vgui sets a cursor, which
+		// happens every frame in game. Each of these SDL calls is a window server round trip
+		// on macOS and the raise reorders the window, so redoing them every frame blocks the
+		// main thread (and the sound mixing on it) behind the window server. Apply them when
+		// the state, the focus or the fullscreen mode changes.
+		const int nMouseState = ( bWindowGrab ? 1 : 0 ) | ( bRelativeMouseMode ? 2 : 0 ) | ( m_bCursorVisible ? 4 : 0 ) |
+		                        ( m_bHasFocus ? 8 : 0 ) | ( m_bFullScreen ? 16 : 0 );
+		if ( nMouseState != m_nAppliedMouseState )
 		{
-			SDL_RaiseWindow( m_Window );
+			m_nAppliedMouseState = nMouseState;
+
+			SDL_SetWindowGrab( m_Window, bWindowGrab );
+			SDL_SetRelativeMouseMode( bRelativeMouseMode );
+
+			SDL_ShowCursor( m_bCursorVisible ? 1 : 0 );
+
+			// force non-fullscreen windows to the foreground if grabbed, so you can't get your mouse locked to something in the background.
+			if ( bWindowGrab && !m_bFullScreen )
+			{
+				SDL_RaiseWindow( m_Window );
+			}
 		}
 
 		m_bSetMouseVisibleCalled = false;
@@ -1448,6 +1536,10 @@ void CSDLMgr::ShowPixels( CShowPixelsParams *params )
 				swapInterval = -swapInterval;
 			}
 			SDL_GL_SetSwapInterval(swapInterval);
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+			// SDL's vsync stays on the display the GL context was created on; DisplaySync paces on the window's display.
+			SDL_GL_SetSwapInterval( 0 );
+#endif
 		}
 
 		m_lastKnownSwapInterval = swapInterval;
@@ -1647,6 +1739,12 @@ void CSDLMgr::ShowPixels( CShowPixelsParams *params )
 	m_bMangoHudDrew = MangoHud_MaybeRender( m_Window );
 #endif
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	if ( m_lastKnownSwapInterval > 0 )
+	{
+		DisplaySync_WaitForVBlank( m_Window, m_lastKnownSwapInterval );
+	}
+#endif
 	SDL_GL_SwapWindow( m_Window );
 
 	m_flPrevGLSwapWindowTime = tm.GetDurationInProgress().GetMillisecondsF();
@@ -1745,6 +1843,20 @@ void CSDLMgr::SetWindowFullScreen( bool bFullScreen, int nWidth, int nHeight )
 
 		m_bFullScreen = bFullScreen;
 	}
+
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	if ( bFullScreen )
+	{
+		int winW = 0, winH = 0;
+		SDL_GetWindowSize( m_Window, &winW, &winH );
+		if ( winW > 0 && winH > 0 )
+		{
+			m_flMouseXScale = ( float )nWidth / ( float )winW;
+			m_flMouseYScale = ( float )nHeight / ( float )winH;
+		}
+	}
+#endif
+
 }
 
 
@@ -1781,8 +1893,11 @@ void CSDLMgr::SizeWindow( int width, int tall )
 	SDL_SetWindowSize( m_Window, width, tall );
 
 #if defined( DX_TO_GL_ABSTRACTION )
+	if ( IsOpenGL() )
+	{
 	gGL->glViewport(0, 0, (GLsizei) width, (GLsizei) tall);
 	gGL->glScissor( 0,0, (GLsizei) width, (GLsizei) tall );
+	}
 #endif
 
 	// If the Window hasn't been shown yet, show it now.
@@ -1807,16 +1922,6 @@ void CSDLMgr::handleKeyInput( const SDL_Event &event )
 
 	Assert( ( event.type == SDL_KEYDOWN ) || ( event.type == SDL_KEYUP ) );
 
-#ifdef OSX
-	if ( event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_TAB &&
-	     SDL_GetModState()&KMOD_GUI && CommandLine()->FindParm( "-exclusivefs" ) )
-	{
-		// If we're in exclusive fullscreen mode, and they command-tab, handle
-		// that by forcing minimization of the window.
-		SDL_MinimizeWindow( m_Window );
-	}
-#endif
-
 	const bool bPressed = ( event.type == SDL_KEYDOWN );
 
 	// !!! FIXME: we should be getting text input from a different event...
@@ -1825,35 +1930,6 @@ void CSDLMgr::handleKeyInput( const SDL_Event &event )
 	theEvent.m_VirtualKeyCode = event.key.keysym.scancode;
 	theEvent.m_UnicodeKey = 0;
 	theEvent.m_UnicodeKeyUnmodified = 0;
-
-	// Testing for non-qwerty keyboards: work out the key name and use this to
-	// calculate the scancode.
-	if ( CommandLine()->FindParm( "-nonqwerty" ) )
-	{
-		const char* keyname = SDL_GetKeyName( event.key.keysym.sym );
-		if ( keyname != NULL && strlen( keyname ) == 1) {
-			const char c = *keyname;
-			if ( c >= 'A' && c <= 'Z' )
-			{
-				theEvent.m_VirtualKeyCode = SDL_SCANCODE_A + ( c - 'A' );
-			}
-			else
-			{
-				switch( c )
-				{
-					case '=': theEvent.m_VirtualKeyCode = SDL_SCANCODE_EQUALS; break;
-					case '-': theEvent.m_VirtualKeyCode = SDL_SCANCODE_MINUS; break;
-					case '[': theEvent.m_VirtualKeyCode = SDL_SCANCODE_LEFTBRACKET; break;
-					case ']': theEvent.m_VirtualKeyCode = SDL_SCANCODE_RIGHTBRACKET; break;
-					case ';': theEvent.m_VirtualKeyCode = SDL_SCANCODE_SEMICOLON; break;
-					case '\'': theEvent.m_VirtualKeyCode = SDL_SCANCODE_APOSTROPHE; break;
-					case ',': theEvent.m_VirtualKeyCode = SDL_SCANCODE_COMMA; break;
-					case '.': theEvent.m_VirtualKeyCode = SDL_SCANCODE_PERIOD; break;
-					case '/': theEvent.m_VirtualKeyCode = SDL_SCANCODE_SLASH; break;
-				}
-			}
-		}
-	}
 
 	// key modifiers aren't necessarily reliable in all the cases we'd want, so track it ourselves.
 	const uint32_t ModCAPSLOCK = (1 << 0);
@@ -2002,6 +2078,9 @@ void CSDLMgr::PumpWindowsMessageLoop()
 					m_bExpectSyntheticMouseMotion = true;
 				}
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+				UpdateMouseScaleFromWindow();
+#endif
 				CCocoaEvent theEvent;
 				theEvent.m_EventType = CocoaEvent_MouseMove;
 				theEvent.m_MousePos[0] = event.motion.x * m_flMouseXScale;
@@ -2078,6 +2157,9 @@ void CSDLMgr::PumpWindowsMessageLoop()
 					}
 				}
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+				UpdateMouseScaleFromWindow();
+#endif
 				CCocoaEvent theEvent;
 				theEvent.m_EventType = (bPressed) ? CocoaEvent_MouseButtonDown : CocoaEvent_MouseButtonUp;
 				theEvent.m_MousePos[0] = event.button.x * m_flMouseXScale;
@@ -2120,7 +2202,9 @@ void CSDLMgr::PumpWindowsMessageLoop()
 					}
 					case SDL_WINDOWEVENT_FOCUS_GAINED:
 					{
+#ifdef ANDROID
 						m_bResetVsync = true; m_nFramesToSkip = 3;
+#endif
 						m_bHasFocus = true;
 						SDL_ShowCursor( m_bCursorVisible ? 1 : 0 );
 						CCocoaEvent theEvent;
@@ -2151,6 +2235,14 @@ void CSDLMgr::PumpWindowsMessageLoop()
 						}
 						break;
 					}
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+					case SDL_WINDOWEVENT_SIZE_CHANGED:
+					case SDL_WINDOWEVENT_RESIZED:
+					{
+						UpdateMouseScaleFromWindow();
+						break;
+					}
+#endif
 				}
 				break;
 
@@ -2434,6 +2526,9 @@ void GLMDisplayMode::Dump( int which )
 			   which, m_info.m_modePixelWidth, m_info.m_modePixelHeight, m_info.m_modeRefreshHz ));
 }
 
+#if !defined( OSX ) || defined( TOGL_OSX )
+#include "glmdisplaydb_linuxwin.inl"
+#endif
 GLMDisplayDB *CSDLMgr::GetDisplayDB( void )
 {
 	SDLAPP_FUNC;
@@ -2448,7 +2543,7 @@ GLMDisplayDB *CSDLMgr::GetDisplayDB( void )
 			GLMRendererInfoFields	info;
 			m_displayDB->GetRendererInfo( 0, &info );
 
-			// m_leopard = (info.m_osComboVersion < 0x000A0600);
+			m_leopard = (info.m_osComboVersion < 0x000A0600);
 
 			m_force_vsync = info.m_badDriver1064NV;		// just force it if it's the bum NV driver
 		}
@@ -2457,9 +2552,6 @@ GLMDisplayDB *CSDLMgr::GetDisplayDB( void )
 	return m_displayDB;
 }
 
-#ifndef OSX
-#include "glmdisplaydb_linuxwin.inl"
-#endif
 
 
 #endif // DX_TO_GL_ABSTRACTION

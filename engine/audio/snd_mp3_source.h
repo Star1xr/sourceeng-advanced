@@ -31,17 +31,19 @@ public:
 	
 	virtual int					GetType( void );
 	virtual void				GetCacheData( CAudioSourceCachedInfo *info );
+	bool						GetStartupData( void *dest, int destsize, int &bytescopied );
 
 	// Provide samples for the mixer. You can point pData at your own data, or if you prefer to copy the data,
 	// you can copy it into copyBuf and set pData to copyBuf.
 	virtual int					GetOutputData( void **pData, int samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] ) = 0;
 
-	virtual int					SampleRate( void );
+	virtual int					SampleRate( void ) { return m_sampleRate; }
 
 	// Returns true if the source is a voice source.
 	// This affects the voice_overdrive behavior (all sounds get quieter when
 	// someone is speaking).
-	virtual bool				IsVoiceSource() { return false; }
+	virtual bool				IsVoiceSource() { return m_bIsVoiceSource; }
+	virtual bool				IsCommentarySource() { return m_bIsCommentary; }
 	virtual int					SampleSize( void ) { return 1; }
 
 	// Total number of samples in this source.  NOTE: Some sources are infinite (mic input), they should return
@@ -83,7 +85,6 @@ public:
 	virtual int					SampleToStreamPosition( int samplePosition ) { return 0; }
 	virtual int					StreamToSamplePosition( int streamPosition ) { return 0; }
 
-	virtual void				SetSentence( CSentence *pSentence );
 
 protected:
 
@@ -116,7 +117,8 @@ protected:
 	int				m_refCount;
 	bool			m_bIsPlayOnce : 1;
 	bool			m_bIsSentenceWord : 1;
-	bool			m_bCheckedForPendingSentence;
+	bool			m_bIsVoiceSource : 1;
+	bool			m_bIsCommentary : 1;
 };
 
 //-----------------------------------------------------------------------------
@@ -165,7 +167,6 @@ public:
 	// NOTE: "samples" are bytes for MP3
 	int						GetOutputData( void **pData, int samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] ) OVERRIDE;
 	CAudioMixer				*CreateMixer( int initialStreamPosition = 0 ) OVERRIDE;
-	CSentence				*GetSentence( void ) OVERRIDE;
 
 	void					Prefetch() OVERRIDE {}
 
@@ -176,7 +177,6 @@ protected:
 private:
 	CAudioSourceMP3Cache( const CAudioSourceMP3Cache & );
 
-	unsigned int	m_bNoSentence : 1;
 };
 
 bool Audio_IsMP3( const char *pName );

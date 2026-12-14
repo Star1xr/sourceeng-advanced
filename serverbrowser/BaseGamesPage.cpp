@@ -21,12 +21,12 @@ using namespace vgui;
 #define UNIVERSE_CUSTOMGAMES		1
 #define QUICKLIST_FILTER_MIN_PING	0
 
-#define MAX_MAP_NAME	128
+#define MAX_MAP_NAME	32
 const char *COM_GetModDirectory();
 
 #undef wcscat
 
-ConVar sb_mod_suggested_maxplayers( "sb_mod_suggested_maxplayers", "0", FCVAR_HIDDEN );
+ConVar sb_mod_suggested_maxplayers( "sb_mod_suggested_maxplayers", "0", 0 );
 ConVar sb_filter_incompatible_versions( "sb_filter_incompatible_versions",
 	#ifdef STAGING_ONLY
 		"0",
@@ -46,13 +46,13 @@ bool GameSupportsReplay()
 #endif
 
 //--------------------------------------------------------------------------------------------------------
-bool IsReplayServer( newgameserver_t &server )
+bool IsReplayServer( gameserveritem_t &server )
 {
 	bool bReplay = false;
 
 	if ( GameSupportsReplay() )
 	{
-		if ( server.m_szGameTags[0] )
+		if ( server.m_szGameTags && server.m_szGameTags[0] )
 		{
 			CUtlVector<char*> TagList;
 			V_SplitString( server.m_szGameTags, ",", TagList );
@@ -143,8 +143,6 @@ CBaseGamesPage::CBaseGamesPage( vgui::Panel *parent, const char *name, EPageType
 	SetDefLessFunc( m_mapServerIP );
 	SetDefLessFunc( m_mapGamesFilterItem );
 
-	// Not always loaded
-	m_pWorkshopFilter = NULL;
 
 	bool bRunningTF2 = GameSupportsReplay();
 
@@ -156,11 +154,11 @@ CBaseGamesPage::CBaseGamesPage( vgui::Panel *parent, const char *name, EPageType
 	m_pConnect = new Button(this, "ConnectButton", "#ServerBrowser_Connect");
 	m_pConnect->SetEnabled(false);
 	m_pRefreshAll = new Button(this, "RefreshButton", "#ServerBrowser_Refresh");
+	m_pRefreshQuick = new Button(this, "RefreshQuickButton", "#ServerBrowser_RefreshQuick");
 	m_pAddServer = new Button(this, "AddServerButton", "#ServerBrowser_AddServer");
 	m_pAddCurrentServer = new Button(this, "AddCurrentServerButton", "#ServerBrowser_AddCurrentServer");
 	m_pGameList = new CGameListPanel(this, "gamelist");
 	m_pGameList->SetAllowUserModificationOfColumns(true);
-	m_pRefreshQuick = new Button(this, "RefreshQuickButton", "#ServerBrowser_RefreshQuick");
 
 	m_pQuickList = new PanelListPanel(this, "quicklist");
 	m_pQuickList->SetFirstColumnWidth( 0 );
@@ -191,14 +189,14 @@ CBaseGamesPage::CBaseGamesPage( vgui::Panel *parent, const char *name, EPageType
 		300,	// maxwidth
 		0		// flags
 		);
-	m_pGameList->AddColumnHeader( k_nColumn_Players, "Players", "#ServerBrowser_Players", 80, ListPanel::COLUMN_FIXEDSIZE);
-	m_pGameList->AddColumnHeader( k_nColumn_Bots, "Bots", "#ServerBrowser_Bots", 60, ListPanel::COLUMN_FIXEDSIZE);
+	m_pGameList->AddColumnHeader( k_nColumn_Players, "Players", "#ServerBrowser_Players", 55, ListPanel::COLUMN_FIXEDSIZE);
+	m_pGameList->AddColumnHeader( k_nColumn_Bots, "Bots", "#ServerBrowser_Bots", 40, ListPanel::COLUMN_FIXEDSIZE);
 	m_pGameList->AddColumnHeader( k_nColumn_Map, "Map", "#ServerBrowser_Map", 90, 
 		90,		// minwidth
 		300,	// maxwidth
 		0		// flags
 		);
-	m_pGameList->AddColumnHeader( k_nColumn_Ping, "Ping", "#ServerBrowser_Latency", 55, ListPanel::COLUMN_RESIZEWITHWINDOW);
+	m_pGameList->AddColumnHeader( k_nColumn_Ping, "Ping", "#ServerBrowser_Latency", 55, ListPanel::COLUMN_FIXEDSIZE);
 
 	m_pGameList->SetColumnHeaderTooltip( k_nColumn_Password, "#ServerBrowser_PasswordColumn_Tooltip");
 	m_pGameList->SetColumnHeaderTooltip( k_nColumn_Bots, "#ServerBrowser_BotColumn_Tooltip");
@@ -248,7 +246,7 @@ CBaseGamesPage::~CBaseGamesPage()
 {
 	if ( m_hRequest )
 	{
-		steamapicontext->SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
+		SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
 		m_hRequest = NULL;
 	}
 }
@@ -280,10 +278,12 @@ void CBaseGamesPage::PerformLayout()
 
 	if (SupportsItem(IGameList::GETNEWLIST))
 	{
+		m_pRefreshQuick->SetVisible(true);
 		m_pRefreshAll->SetText("#ServerBrowser_RefreshAll");
 	}
 	else
 	{
+		m_pRefreshQuick->SetVisible(false);
 		m_pRefreshAll->SetText("#ServerBrowser_Refresh");
 	}
 
@@ -311,8 +311,25 @@ void CBaseGamesPage::PerformLayout()
 		m_pRefreshAll->SetText( "#ServerBrowser_StopRefreshingList" );
 	}
 
-	m_pRefreshQuick->SetVisible( false );
-	m_pFilter->SetVisible(false);
+	if (m_pGameList->GetItemCount() > 0)
+	{
+		m_pRefreshQuick->SetEnabled(true);
+	}
+	else
+	{
+		m_pRefreshQuick->SetEnabled(false);
+	}
+
+	if ( !SteamMatchmakingServers() || !SteamMatchmaking() )
+	{
+		m_pAddCurrentServer->SetVisible( false );
+		m_pRefreshQuick->SetEnabled( false );
+		m_pAddServer->SetEnabled( false );
+		m_pConnect->SetEnabled( false );
+		m_pRefreshAll->SetEnabled( false );
+		m_pAddToFavoritesButton->SetEnabled( false );
+		m_pGameList->SetEmptyListText( "#ServerBrowser_SteamRunning" );
+	}
 
 	Repaint();
 }
@@ -359,6 +376,20 @@ struct serverqualitysort_t
 
 int ServerQualitySort( const serverqualitysort_t *pSQ1, const serverqualitysort_t *pSQ2 )
 {
+	int iMaxP = sb_mod_suggested_maxplayers.GetInt();
+	if ( iMaxP && pSQ1->iMaxPlayerCount != pSQ2->iMaxPlayerCount )
+	{
+		if ( pSQ1->iMaxPlayerCount > iMaxP )
+			return 1;
+		if ( pSQ2->iMaxPlayerCount > iMaxP )
+			return -1;
+	}
+
+	if ( pSQ1->iPing <= 100 && pSQ2->iPing <= 100 && pSQ1->iPlayerCount != pSQ2->iPlayerCount  )
+	{
+		return pSQ2->iPlayerCount - pSQ1->iPlayerCount;
+	}
+
 	return pSQ1->iPing - pSQ2->iPing;
 }
 
@@ -367,25 +398,96 @@ int ServerQualitySort( const serverqualitysort_t *pSQ1, const serverqualitysort_
 //-----------------------------------------------------------------------------
 void CBaseGamesPage::SelectQuickListServers( void )
 {
+	int iIndex = m_pQuickList->FirstItem();
+	
+	while ( iIndex != m_pQuickList->InvalidItemID() )
+	{
+		CQuickListPanel *pQuickListPanel = dynamic_cast< CQuickListPanel *> ( m_pQuickList->GetItemPanel( iIndex ) );
+		
+		if ( pQuickListPanel )
+		{
+			CUtlVector< serverqualitysort_t > vecServerQuality;
+
+			int iElement = m_quicklistserverlist.Find( pQuickListPanel->GetName() );
+
+			if ( iElement != m_quicklistserverlist.InvalidIndex() )
+			{
+				CQuickListMapServerList *vecMapServers = &m_quicklistserverlist[iElement];
+
+				if ( vecMapServers )
+				{
+					for ( int i =0; i < vecMapServers->Count(); i++ )
+					{
+						int iListID = vecMapServers->Element( i );
+
+						serverqualitysort_t serverquality;
+
+						serverquality.iIndex = iListID;
+
+						KeyValues *kv = NULL;
+						if ( m_pGameList->IsValidItemID( iListID ) )
+						{
+							kv = m_pGameList->GetItem( iListID );
 }
 
-int ServerPingSortFunc( const serverping_t *p1,  const serverping_t *p2 )
+						if ( kv )
 {
-	return p1->m_nPing - p2->m_nPing;
+							serverquality.iPing = kv->GetInt( "ping", 0 );
+							serverquality.iPlayerCount = kv->GetInt( "PlayerCount", 0 );
+							serverquality.iMaxPlayerCount = kv->GetInt( "MaxPlayerCount", 0 );
+						}
+
+						vecServerQuality.AddToTail( serverquality );
+					}
+
+					vecServerQuality.Sort( ServerQualitySort );
+
+					serverqualitysort_t bestserver = vecServerQuality.Head();
+
+					if ( m_pGameList->IsValidItemID( bestserver.iIndex ) )
+					{
+						pQuickListPanel->SetServerInfo( m_pGameList->GetItem( bestserver.iIndex ), bestserver.iIndex, vecServerQuality.Count() );
+					}
+				}
+			}
+		}
+
+		iIndex = m_pQuickList->NextItem( iIndex );
+	}
+
+	//Force the connect button to recalculate its state.
+	OnItemSelected();
+}
+
+int ServerMapnameSortFunc( const servermaps_t *p1,  const servermaps_t *p2 )
+{
+	//If they're both on disc OR both missing then sort them alphabetically
+	if ( (p1->bOnDisk && p2->bOnDisk) || (!p1->bOnDisk && !p2->bOnDisk ) )
+		return Q_strcmp( p1->pFriendlyName, p2->pFriendlyName );
+
+	//Otherwise maps you have show up first
+	return p2->bOnDisk - p1->bOnDisk;
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: prepares all the QuickListPanel map panels...
 //-----------------------------------------------------------------------------
-void CBaseGamesPage::PrepareQuickListMap( newgameserver_t *server, int iListID )
+void CBaseGamesPage::PrepareQuickListMap( const char *pMapName, int iListID )
 {
 	char szMapName[ 512 ];
-	Q_snprintf( szMapName, sizeof( szMapName ), "%s", server->m_szMap );
+	Q_snprintf( szMapName, sizeof( szMapName ), "%s",  pMapName );
 
 	Q_strlower( szMapName );
 
 	char path[ 512 ];
 	Q_snprintf( path, sizeof( path ), "maps/%s.bsp", szMapName );
+	
+	int iIndex = m_quicklistserverlist.Find( szMapName );
+
+	if ( m_quicklistserverlist.IsValidIndex( iIndex ) == false )
+	{
+		CQuickListMapServerList vecMapServers;
+		iIndex = m_quicklistserverlist.Insert( szMapName, vecMapServers );
 
 	char szFriendlyName[MAX_MAP_NAME];
 	const char *pszFriendlyGameTypeName = ServerBrowser().GetMapFriendlyNameAndGameType( szMapName, szFriendlyName, sizeof(szFriendlyName) );
@@ -393,34 +495,33 @@ void CBaseGamesPage::PrepareQuickListMap( newgameserver_t *server, int iListID )
 	//Add the map to our list of panels.
 	if ( m_pQuickList )
 	{
-		serverping_t serverping;
-		const char *pFriendlyName = CloneString( szFriendlyName );
-		const char *pOriginalName = CloneString( szMapName );
+			servermaps_t servermap;
+
+			servermap.pFriendlyName = CloneString( szFriendlyName );
+			servermap.pOriginalName = CloneString( szMapName );
 
 		char path[ 512 ];
 		Q_snprintf( path, sizeof( path ), "maps/%s.bsp", szMapName );
+
+			servermap.bOnDisk = g_pFullFileSystem->FileExists( path, "MOD" );
 
 		CQuickListPanel *pQuickListPanel = new CQuickListPanel( m_pQuickList, "QuickListPanel");
 
 		if ( pQuickListPanel )
 		{
 			pQuickListPanel->InvalidateLayout();
-			pQuickListPanel->SetName( pOriginalName );
-			pQuickListPanel->SetMapName( pFriendlyName );
-			pQuickListPanel->SetImage( pOriginalName );
+				pQuickListPanel->SetName( servermap.pOriginalName );
+				pQuickListPanel->SetMapName( servermap.pFriendlyName );
+				pQuickListPanel->SetImage( servermap.pOriginalName );
 			pQuickListPanel->SetGameType( pszFriendlyGameTypeName );
 			pQuickListPanel->SetVisible( true );
 			pQuickListPanel->SetRefreshing();
-			pQuickListPanel->SetServerInfo( m_pGameList->GetItem( iListID ), iListID, 1 );
 
-			serverping.iPanelIndex = m_pQuickList->AddItem( NULL, pQuickListPanel );
-
-			serverping.m_nPing = server->m_nPing;
-
-			m_vecServersFound.AddToTail( serverping );
-			m_vecServersFound.Sort( ServerPingSortFunc );
+				servermap.iPanelIndex = m_pQuickList->AddItem( NULL,  pQuickListPanel );
 		}
 
+			m_vecMapNamesFound.AddToTail( servermap );
+			m_vecMapNamesFound.Sort( ServerMapnameSortFunc );
 	}
 
 	//Now make sure that list is sorted.
@@ -430,9 +531,23 @@ void CBaseGamesPage::PrepareQuickListMap( newgameserver_t *server, int iListID )
 	{
 		pPanelSort->RemoveAll();
 
-		for ( int i = 0; i < m_vecServersFound.Count(); i++ )
+			for ( int i = 0; i < m_vecMapNamesFound.Count(); i++ )
 		{
-			pPanelSort->AddToTail( m_vecServersFound[i].iPanelIndex );
+				pPanelSort->AddToTail( m_vecMapNamesFound[i].iPanelIndex );
+			}
+		}
+	}
+
+	if ( iIndex != m_quicklistserverlist.InvalidIndex() )
+	{
+		CQuickListMapServerList *vecMapServers = &m_quicklistserverlist[iIndex];
+
+		if ( vecMapServers )
+		{
+			if ( vecMapServers->Find( iListID ) == vecMapServers->InvalidIndex() )
+			{
+				 vecMapServers->AddToTail( iListID );
+			}
 		}
 	}
 }
@@ -440,10 +555,21 @@ void CBaseGamesPage::PrepareQuickListMap( newgameserver_t *server, int iListID )
 //-----------------------------------------------------------------------------
 // Purpose: gets information about specified server
 //-----------------------------------------------------------------------------
-newgameserver_t *CBaseGamesPage::GetServer( unsigned int serverID )
+gameserveritem_t *CBaseGamesPage::GetServer( unsigned int serverID )
 {
-	if( serverID >= m_serversInfo.Count() ) return NULL;
-	return &m_serversInfo[serverID];
+	if ( !SteamMatchmakingServers() )
+		return NULL;
+
+	// No point checking for >= 0 when serverID is unsigned.
+	//if ( serverID >= 0 )
+	{
+		return SteamMatchmakingServers()->GetServerDetails( m_hRequest, serverID );
+	}
+	//else
+	//{
+	//	Assert( !"Unable to return a useful entry" );
+	//	return NULL; // bugbug Alfred: temp Favorites/History objects won't return a good value here...
+	//}
 }
 
 //-----------------------------------------------------------------------------
@@ -457,18 +583,6 @@ bool CBaseGamesPage::TagsExclude( void )
 	return m_pTagsIncludeFilter->GetActiveItem();
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: What mode the workshop selection is in for pages that use it
-//-----------------------------------------------------------------------------
-CBaseGamesPage::eWorkshopMode CBaseGamesPage::WorkshopMode()
-{
-	if ( !m_pWorkshopFilter || !ServerBrowser().IsWorkshopEnabled() )
-	{
-		return eWorkshop_None;
-	}
-
-	return (eWorkshopMode)m_pWorkshopFilter->GetActiveItem();
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -527,14 +641,6 @@ void CBaseGamesPage::CreateFilters()
 	m_pTagsIncludeFilter->AddItem("#ServerBrowser_TagsDoNotInclude", NULL);
 	m_pTagsIncludeFilter->SetVisible( false );
 
-	if ( ServerBrowser().IsWorkshopEnabled() )
-	{
-		m_pWorkshopFilter = new ComboBox(this, "WorkshopFilter", 3, false);
-		m_pWorkshopFilter->AddItem("#ServerBrowser_All", NULL);
-		m_pWorkshopFilter->AddItem("#ServerBrowser_WorkshopFilterWorkshopOnly", NULL);
-		m_pWorkshopFilter->AddItem("#ServerBrowser_WorkshopFilterSubscribed", NULL);
-		m_pWorkshopFilter->SetVisible( false );
-	}
 
 	m_pNoEmptyServersFilterCheck = new CheckButton(this, "ServerEmptyFilterCheck", "");
 	m_pNoFullServersFilterCheck = new CheckButton(this, "ServerFullFilterCheck", "");
@@ -552,8 +658,8 @@ void CBaseGamesPage::CreateFilters()
 		int iItemID = m_pGameFilter->AddItem(ModList().GetModName(i), pkv);
 		m_mapGamesFilterItem.Insert( ModList().GetAppID(i).ToUint64(), iItemID );
 	}
-
 	pkv->deleteThis();
+
 }
 
 
@@ -582,7 +688,7 @@ void CBaseGamesPage::LoadFilterSettings()
 	m_bFilterNoEmptyServers = filter->GetInt("NoEmpty");
 	m_bFilterNoPasswordedServers = filter->GetInt("NoPassword");
 	m_bFilterReplayServers = filter->GetInt("Replay");
-	m_pQuickListCheckButton->SetSelected( filter->GetInt( "QuickList", IsAndroid() ) );
+	m_pQuickListCheckButton->SetSelected( filter->GetInt( "QuickList", 0 ) );
 
 	int secureFilter = filter->GetInt("Secure");
 	m_pSecureFilter->ActivateItem(secureFilter);
@@ -590,11 +696,6 @@ void CBaseGamesPage::LoadFilterSettings()
 	int tagsinclude = filter->GetInt("tagsinclude");
 	m_pTagsIncludeFilter->ActivateItem( tagsinclude );
 
-	if ( m_pWorkshopFilter )
-	{
-		int workshopFilter = filter->GetInt("workshopfilter");
-		m_pWorkshopFilter->ActivateItem( workshopFilter );
-	}
 
 	// apply to the controls
 	UpdateGameFilter();
@@ -669,35 +770,35 @@ void CBaseGamesPage::UpdateGameFilter()
 // Purpose: Handles incoming server refresh data
 //			updates the server browser with the refreshed information from the server itself
 //-----------------------------------------------------------------------------
-/*void CBaseGamesPage::ServerResponded( gameserveritem_t &server )
+void CBaseGamesPage::ServerResponded( gameserveritem_t &server )
 {
 	int nIndex = -1; // start at -1 and work backwards to find the next free slot for this adhoc query
 	while ( m_mapServers.Find( nIndex ) != m_mapServers.InvalidIndex() )
 		nIndex--;
 	ServerResponded( nIndex, &server );
-}*/
+}
 
 
 //-----------------------------------------------------------------------------
 // Purpose: Callback for ISteamMatchmakingServerListResponse
 //-----------------------------------------------------------------------------
-/*void CBaseGamesPage::ServerResponded( HServerListRequest hReq, int iServer )
+void CBaseGamesPage::ServerResponded( HServerListRequest hReq, int iServer )
 {
-	gameserveritem_t *pServerItem = steamapicontext->SteamMatchmakingServers()->GetServerDetails( hReq, iServer );
+	gameserveritem_t *pServerItem = SteamMatchmakingServers()->GetServerDetails( hReq, iServer );
 	if ( !pServerItem )
 	{
 		Assert( !"Missing server response" );
 		return;
 	}
 
-	// FIXME(johns): This is a workaround for a steam bug, where it inproperly reads signed bytes out of the
-	//               message. Once the upstream fix makes it into our SteamSDK, this block can be removed.
-	pServerItem->m_nPlayers    = (uint8)(int8)pServerItem->m_nPlayers;
-	pServerItem->m_nBotPlayers = (uint8)(int8)pServerItem->m_nBotPlayers;
-	pServerItem->m_nMaxPlayers = (uint8)(int8)pServerItem->m_nMaxPlayers;
-
 	ServerResponded( iServer, pServerItem );
-}*/
+}
+
+
+
+
+
+
 
 
 //-----------------------------------------------------------------------------
@@ -707,7 +808,6 @@ void CBaseGamesPage::UpdateGameFilter()
 
 void CBaseGamesPage::ServerResponded( int iServer, gameserveritem_t *pServerItem )
 {
-#if 0
 	int iServerMap = m_mapServers.Find( iServer );
 	if ( iServerMap == m_mapServers.InvalidIndex() )
 	{
@@ -862,7 +962,6 @@ void CBaseGamesPage::ServerResponded( int iServer, gameserveritem_t *pServerItem
 	PrepareQuickListMap( pServerItem->m_szMap, pServer->m_iListID );
 	UpdateStatus();
 	m_iServerRefreshCount++;
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -877,13 +976,7 @@ void CBaseGamesPage::UpdateFilterAndQuickListVisibility()
 	
 	int wide, tall;
 	GetSize( wide, tall );
-
-	int w = 640; int h = 384;
-
-	w = IsProportional() ? vgui::scheme()->GetProportionalScaledValue(w) : w;
-	h = IsProportional() ? vgui::scheme()->GetProportionalScaledValue(h) : h;
-
-	SetSize( w, h );
+	SetSize( 624, 278 );
 
 	UpdateDerivedLayouts();		
 	UpdateGameFilter();
@@ -1022,15 +1115,16 @@ void CBaseGamesPage::OnTextChanged(Panel *panel, const char *text)
 //-----------------------------------------------------------------------------
 void CBaseGamesPage::ApplyGameFilters()
 {
-#if 0
-	if ( !steamapicontext->SteamMatchmakingServers() )
+	if ( !SteamMatchmakingServers() )
 		return;
+
+	m_iServersBlacklisted = 0;
 
 	// loop through all the servers checking filters
 	FOR_EACH_MAP_FAST( m_mapServers, i )
 	{
 		serverdisplay_t &server = m_mapServers[ i ];
-		gameserveritem_t *pServer = steamapicontext->SteamMatchmakingServers()->GetServerDetails( m_hRequest, server.m_iServerID );
+		gameserveritem_t *pServer = SteamMatchmakingServers()->GetServerDetails( m_hRequest, server.m_iServerID );
 		if ( !pServer ) 
 			continue;
 
@@ -1093,7 +1187,6 @@ void CBaseGamesPage::ApplyGameFilters()
 	m_pGameList->SortList();
 	InvalidateLayout();
 	Repaint();
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1103,10 +1196,14 @@ void CBaseGamesPage::UpdateStatus()
 {
 	if (m_pGameList->GetItemCount() > 1)
 	{
-		wchar_t msg[256];
+		wchar_t header[256];
+		wchar_t count[128];
+		wchar_t blacklistcount[128];
 
-		_snwprintf( msg, Q_ARRAYSIZE(msg), L"%S( %d )", g_pVGuiLocalize->Find( "#ServerBrowser_Servers"), m_pGameList->GetItemCount() );
-		m_pGameList->SetColumnHeaderText( k_nColumn_Name, msg);
+		_snwprintf( count, Q_ARRAYSIZE(count), L"%d", m_pGameList->GetItemCount() );
+		_snwprintf( blacklistcount, Q_ARRAYSIZE(blacklistcount), L"%d", m_iServersBlacklisted );
+		g_pVGuiLocalize->ConstructString( header, sizeof( header ), g_pVGuiLocalize->Find( "#ServerBrowser_ServersCountWithBlacklist"), 2, count, blacklistcount );
+		m_pGameList->SetColumnHeaderText( k_nColumn_Name, header);
 	}
 	else
 	{
@@ -1246,7 +1343,7 @@ void CBaseGamesPage::UpdateFilterSettings()
 		m_vecServerFilters.AddToTail( MatchMakingKeyValuePair_t( "secure", "1" ) );
 	}
 	int regCode = GetRegionCodeToFilter();
-	if ( ( regCode >= 0 ) && ( regCode < 255 ) )
+	if ( regCode > 0 )
 	{
 		char szRegCode[ 32 ];
 		Q_snprintf( szRegCode, sizeof(szRegCode), "%i", regCode );
@@ -1279,11 +1376,11 @@ void CBaseGamesPage::UpdateFilterSettings()
 	filter->SetInt("Secure", m_iSecureFilter);
 	filter->SetInt("QuickList", m_pQuickListCheckButton->IsSelected() );
 	filter->SetInt("tagsinclude", m_pTagsIncludeFilter->GetActiveItem() );
-	if ( m_pWorkshopFilter )
-	{
-		filter->SetInt("workshopfilter", m_pWorkshopFilter->GetActiveItem() );
-	}
 	filter->SetInt("Replay", m_bFilterReplayServers);
+
+	// servers with tags are filtered out
+	filter->SetString( "gametype", "notags" );
+	m_vecServerFilters.AddToTail( MatchMakingKeyValuePair_t( "gametype", "notags" ) );
 
 	OnSaveFilter(filter);
 
@@ -1404,10 +1501,17 @@ void CBaseGamesPage::RecalculateFilterString()
 // Purpose: Checks to see if the server passes the primary filters
 //			if the server fails the filters, it will not be refreshed again
 //-----------------------------------------------------------------------------
-bool CBaseGamesPage::CheckPrimaryFilters( newgameserver_t &server )
+bool CBaseGamesPage::CheckPrimaryFilters( gameserveritem_t &server )
 {
-	if (m_szGameFilter[0] && server.m_szGameDir[0] && Q_stricmp(m_szGameFilter, server.m_szGameDir ) )
+	if (m_szGameFilter[0] && ( server.m_szGameDir[0] || server.m_nPing ) && Q_stricmp(m_szGameFilter, server.m_szGameDir ) ) 
 	{
+		return false;
+	}
+	
+	// If it's blacklisted, we ignore it too
+	if ( ServerBrowserDialog().IsServerBlacklisted( server ) )
+	{
+		m_iServersBlacklisted++;
 		return false;
 	}
 
@@ -1419,7 +1523,7 @@ bool CBaseGamesPage::CheckPrimaryFilters( newgameserver_t &server )
 //			server will be continued to be pinged if it fails the filter, since
 //			the relvent server data is dynamic
 //-----------------------------------------------------------------------------
-bool CBaseGamesPage::CheckSecondaryFilters( newgameserver_t &server )
+bool CBaseGamesPage::CheckSecondaryFilters( gameserveritem_t &server )
 {
 	bool bFilterNoEmpty = m_bFilterNoEmptyServers;
 	bool bFilterNoFull = m_bFilterNoFullServers;
@@ -1463,11 +1567,11 @@ bool CBaseGamesPage::CheckSecondaryFilters( newgameserver_t &server )
 		return false;
 	}
 
-	/*if ( iFilterSecure == FILTER_SECURESERVERSONLY && !server.m_bSecure )
+	if ( iFilterSecure == FILTER_SECURESERVERSONLY && !server.m_bSecure )
 	{
 		return false;
 	}
-
+	
 	if ( iFilterSecure == FILTER_INSECURESERVERSONLY && server.m_bSecure )
 	{
 		return false;
@@ -1476,7 +1580,7 @@ bool CBaseGamesPage::CheckSecondaryFilters( newgameserver_t &server )
 	if ( m_bFilterReplayServers && !IsReplayServer( server ) )
 	{
 		return false;
-	}*/
+	}
 
 	if ( m_pQuickList->IsVisible() == false )
 	{
@@ -1488,7 +1592,7 @@ bool CBaseGamesPage::CheckSecondaryFilters( newgameserver_t &server )
 		}
 	}
 
-	return CheckTagFilter( server ) && CheckWorkshopFilter( server );
+	return CheckTagFilter( server );
 }
 
 //-----------------------------------------------------------------------------
@@ -1514,6 +1618,7 @@ void CBaseGamesPage::SetRefreshing(bool state)
 		m_pGameList->SetEmptyListText("");
 		m_pRefreshAll->SetText("#ServerBrowser_StopRefreshingList");
 		m_pRefreshAll->SetCommand("stoprefresh");
+		m_pRefreshQuick->SetEnabled(false);
 	}
 	else
 	{
@@ -1529,6 +1634,14 @@ void CBaseGamesPage::SetRefreshing(bool state)
 		m_pRefreshAll->SetCommand("GetNewList");
 
 		// 'refresh quick' button is only enabled if there are servers in the list
+		if (m_pGameList->GetItemCount() > 0)
+		{
+			m_pRefreshQuick->SetEnabled(true);
+		}
+		else
+		{
+			m_pRefreshQuick->SetEnabled(false);
+		}
 	}
 }
 
@@ -1548,8 +1661,8 @@ void CBaseGamesPage::OnCommand(const char *command)
 	}
 	else if ( !Q_stricmp(command, "refresh") )
 	{
-		if ( steamapicontext->SteamMatchmakingServers() )
-			steamapicontext->SteamMatchmakingServers()->RefreshQuery( m_hRequest );
+		if ( SteamMatchmakingServers() )
+			SteamMatchmakingServers()->RefreshQuery( m_hRequest );
 		SetRefreshing( true );
 		m_iServerRefreshCount = 0;
 		ClearQuickList();
@@ -1584,17 +1697,17 @@ void CBaseGamesPage::OnItemSelected()
 //-----------------------------------------------------------------------------
 void CBaseGamesPage::OnKeyCodePressed(vgui::KeyCode code)
 {
-	if ( code == KEY_XBUTTON_A || code == STEAMCONTROLLER_A )
+	if ( code == KEY_XBUTTON_A )
 	{
 		m_pConnect->DoClick();
 	}
-	else if ( code == KEY_F5 || code == KEY_XBUTTON_X || code == STEAMCONTROLLER_X )
+	else if ( code == KEY_F5 || code == KEY_XBUTTON_X )
 	{
 		StartRefresh();
 	}
 	else if (  m_pGameList->GetItemCount() > 0 &&
-			   ( code == KEY_XBUTTON_UP || code == KEY_XSTICK1_UP || code == KEY_XSTICK2_UP || code == STEAMCONTROLLER_DPAD_UP || 
-				 code == KEY_XBUTTON_DOWN || code == KEY_XSTICK1_DOWN || code == KEY_XSTICK2_DOWN || code == STEAMCONTROLLER_DPAD_DOWN ) )
+			   ( code == KEY_XBUTTON_UP || code == KEY_XSTICK1_UP || code == KEY_XSTICK2_UP ||
+				 code == KEY_XBUTTON_DOWN || code == KEY_XSTICK1_DOWN || code == KEY_XSTICK2_DOWN ) )
 	{
 		m_pGameList->RequestFocus();
 	}
@@ -1629,7 +1742,7 @@ int CBaseGamesPage::GetSelectedItemsCount()
 //-----------------------------------------------------------------------------
 void CBaseGamesPage::OnAddToFavorites()
 {
-/*	if ( !steamapicontext->SteamMatchmakingServers() )
+	if ( !SteamMatchmakingServers() )
 		return;
 
 	// loop through all the selected favorites
@@ -1637,24 +1750,45 @@ void CBaseGamesPage::OnAddToFavorites()
 	{
 		int serverID = m_pGameList->GetItemUserData(m_pGameList->GetSelectedItem(i));
 
-		gameserveritem_t *pServer = steamapicontext->SteamMatchmakingServers()->GetServerDetails( m_hRequest, serverID );
+		gameserveritem_t *pServer = SteamMatchmakingServers()->GetServerDetails( m_hRequest, serverID );
 		if ( pServer )
 		{
 			// add to favorites list
 			ServerBrowserDialog().AddServerToFavorites(*pServer);
-		}
-	}*/
 }
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: adds a server to the blacklist
+//-----------------------------------------------------------------------------
+void CBaseGamesPage::OnAddToBlacklist()
+{
+	if ( !SteamMatchmakingServers() )
+		return;
+
+	// loop through all the selected favorites
+	for (int i = 0; i < m_pGameList->GetSelectedItemsCount(); i++)
+	{
+		int serverID = m_pGameList->GetItemUserData(m_pGameList->GetSelectedItem(i));
+
+		gameserveritem_t *pServer = SteamMatchmakingServers()->GetServerDetails( m_hRequest, serverID );
+		if ( pServer )
+		{
+			ServerBrowserDialog().AddServerToBlacklist(*pServer);
+		}
+	}
+	ServerBrowserDialog().BlacklistsChanged();
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-#if 0
 void CBaseGamesPage::ServerFailedToRespond( HServerListRequest hReq, int iServer )
 {
 	ServerResponded( hReq, iServer );
 }
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: removes the server from the UI list
@@ -1680,7 +1814,7 @@ void CBaseGamesPage::RemoveServer( serverdisplay_t &server )
 //-----------------------------------------------------------------------------
 void CBaseGamesPage::OnRefreshServer( int serverID )
 {
-	if ( !steamapicontext->SteamMatchmakingServers() )
+	if ( !SteamMatchmakingServers() )
 		return;
 
 	// walk the list of selected servers refreshing them
@@ -1689,7 +1823,7 @@ void CBaseGamesPage::OnRefreshServer( int serverID )
 		int serverID = m_pGameList->GetItemUserData(m_pGameList->GetSelectedItem(i));
 
 		// refresh this server
-		steamapicontext->SteamMatchmakingServers()->RefreshServer( m_hRequest, serverID );
+		SteamMatchmakingServers()->RefreshServer( m_hRequest, serverID );
 	}
 
 	SetRefreshing(IsRefreshing());
@@ -1701,38 +1835,41 @@ void CBaseGamesPage::OnRefreshServer( int serverID )
 //-----------------------------------------------------------------------------
 void CBaseGamesPage::StartRefresh()
 {
+	if ( !SteamMatchmakingServers() )
+		return;
+
 	ClearServerList();
 	MatchMakingKeyValuePair_t *pFilters;
 	int nFilters = GetServerFilters( &pFilters );
 
-	m_serversInfo.SetCount(0);
-
-/*	if ( m_hRequest )
+	if ( m_hRequest )
 	{
-		steamapicontext->SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
+		SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
 		m_hRequest = NULL;
-	}*/
+	}
 	switch ( m_eMatchMakingType )
 	{
-/*	case eFavoritesServer:
-		m_hRequest = steamapicontext->SteamMatchmakingServers()->RequestFavoritesServerList( GetFilterAppID().AppID(), &pFilters, nFilters, this );
+	case eFavoritesServer:
+		m_hRequest = SteamMatchmakingServers()->RequestFavoritesServerList( GetFilterAppID().AppID(), &pFilters, nFilters, this );
 		break;
 	case eHistoryServer:
-		m_hRequest = steamapicontext->SteamMatchmakingServers()->RequestHistoryServerList( GetFilterAppID().AppID(), &pFilters, nFilters, this );
-		break;*/
-	case eInternetServer:
-		g_pServersInfo->RequestInternetServerList(COM_GetModDirectory(), this);
-		//m_hRequest = steamapicontext->SteamMatchmakingServers()->RequestInternetServerList( GetFilterAppID().AppID(), &pFilters, nFilters, this );
+		m_hRequest = SteamMatchmakingServers()->RequestHistoryServerList( GetFilterAppID().AppID(), &pFilters, nFilters, this );
 		break;
-/*	case eSpectatorServer:
-		m_hRequest = steamapicontext->SteamMatchmakingServers()->RequestSpectatorServerList( GetFilterAppID().AppID(), &pFilters, nFilters, this );
+	case eInternetServer:
+		m_hRequest = SteamMatchmakingServers()->RequestInternetServerList( GetFilterAppID().AppID(), &pFilters, nFilters, this );
+		break;
+	case eSpectatorServer:
+		m_hRequest = SteamMatchmakingServers()->RequestSpectatorServerList( GetFilterAppID().AppID(), &pFilters, nFilters, this );
+		break;
+	case eFriendsServer:
+		m_hRequest = SteamMatchmakingServers()->RequestFriendsServerList( GetFilterAppID().AppID(), &pFilters, nFilters, this );
 		break;
 	case eLANServer:
-		m_hRequest = steamapicontext->SteamMatchmakingServers()->RequestLANServerList( GetFilterAppID().AppID(), this );
+		m_hRequest = SteamMatchmakingServers()->RequestLANServerList( GetFilterAppID().AppID(), this );
 		break;
 	default:
 		Assert( !"Unknown server type" );
-		break;*/
+		break;
 	}
 
 	SetRefreshing( true );
@@ -1746,7 +1883,20 @@ void CBaseGamesPage::StartRefresh()
 void CBaseGamesPage::ClearQuickList( void )
 {
 	m_pQuickList->DeleteAllItems();
-	m_vecServersFound.RemoveAll();
+	m_vecMapNamesFound.RemoveAll();
+
+	int iIndex = m_quicklistserverlist.First();
+
+	while ( iIndex != m_quicklistserverlist.InvalidIndex() )
+	{
+		CQuickListMapServerList *vecMapServers = &m_quicklistserverlist[iIndex];
+
+		vecMapServers->RemoveAll();
+
+		iIndex = m_quicklistserverlist.Next( iIndex );
+	}
+
+	m_quicklistserverlist.RemoveAll();
 }
 
 //-----------------------------------------------------------------------------
@@ -1757,6 +1907,7 @@ void CBaseGamesPage::ClearServerList()
 	m_mapServers.RemoveAll(); 
 	m_mapServerIP.RemoveAll();
 	m_pGameList->RemoveAll();
+	m_iServersBlacklisted = 0;
 
 	ClearQuickList();
 }
@@ -1780,10 +1931,11 @@ void CBaseGamesPage::StopRefresh()
 	m_iServerRefreshCount = 0;
 
 	// Stop the server list refreshing
-	g_pServersInfo->StopRefresh();
+	if ( SteamMatchmakingServers() )
+		SteamMatchmakingServers()->CancelQuery( m_hRequest );
 
 	// update UI
-	RefreshComplete( nServerResponded );
+	RefreshComplete( m_hRequest, eServerResponded );
 
 	// apply settings
 	ApplyGameFilters();
@@ -1792,10 +1944,9 @@ void CBaseGamesPage::StopRefresh()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseGamesPage::RefreshComplete( NServerResponse response )
+void CBaseGamesPage::RefreshComplete( HServerListRequest hRequest, EMatchMakingServerResponse response )
 {
-	//Force the connect button to recalculate its state.
-	OnItemSelected();
+	SelectQuickListServers();
 }
 
 //-----------------------------------------------------------------------------
@@ -1803,7 +1954,7 @@ void CBaseGamesPage::RefreshComplete( NServerResponse response )
 //-----------------------------------------------------------------------------
 bool CBaseGamesPage::IsRefreshing()
 {
-	return steamapicontext->SteamMatchmakingServers() && steamapicontext->SteamMatchmakingServers()->IsRefreshing( m_hRequest );
+	return SteamMatchmakingServers() && SteamMatchmakingServers()->IsRefreshing( m_hRequest );
 }
 
 //-----------------------------------------------------------------------------
@@ -1936,7 +2087,7 @@ void CDialogServerWarning::OnCommand(const char *command)
 		PostMessage(this, new KeyValues("Close"));
 
 		// join the game
-		//ServerBrowserDialog().JoinGame( m_pGameList, m_iServerID );
+		ServerBrowserDialog().JoinGame( m_pGameList, m_iServerID );
 	}
 	else
 	{
@@ -1962,16 +2113,16 @@ void CDialogServerWarning::OnButtonToggled(Panel *panel, int state)
 void CBaseGamesPage::OnBeginConnect()
 {
 	KeyValues *pKV = NULL;
-	int iServerIndex = GetSelectedServerID( &pKV );
+	int serverID = GetSelectedServerID( &pKV );
 	
-	if ( iServerIndex == -1 )
+	if ( serverID == -1 )
 		return;
 
 	// Stop the current refresh
 	StopRefresh();
 
 	ConVarRef sb_dontshow_maxplayer_warning( "sb_dontshow_maxplayer_warning", true );
-/*	if ( sb_dontshow_maxplayer_warning.IsValid() )
+	if ( sb_dontshow_maxplayer_warning.IsValid() )
 	{
 		// If the server is above the suggested maxplayers, warn the player
 		int iMaxP = sb_mod_suggested_maxplayers.GetInt();
@@ -1997,10 +2148,10 @@ void CBaseGamesPage::OnBeginConnect()
 				return;
 			}
 		}
-	}*/
+	}
 
 	// join the game
-	ServerBrowserDialog().JoinGame(this, &m_serversInfo[iServerIndex]);
+	ServerBrowserDialog().JoinGame(this, serverID);
 }
 
 //-----------------------------------------------------------------------------
@@ -2017,7 +2168,7 @@ void CBaseGamesPage::OnViewGameInfo()
 	StopRefresh();
 
 	// join the game
-	//ServerBrowserDialog().OpenGameInfoDialog(this, serverID);
+	ServerBrowserDialog().OpenGameInfoDialog(this, serverID);
 }
 
 //-----------------------------------------------------------------------------
@@ -2042,6 +2193,9 @@ const char *CBaseGamesPage::GetConnectCode()
 		case eLANServer:
 			pszConnectCode = "serverbrowser_lan";
 			break;
+		case eFriendsServer:
+			pszConnectCode = "serverbrowser_friends";
+			break;
 		case eFavoritesServer:
 			pszConnectCode = "serverbrowser_favorites";
 			break;
@@ -2056,73 +2210,6 @@ const char *CBaseGamesPage::GetConnectCode()
 	return pszConnectCode;
 }
 
-void CBaseGamesPage::ServerResponded( newgameserver_t &server )
-{
-	Assert( server.m_NetAdr.GetIPHostByteOrder() != 0 );
-
-	newgameserver_t *pServerItem = &server;
-
-	// check filters
-	bool removeItem = false;
-#if 0
-	if ( !CheckPrimaryFilters( server ) )
-	{
-		// server has been filtered at a primary level
-		// remove from lists
-		//pServer->m_bDoNotRefresh = true;
-
-		// remove from UI list
-		//removeItem = true;
-		return;
-	}
-	else if (!CheckSecondaryFilters( server ))
-	{
-		// we still ping this server in the future; however it is removed from UI list
-		return;
-	}
-#endif
-
-	// new entry
-	KeyValues *kv = new KeyValues("Server");
-
-	kv->SetString("name", pServerItem->m_szServerName);
-	kv->SetString("map", pServerItem->m_szMap);
-	kv->SetString("GameDir", pServerItem->m_szGameDir);
-	kv->SetString("GameDesc", pServerItem->m_szGameDescription);
-	kv->SetInt("password", pServerItem->m_bPassword ? m_nImageIndexPassword : 0);
-	kv->SetInt("bots", pServerItem->m_nBotPlayers);
-
-	kv->SetInt("secure", 0);
-
-	kv->SetString( "IPAddr", pServerItem->m_NetAdr.ToString() );
-
-	int nAdjustedForBotsPlayers = max( 0, pServerItem->m_nPlayers - pServerItem->m_nBotPlayers );
-
-	char buf[32];
-	Q_snprintf(buf, sizeof(buf), "%d / %d", nAdjustedForBotsPlayers, pServerItem->m_nMaxPlayers );
-	kv->SetString("Players", buf);
-
-	kv->SetInt("PlayerCount", nAdjustedForBotsPlayers );
-	kv->SetInt("MaxPlayerCount", pServerItem->m_nMaxPlayers );
-
-	kv->SetInt("Ping", pServerItem->m_nPing);
-
-	kv->SetString("Tags", pServerItem->m_szGameTags);
-
-	kv->SetInt("Replay", 0);
-
-	int iServerIndex = m_serversInfo.AddToTail( server );
-
-	// new server, add to list
-	int iListID = m_pGameList->AddItem(kv, iServerIndex, false, false);
-
-	m_pGameList->SetItemVisible( iListID, true );
-	kv->deleteThis();
-
-	PrepareQuickListMap( &server, iListID );
-	UpdateStatus();
-	m_iServerRefreshCount++;
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: Refresh if our favorites list changed
@@ -2136,6 +2223,8 @@ void CBaseGamesPage::OnFavoritesMsg( FavoritesListChanged_t *pFavListChanged )
 		case eInternetServer:
 		case eLANServer:
 		case eSpectatorServer:
+		case eFriendsServer:
+			return;
 		case eFavoritesServer:
 		case eHistoryServer:
 			// check containing property sheet to see if the page is visible.
@@ -2158,6 +2247,8 @@ void CBaseGamesPage::OnFavoritesMsg( FavoritesListChanged_t *pFavListChanged )
 	case eInternetServer:
 	case eLANServer:
 	case eSpectatorServer:
+	case eFriendsServer:
+		break;
 	case eFavoritesServer:
 	case eHistoryServer:
 		{
@@ -2166,10 +2257,8 @@ void CBaseGamesPage::OnFavoritesMsg( FavoritesListChanged_t *pFavListChanged )
 		{
 			if ( pFavListChanged->m_bAdd )	
 			{
-
-			// TODO(nillerusr): implement this
-			//	if ( steamapicontext->SteamMatchmakingServers() )
-			//		steamapicontext->SteamMatchmakingServers()->PingServer( pFavListChanged->m_nIP, pFavListChanged->m_nQueryPort, this );
+				if ( SteamMatchmakingServers() )
+					SteamMatchmakingServers()->PingServer( pFavListChanged->m_nIP, pFavListChanged->m_nQueryPort, this );
 			}
 			// ignore deletes of fav's we didn't have
 		}
@@ -2177,8 +2266,8 @@ void CBaseGamesPage::OnFavoritesMsg( FavoritesListChanged_t *pFavListChanged )
 		{
 			if ( pFavListChanged->m_bAdd )	
 			{
-			//	if ( m_mapServerIP[ iIPServer ] > 0 )
-			//		ServerResponded( m_hRequest, m_mapServerIP[ iIPServer ] );
+				if ( m_mapServerIP[ iIPServer ] > 0 )
+					ServerResponded( m_hRequest, m_mapServerIP[ iIPServer ] );
 			}
 			else
 			{

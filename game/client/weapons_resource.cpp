@@ -212,6 +212,36 @@ void WeaponsResource::LoadWeaponSprites( WEAPON_FILE_INFO_HANDLE hWeaponFileInfo
 	FreeHudTextureList( tempList );
 }
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+//-----------------------------------------------------------------------------
+// Purpose: Frees the hud elements LoadWeaponSprites created for a weapon
+//-----------------------------------------------------------------------------
+static void RemoveHudIcon( CHudTexture *&pIcon )
+{
+	gHUD.RemoveIcon( pIcon );
+	pIcon = NULL;
+}
+
+void WeaponsResource::UnloadWeaponSprites( WEAPON_FILE_INFO_HANDLE hWeaponFileInfo )
+{
+	FileWeaponInfo_t *pWeaponInfo = GetFileWeaponInfoFromHandle( hWeaponFileInfo );
+	if ( !pWeaponInfo || !pWeaponInfo->bLoadedHudElements )
+		return;
+
+	RemoveHudIcon( pWeaponInfo->iconCrosshair );
+	RemoveHudIcon( pWeaponInfo->iconAutoaim );
+	RemoveHudIcon( pWeaponInfo->iconZoomedCrosshair );
+	RemoveHudIcon( pWeaponInfo->iconZoomedAutoaim );
+	RemoveHudIcon( pWeaponInfo->iconInactive );
+	RemoveHudIcon( pWeaponInfo->iconActive );
+	RemoveHudIcon( pWeaponInfo->iconSmall );
+	RemoveHudIcon( pWeaponInfo->iconAmmo );
+	RemoveHudIcon( pWeaponInfo->iconAmmo2 );
+
+	pWeaponInfo->bLoadedHudElements = false;
+}
+#endif
+
 //-----------------------------------------------------------------------------
 // Purpose: Helper function to return a Ammo pointer from id
 //-----------------------------------------------------------------------------

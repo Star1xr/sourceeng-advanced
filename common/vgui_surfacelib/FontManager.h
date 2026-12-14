@@ -12,15 +12,21 @@
 #endif
 
 #include <vgui/VGUI.h>
+#include "utlsymbol.h"
 #include "vgui_surfacelib/FontAmalgam.h"
 #include "materialsystem/imaterialsystem.h"
 #include "filesystem.h"
 #include "vguifont.h"
 
-#ifdef POSIX
+#ifdef VGUI_FONT_FREETYPE
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#ifdef VGUI_FONT_INTERFACE
+#include <fontconfig/fontconfig.h>
+typedef void *(*FontDataHelper)( const char *pchFontName, int &size, const char *fontFileName, bool bRegister, int weight, bool italic );
+#else
 typedef void *(*FontDataHelper)( const char *pchFontName, int &size, const char *fontFileName );
+#endif
 #endif
 
 #ifdef CreateFont
@@ -39,6 +45,7 @@ public:
 	CFontManager();
 	~CFontManager();
 
+	void InitFreetype();
 	void SetLanguage(const char *language);
 
 	// clears the current font list, frees any resources
@@ -67,11 +74,15 @@ public:
 	{ 
 		m_pFileSystem = pFileSystem; 
 		m_pMaterialSystem = pMaterialSystem;
+		InitFreetype();
 	}
 	IFileSystem *FileSystem() { return m_pFileSystem; }
 	IMaterialSystem *MaterialSystem() { return m_pMaterialSystem; }
 
-#ifdef POSIX
+#ifdef VGUI_FONT_FREETYPE
+#ifdef VGUI_FONT_INTERFACE
+	FcConfig *GetFcConfig() { return m_pFcConfig; }
+#endif
 	FT_Library GetFontLibraryHandle() { return library; }
 	void SetFontDataHelper( FontDataHelper helper ) { m_pFontDataHelper = helper; }
 #endif
@@ -95,11 +106,16 @@ private:
 
 	CUtlVector<CFontAmalgam> m_FontAmalgams;
 	CUtlVector<font_t *> m_Win32Fonts;
+	CUtlSymbolTable m_FontFileNames;
 
-#ifdef POSIX
+#ifdef VGUI_FONT_FREETYPE
+#ifdef VGUI_FONT_INTERFACE
+	FcConfig *m_pFcConfig;
+#endif
 	FT_Library library; 
 	FontDataHelper m_pFontDataHelper;
 #endif
+	bool m_bFreetypeInitialized;
 	char m_szLanguage[64];
 	IFileSystem		*m_pFileSystem;
 	IMaterialSystem *m_pMaterialSystem;

@@ -86,7 +86,7 @@ public:
 		if ( pValue )
 		{
 			m_bExisted = true;
-			m_OriginalValue.SetSize( Q_strlen( pValue ) + 1 );
+			m_OriginalValue.SetSize( strlen( pValue ) + 1 );
 			memcpy( m_OriginalValue.Base(), pValue, m_OriginalValue.Count() );
 		}
 		else
@@ -224,9 +224,7 @@ CFSSearchPathsInit::CFSSearchPathsInit()
 	m_pDirectoryName = NULL;
 	m_pLanguage = NULL;
 	m_ModPath[0] = 0;
-	m_bMountHDContent = m_bLowViolence = false;
-	m_pCollectGamePaths = NULL;
-	m_pCollectModPaths = NULL;
+	m_bLowViolence = false;
 }
 
 
@@ -346,20 +344,18 @@ bool FileSystem_GetExecutableDir( char *exedir, int exeDirLen )
 
 	Q_FixSlashes( exedir );
 
-	const char* libDir = "bin";
-
 	// Return the bin directory as the executable dir if it's not in there
 	// because that's really where we're running from...
 	char ext[MAX_PATH];
 	Q_StrRight( exedir, 4, ext, sizeof( ext ) );
-	if ( ext[0] != CORRECT_PATH_SEPARATOR || Q_stricmp( ext+1, libDir ) != 0 )
+	if ( ext[0] != CORRECT_PATH_SEPARATOR || Q_stricmp( ext+1, "bin" ) != 0 )
 	{
 		Q_strncat( exedir, CORRECT_PATH_SEPARATOR_S, exeDirLen, COPY_ALL_CHARACTERS );
-		Q_strncat( exedir, libDir, exeDirLen, COPY_ALL_CHARACTERS );
+		Q_strncat( exedir, "bin", exeDirLen, COPY_ALL_CHARACTERS );
 		Q_FixSlashes( exedir );
 	}
 #endif
-
+	
 	return true;
 }
 
@@ -374,7 +370,7 @@ static bool FileSystem_GetBaseDir( char *baseDir, int baseDirLen )
 		Q_StripFilename( baseDir );
 		return true;
 	}
-
+	
 	return false;
 #endif
 }
@@ -475,70 +471,61 @@ FSReturnCode_t LoadGameInfoFile(
 }
 
 
-static void FileSystem_AddLoadedSearchPath( 
-	CFSSearchPathsInit &initInfo, 
-	const char *pPathID, 
-	const char *fullLocationPath, 
-	bool bLowViolence )
+#include "tier1/convar.h"
+
+bool CFSSearchPathsInit::m_bMountHDContent;
+
+#if defined( ENGINE_DLL ) || ( defined( OSX ) && !defined( PLATFORM_64BITS ) )
+const char *COM_Parse( const char *data );
+extern char com_token[1024];
+
+bool LoadExpansionInfo( const char *pDirectoryName, char *pszExpansion, unsigned long nExpansionLen )
 {
+	char szConfigFile[MAX_PATH];
+	V_strncpy( szConfigFile, pDirectoryName, sizeof( szConfigFile ) );
+	V_strncat( szConfigFile, "/cfg/config.cfg", sizeof( szConfigFile ), COPY_ALL_CHARACTERS );
+	V_FixSlashes( szConfigFile );
 
-	// Check for mounting LV game content in LV builds only
-	if ( V_stricmp( pPathID, "game_lv" ) == 0 )
+	FILE *fp = fopen( szConfigFile, "rb" );
+	if ( !fp )
+		return false;
+
+	fseek( fp, 0, SEEK_END );
+	int nSize = ftell( fp );
+	if ( nSize <= 0 )
+		return false;
+
+	char *pBuffer = new char[ nSize + 1 ];
+	fseek( fp, 0, SEEK_SET );
+	fread( pBuffer, 1, nSize, fp );
+	fclose( fp );
+	pBuffer[ nSize ] = 0;
+
+	const char *pszExpansionKey = V_stristr( pBuffer, "hl2_expansion" );
+	if ( pszExpansionKey )
 	{
-
-		// Not in LV build, don't mount
-		if ( !initInfo.m_bLowViolence )
-			return;
-
-		// Mount, as a game path
-		pPathID = "game";
+		pszExpansionKey = COM_Parse( pszExpansionKey );
+		COM_Parse( pszExpansionKey );
+		V_snprintf( pszExpansion, nExpansionLen, com_token );
 	}
 
-	// Check for mounting HD game content if enabled
-	if ( V_stricmp( pPathID, "game_hd" ) == 0 )
-	{
-
-		// Not in LV build, don't mount
-		if ( !initInfo.m_bMountHDContent )
-			return;
-
-		// Mount, as a game path
-		pPathID = "game";
-	}
-
-
-	// Special processing for ordinary game folders
-	if ( V_stristr( fullLocationPath, ".vpk" ) == NULL && Q_stricmp( pPathID, "game" ) == 0 )
-	{
-		if ( CommandLine()->FindParm( "-tempcontent" ) != 0 )
-		{
-			char szPath[MAX_PATH];
-			Q_snprintf( szPath, sizeof(szPath), "%s_tempcontent", fullLocationPath );
-			initInfo.m_pFileSystem->AddSearchPath( szPath, pPathID, PATH_ADD_TO_TAIL );
-		}
-	}
-
-	
-	if ( initInfo.m_pLanguage &&
-	     Q_stricmp( initInfo.m_pLanguage, "english" ) &&
-	     V_strstr( fullLocationPath, "_english" ) != NULL )
-	{
-		char szPath[MAX_PATH];
-		char szLangString[MAX_PATH];		
-		
-		// Need to add a language version of this path first
-
-		Q_snprintf( szLangString, sizeof(szLangString), "_%s", initInfo.m_pLanguage);
-		V_StrSubst( fullLocationPath, "_english", szLangString, szPath, sizeof( szPath ), true );
-		initInfo.m_pFileSystem->AddSearchPath( szPath, pPathID, PATH_ADD_TO_TAIL );		
-	}
-
-	initInfo.m_pFileSystem->AddSearchPath( fullLocationPath, pPathID, PATH_ADD_TO_TAIL );
+	return true;
 }
+#endif
 
-static int SortStricmp( char * const * sz1, char * const * sz2 )
+static bool BLoadHDContent( const char *pModPath, const char *pBaseDir )
 {
-	return V_stricmp( *sz1, *sz2 );
+	char szHDFile[1024];
+	V_ComposeFileName( pModPath, "game_hd.txt", szHDFile, sizeof( szHDFile ) );
+	char szAbsHDFile[1024];
+	V_MakeAbsolutePath( szAbsHDFile, sizeof( szAbsHDFile ), szHDFile, pBaseDir );
+	FILE *fp = fopen( szAbsHDFile, "rb" );
+	if ( fp )
+	{
+		fclose( fp );
+		return true;
+	}
+	return false;
 }
 
 FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
@@ -546,234 +533,82 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 	if ( !initInfo.m_pFileSystem || !initInfo.m_pDirectoryName )
 		return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "FileSystem_LoadSearchPaths: Invalid parameters specified." );
 
+	const char *pszGameDir = CommandLine()->ParmValue( "-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
+
 	KeyValues *pMainFile, *pFileSystemInfo, *pSearchPaths;
 	FSReturnCode_t retVal = LoadGameInfoFile( initInfo.m_pDirectoryName, pMainFile, pFileSystemInfo, pSearchPaths );
 	if ( retVal != FS_OK )
 		return retVal;
-	
+
 	// All paths except those marked with |gameinfo_path| are relative to the base dir.
 	char baseDir[MAX_PATH];
 	if ( !FileSystem_GetBaseDir( baseDir, sizeof( baseDir ) ) )
 		return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "FileSystem_GetBaseDir failed." );
 
-	Msg("filesystem BaseDir: %s\n", baseDir);
-
 	// The MOD directory is always the one that contains gameinfo.txt
 	Q_strncpy( initInfo.m_ModPath, initInfo.m_pDirectoryName, sizeof( initInfo.m_ModPath ) );
 
-	#define GAMEINFOPATH_TOKEN		"|gameinfo_path|"
-	#define BASESOURCEPATHS_TOKEN	"|all_source_engine_paths|"
+	bool bUseHDContent = BLoadHDContent( initInfo.m_ModPath, baseDir );
+	const char *pszLanguage = initInfo.m_pLanguage;
 
-	const char *pszExtraSearchPath = initInfo.m_pCollectGamePaths ? NULL : CommandLine()->ParmValue( "-insert_search_path" );
-	if ( pszExtraSearchPath )
+	initInfo.m_pFileSystem->SetUseLowViolancePaths( initInfo.m_bLowViolence );
+	initInfo.m_pFileSystem->SetUseHDMount( bUseHDContent );
+	initInfo.m_pFileSystem->SetAudioLanguageOverride( pszLanguage );
+	initInfo.m_pFileSystem->AddGameAndModSearchPathsFromGameInfo( initInfo.m_ModPath, baseDir, pSearchPaths );
+
+	bool bComplete = V_stricmp( pszGameDir, "hl2_complete" ) == 0;
+
+	char szExpansionPath[MAX_PATH];
+	char szRootModPath[MAX_PATH];
+	char szBaseDir[MAX_PATH];
+	V_strncpy( szBaseDir, baseDir, sizeof( szBaseDir ) );
+	V_StripTrailingSlash( szBaseDir );
+
+	V_snprintf( szRootModPath, sizeof( szRootModPath ), "%s/%s", szBaseDir, pszGameDir );
+	V_FixSlashes( szRootModPath );
+
+	if ( bComplete )
 	{
-		CUtlStringList vecPaths;
-		V_SplitString( pszExtraSearchPath, ",", vecPaths );
-		FOR_EACH_VEC( vecPaths, idxExtraPath )
-		{
-			char szAbsSearchPath[MAX_PATH];
-			Q_StripPrecedingAndTrailingWhitespace( vecPaths[ idxExtraPath ] );
-			V_MakeAbsolutePath( szAbsSearchPath, sizeof( szAbsSearchPath ), vecPaths[ idxExtraPath ], baseDir );
-			V_FixSlashes( szAbsSearchPath );
-			if ( !V_RemoveDotSlashes( szAbsSearchPath ) )
-				Error( "Bad -insert_search_path - Can't resolve pathname for '%s'", szAbsSearchPath );
-			V_StripTrailingSlash( szAbsSearchPath );
-			FileSystem_AddLoadedSearchPath( initInfo, "GAME", szAbsSearchPath, false );
-			FileSystem_AddLoadedSearchPath( initInfo, "MOD", szAbsSearchPath, false );
-		}
+		char szExpansion[16] = { 0 };
+#ifdef ENGINE_DLL
+		LoadExpansionInfo( initInfo.m_pDirectoryName, szExpansion, sizeof( szExpansion ) );
+		if ( V_strlen( szExpansion ) == 0 )
+#endif
+			V_snprintf( szExpansion, sizeof( szExpansion ), "hl2" );
+		initInfo.m_pFileSystem->SetCurrentGameExpansionId( szExpansion );
+		V_snprintf( szExpansionPath, sizeof( szExpansionPath ), "%s/%s", szBaseDir, szExpansion );
+		V_FixSlashes( szExpansionPath );
+	}
+	else
+	{
+		V_snprintf( szExpansionPath, sizeof( szExpansionPath ), "%s/%s", szBaseDir, pszGameDir );
+		V_FixSlashes( szExpansionPath );
+		initInfo.m_pFileSystem->SetCurrentGameExpansionId( "" );
 	}
 
-	const char *ExtraVpkPaths = initInfo.m_pCollectGamePaths ? NULL : getenv( "EXTRAS_VPK_PATH" );
-	char szAbsSearchPath[MAX_PATH];
-
-	if( ExtraVpkPaths )
-	{
-		CUtlStringList vecPaths;
-		V_SplitString( ExtraVpkPaths, ",", vecPaths );
-
-		FOR_EACH_VEC( vecPaths, idxExtraPath )
-		{
-			FileSystem_AddLoadedSearchPath( initInfo, "PLATFORM", vecPaths[idxExtraPath], false );
-			FileSystem_AddLoadedSearchPath( initInfo, "GAME", vecPaths[idxExtraPath], false );
-		}
-	}
-
-	bool bLowViolence = initInfo.m_bLowViolence;
-	for ( KeyValues *pCur=pSearchPaths->GetFirstValue(); pCur; pCur=pCur->GetNextValue() )
-	{
-		const char *pLocation = pCur->GetString();
-		const char *pszBaseDir = baseDir;
-
-		if ( Q_stristr( pLocation, GAMEINFOPATH_TOKEN ) == pLocation )
-		{
-			pLocation += strlen( GAMEINFOPATH_TOKEN );
-			pszBaseDir = initInfo.m_pDirectoryName;
-		}
-		else if ( Q_stristr( pLocation, BASESOURCEPATHS_TOKEN ) == pLocation )
-		{
-			// This is a special identifier that tells it to add the specified path for all source engine versions equal to or prior to this version.
-			// So in Orange Box, if they specified:
-			//		|all_source_engine_paths|hl2
-			// it would add the ep2\hl2 folder and the base (ep1-era) hl2 folder.
-			//
-			// We need a special identifier in the gameinfo.txt here because the base hl2 folder exists in different places.
-			// In the case of a game or a Steam-launched dedicated server, all the necessary prior engine content is mapped in with the Steam depots,
-			// so we can just use the path as-is.
-
-			pLocation += strlen( BASESOURCEPATHS_TOKEN );
-		}
-
-
-		CUtlStringList vecFullLocationPaths;
-		V_MakeAbsolutePath( szAbsSearchPath, sizeof( szAbsSearchPath ), pLocation, pszBaseDir );
-
-		// Now resolve any ./'s.
-		V_FixSlashes( szAbsSearchPath );
-		if ( !V_RemoveDotSlashes( szAbsSearchPath ) )
-			Error( "FileSystem_AddLoadedSearchPath - Can't resolve pathname for '%s'", szAbsSearchPath );
-		V_StripTrailingSlash( szAbsSearchPath );
-
-		// Don't bother doing any wildcard expansion unless it has wildcards.  This avoids the weird
-		// thing with xxx_dir.vpk files being referred to simply as xxx.vpk.
-		if ( V_stristr( pLocation, "?") == NULL && V_stristr( pLocation, "*") == NULL )
-		{
-			vecFullLocationPaths.CopyAndAddToTail( szAbsSearchPath );
-		}
-		else
-		{
-			FileFindHandle_t findHandle = NULL;
-			const char *pszFoundShortName = initInfo.m_pFileSystem->FindFirst( szAbsSearchPath, &findHandle );
-			if ( pszFoundShortName )
-			{
-				do 
-				{
-
-					// We only know how to mount VPK's and directories
-					if ( pszFoundShortName[0] != '.' && ( initInfo.m_pFileSystem->FindIsDirectory( findHandle ) || V_stristr( pszFoundShortName, ".vpk" ) ) )
-					{
-						char szAbsName[MAX_PATH];
-						V_ExtractFilePath( szAbsSearchPath, szAbsName, sizeof( szAbsName ) );
-						V_AppendSlash( szAbsName, sizeof(szAbsName) );
-						V_strcat_safe( szAbsName, pszFoundShortName );
-
-						vecFullLocationPaths.CopyAndAddToTail( szAbsName );
-
-						// Check for a common mistake
-						if (
-							!V_stricmp( pszFoundShortName, "materials" )
-							|| !V_stricmp( pszFoundShortName, "maps" )
-							|| !V_stricmp( pszFoundShortName, "resource" )
-							|| !V_stricmp( pszFoundShortName, "scripts" )
-							|| !V_stricmp( pszFoundShortName, "sound" )
-							|| !V_stricmp( pszFoundShortName, "models" ) )
-						{
-
-							char szReadme[MAX_PATH];
-							V_ExtractFilePath( szAbsSearchPath, szReadme, sizeof( szReadme ) );
-							V_AppendSlash( szReadme, sizeof(szReadme) );
-							V_strcat_safe( szReadme, "readme.txt" );
-
-							Error(
-								"Tried to add %s as a search path.\n"
-								"\nThis is probably not what you intended.\n"
-								"\nCheck %s for more info\n",
-								szAbsName, szReadme );
-						}
-
-					}
-					pszFoundShortName = initInfo.m_pFileSystem->FindNext( findHandle );
-				} while ( pszFoundShortName );
-				initInfo.m_pFileSystem->FindClose( findHandle );
-			}
-
-			// Sort alphabetically.  Also note that this will put
-			// all the xxx_000.vpk packs just before the corresponding
-			// xxx_dir.vpk
-			vecFullLocationPaths.Sort( SortStricmp );
-
-			// Now for any _dir.vpk files, remove the _nnn.vpk ones.
-			int idx = vecFullLocationPaths.Count()-1;
-			while ( idx > 0 )
-			{
-				char szTemp[ MAX_PATH ];
-				V_strcpy_safe( szTemp, vecFullLocationPaths[ idx ] );
-				--idx;
-
-				char *szDirVpk = V_stristr( szTemp, "_dir.vpk" );
-				if ( szDirVpk != NULL )
-				{
-					*szDirVpk = '\0';
-					while ( idx >= 0 )
-					{
-						char *pszPath = vecFullLocationPaths[ idx ];
-						if ( V_stristr( pszPath, szTemp ) != pszPath )
-							break;
-						delete pszPath;
-						vecFullLocationPaths.Remove( idx );
-						--idx;
-					}
-				}
-			}
-		}
-
-		// Parse Path ID list
-		CUtlStringList vecPathIDs;
-		V_SplitString( pCur->GetName(), "+", vecPathIDs );
-		FOR_EACH_VEC( vecPathIDs, idxPathID )
-		{
-			Q_StripPrecedingAndTrailingWhitespace( vecPathIDs[ idxPathID ] );
-		}
-
-		// Collect-only mode (merged episodes): record the "game" locations, mount nothing.
-		if ( initInfo.m_pCollectGamePaths )
-		{
-			bool bIsGame = false, bIsMod = false;
-			FOR_EACH_VEC( vecPathIDs, idxPathID )
-			{
-				if ( !V_stricmp( vecPathIDs[ idxPathID ], "game" ) )
-					bIsGame = true;
-				if ( !V_stricmp( vecPathIDs[ idxPathID ], "mod" ) )
-					bIsMod = true;
-			}
-			for ( int pass = 0; pass < 2; pass++ )
-			{
-				CUtlVector< char * > *pOut = pass ? ( bIsMod ? initInfo.m_pCollectModPaths : NULL ) : ( bIsGame ? initInfo.m_pCollectGamePaths : NULL );
-				if ( !pOut )
-					continue;
-				FOR_EACH_VEC( vecFullLocationPaths, idxLocation )
-				{
-					char *pCopy = new char[ V_strlen( vecFullLocationPaths[ idxLocation ] ) + 1 ];
-					V_strcpy( pCopy, vecFullLocationPaths[ idxLocation ] );
-					pOut->AddToTail( pCopy );
-				}
-			}
-			continue;
-		}
-
-		// Mount them.
-		FOR_EACH_VEC( vecFullLocationPaths, idxLocation )
-		{
-			FOR_EACH_VEC( vecPathIDs, idxPathID )
-			{
-				FileSystem_AddLoadedSearchPath( initInfo, vecPathIDs[ idxPathID ], vecFullLocationPaths[ idxLocation ], bLowViolence );
-			}
-		}
-	}
+	initInfo.m_pFileSystem->AddSearchPath( szExpansionPath, "exp", PATH_ADD_TO_TAIL );
+	initInfo.m_pFileSystem->AddSearchPath( szRootModPath, "root_mod", PATH_ADD_TO_TAIL );
 
 	pMainFile->deleteThis();
 
 	// Also, mark specific path IDs as "by request only". That way, we won't waste time searching in them
 	// when people forget to specify a search path.
+	initInfo.m_pFileSystem->MarkPathIDByRequestOnly( "exp", true );
 	initInfo.m_pFileSystem->MarkPathIDByRequestOnly( "executable_path", true );
 	initInfo.m_pFileSystem->MarkPathIDByRequestOnly( "gamebin", true );
 	initInfo.m_pFileSystem->MarkPathIDByRequestOnly( "download", true );
 	initInfo.m_pFileSystem->MarkPathIDByRequestOnly( "mod", true );
 	initInfo.m_pFileSystem->MarkPathIDByRequestOnly( "game_write", true );
 	initInfo.m_pFileSystem->MarkPathIDByRequestOnly( "mod_write", true );
+	initInfo.m_pFileSystem->MarkPathIDByRequestOnly( "root_mod", true );
 
-#ifdef _DEBUG	
-	// initInfo.m_pFileSystem->PrintSearchPaths();
-#endif
+	ConVarRef developer( "developer" );
+	if ( developer.IsValid() && developer.GetInt() )
+	{
+	}
+	initInfo.m_pFileSystem->PrintSearchPaths();
+
+	initInfo.m_pFileSystem->UpdateSearchPathsForCurrentGameExpansion();
 
 	return FS_OK;
 }
@@ -1039,6 +874,77 @@ bool DoesPathExistAlready( const char *pPathEnvVar, const char *pTestPath )
 	}
 }
 
+FSReturnCode_t SetSteamInstallPath( char *steamInstallPath, int steamInstallPathLen, CSteamEnvVars &steamEnvVars, bool bErrorsAsWarnings )
+{
+	if ( IsConsole() )
+	{
+		// consoles don't use steam
+		return FS_MISSING_STEAM_DLL;
+	}
+
+	if ( IsPosix() )
+		return FS_OK; // under posix the content does not live with steam.dll up the path, rely on the environment already being set by steam
+	
+	// Start at our bin directory and move up until we find a directory with steam.dll in it.
+	char executablePath[MAX_PATH];
+	if ( !FileSystem_GetExecutableDir( executablePath, sizeof( executablePath ) )	)
+	{
+		if ( bErrorsAsWarnings )
+		{
+			Warning( "SetSteamInstallPath: FileSystem_GetExecutableDir failed.\n" );
+			return FS_INVALID_PARAMETERS;
+		}
+		else
+		{
+			return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "FileSystem_GetExecutableDir failed." );
+		}
+	}
+
+	Q_strncpy( steamInstallPath, executablePath, steamInstallPathLen );
+#ifdef WIN32
+	const char *pchSteamDLL = "steam" DLL_EXT_STRING;
+#elif defined(POSIX)
+	// under osx the bin lives in the bin/ folder, so step back one
+	Q_StripLastDir( steamInstallPath, steamInstallPathLen );
+	const char *pchSteamDLL = "libsteam" DLL_EXT_STRING;	
+#else
+	#error
+#endif
+	while ( 1 )
+	{
+		// Ignore steamapp.cfg here in case they're debugging. We still need to know the real steam path so we can find their username.
+		// find 
+		if ( DoesFileExistIn( steamInstallPath, pchSteamDLL ) && !DoesFileExistIn( steamInstallPath, "steamapp.cfg" ) )
+			break;
+	
+		if ( !Q_StripLastDir( steamInstallPath, steamInstallPathLen ) )
+		{
+			if ( bErrorsAsWarnings )
+			{
+				Warning( "Can't find %s relative to executable path: %s.\n", pchSteamDLL, executablePath );
+				return FS_MISSING_STEAM_DLL;
+			}
+			else
+			{
+				return SetupFileSystemError( false, FS_MISSING_STEAM_DLL, "Can't find %s relative to executable path: %s.", pchSteamDLL, executablePath );
+			}
+		}			
+	}
+
+	// Also, add the install path to their PATH environment variable, so filesystem_steam.dll can get to steam.dll.
+	char szPath[ 8192 ];
+	steamEnvVars.m_Path.GetValue( szPath, sizeof( szPath ) );
+	if ( !DoesPathExistAlready( szPath, steamInstallPath ) )
+	{
+#ifdef WIN32
+#define PATH_SEP ";"
+#else
+#define PATH_SEP ":"
+#endif	
+		steamEnvVars.m_Path.SetValue( "%s%s%s", szPath, PATH_SEP, steamInstallPath );
+	}
+	return FS_OK;
+}
 
 FSReturnCode_t GetSteamCfgPath( char *steamCfgPath, int steamCfgPathLen )
 {
@@ -1118,6 +1024,29 @@ void SetSteamUserPassphrase( KeyValues *pSteamInfo, CSteamEnvVars &steamEnvVars 
 	}
 }
 
+FSReturnCode_t SetupSteamStartupEnvironment( KeyValues *pFileSystemInfo, const char *pGameInfoDirectory, CSteamEnvVars &steamEnvVars )
+{
+	// Ok, we're going to run Steam. See if they have SteamInfo.txt. If not, we'll try to deduce what we can.
+	char steamInfoFile[MAX_PATH];
+	Q_strncpy( steamInfoFile, pGameInfoDirectory, sizeof( steamInfoFile ) );
+	Q_AppendSlash( steamInfoFile, sizeof( steamInfoFile ) );
+	Q_strncat( steamInfoFile, "steaminfo.txt", sizeof( steamInfoFile ), COPY_ALL_CHARACTERS );
+	KeyValues *pSteamInfo = ReadKeyValuesFile( steamInfoFile );
+
+	char steamInstallPath[MAX_PATH];
+	FSReturnCode_t ret = SetSteamInstallPath( steamInstallPath, sizeof( steamInstallPath ), steamEnvVars, false );
+	if ( ret != FS_OK )
+		return ret;
+
+	SetSteamAppUser( pSteamInfo, steamInstallPath, steamEnvVars );
+	SetSteamUserPassphrase( pSteamInfo, steamEnvVars );
+
+	if ( pSteamInfo )
+		pSteamInfo->deleteThis();
+
+	return FS_OK;
+}
+
 FSReturnCode_t FileSystem_SetBasePaths( IFileSystem *pFileSystem )
 {
 	pFileSystem->RemoveSearchPaths( "EXECUTABLE_PATH" );
@@ -1141,7 +1070,6 @@ FSReturnCode_t FileSystem_SetBasePaths( IFileSystem *pFileSystem )
 //-----------------------------------------------------------------------------
 FSReturnCode_t FileSystem_GetFileSystemDLLName( char *pFileSystemDLL, int nMaxLen, bool &bSteam )
 {
-#if 0
 	bSteam = false;
 
 	// Inside of here, we don't have a filesystem yet, so we have to assume that the filesystem_stdio or filesystem_steam
@@ -1151,7 +1079,12 @@ FSReturnCode_t FileSystem_GetFileSystemDLLName( char *pFileSystemDLL, int nMaxLe
 		return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "FileSystem_GetExecutableDir failed." );
 
 	// Assume we'll use local files
+#if !defined( PLATFORM_64BITS )
 	Q_snprintf( pFileSystemDLL, nMaxLen, "%s%cfilesystem_stdio" DLL_EXT_STRING, executablePath, CORRECT_PATH_SEPARATOR );
+#else
+	// waf builds name POSIX shared libraries lib<name>; VPC builds don't.
+	Q_snprintf( pFileSystemDLL, nMaxLen, "%s%clibfilesystem_stdio" DLL_EXT_STRING, executablePath, CORRECT_PATH_SEPARATOR );
+#endif
 
 	#if !defined( _X360 )
 
@@ -1166,39 +1099,30 @@ FSReturnCode_t FileSystem_GetFileSystemDLLName( char *pFileSystemDLL, int nMaxLe
 				_access( pFileSystemDLL, 0 ) != 0
 			#endif
 		) {
+#if !defined( PLATFORM_64BITS )
 			Q_snprintf( pFileSystemDLL, nMaxLen, "%s%cfilesystem_steam" DLL_EXT_STRING, executablePath, CORRECT_PATH_SEPARATOR );
 			bSteam = true;
-		}
-	#endif
 #else
-	char executablePath[MAX_PATH];
-	if ( !FileSystem_GetExecutableDir( executablePath, sizeof( executablePath ) )	)
-		return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "FileSystem_GetExecutableDir failed." );
-
-	// Assume we'll use local files
-	Q_snprintf( pFileSystemDLL, nMaxLen, "%s%clibfilesystem_stdio" DLL_EXT_STRING, executablePath, CORRECT_PATH_SEPARATOR );
-
-	#if !defined( _X360 )
-		// Use filsystem_steam if it exists?
-		#if defined( OSX ) || defined( LINUX )
-			struct stat statBuf;
-		#endif
-		if (
-			#if defined( OSX ) || defined( LINUX )
-				stat( pFileSystemDLL, &statBuf ) != 0
-			#else
-				_access( pFileSystemDLL, 0 ) != 0
-			#endif
-		) {
 			Q_snprintf( pFileSystemDLL, nMaxLen, "%s%cfilesystem_stdio" DLL_EXT_STRING, executablePath, CORRECT_PATH_SEPARATOR );
+#endif
 		}
 	#endif
-
-#endif
 
 	return FS_OK;
 }
 
+//-----------------------------------------------------------------------------
+// Sets up the steam.dll install path in our PATH env var (so you can then just 
+// LoadLibrary() on filesystem_steam.dll without having to copy steam.dll anywhere special )
+//-----------------------------------------------------------------------------
+FSReturnCode_t FileSystem_SetupSteamInstallPath()
+{
+	CSteamEnvVars steamEnvVars;
+	char steamInstallPath[MAX_PATH];
+	FSReturnCode_t ret = SetSteamInstallPath( steamInstallPath, sizeof( steamInstallPath ), steamEnvVars, true );
+	steamEnvVars.m_Path.SetRestoreOriginalValue( false ); // We want to keep the change to the path going forward.
+	return ret;
+}
 
 //-----------------------------------------------------------------------------
 // Sets up the steam environment + gets back the gameinfo.txt path
@@ -1218,6 +1142,42 @@ FSReturnCode_t FileSystem_SetupSteamEnvironment( CFSSteamSetupInfo &fsInfo )
 #else
 	setenv( GAMEDIR_TOKEN, fsInfo.m_GameInfoPath, 1 );
 #endif
+	
+	CSteamEnvVars steamEnvVars;
+	if ( fsInfo.m_bSteam )
+	{
+		if ( fsInfo.m_bToolsMode )
+		{
+			// Now, load gameinfo.txt (to make sure it's there)
+			KeyValues *pMainFile, *pFileSystemInfo, *pSearchPaths;
+			ret = LoadGameInfoFile( fsInfo.m_GameInfoPath, pMainFile, pFileSystemInfo, pSearchPaths );
+			if ( ret != FS_OK )
+				return ret;
+
+			// If filesystem_stdio.dll is missing or -steam is specified, then load filesystem_steam.dll.
+			// There are two command line parameters for Steam:
+			//		1) -steam (runs Steam in remote filesystem mode; requires Steam backend)
+			//		2) -steamlocal (runs Steam in local filesystem mode (all content off HDD)
+
+			// Setup all the environment variables related to Steam so filesystem_steam.dll knows how to initialize Steam.
+			ret = SetupSteamStartupEnvironment( pFileSystemInfo, fsInfo.m_GameInfoPath, steamEnvVars );
+			if ( ret != FS_OK )
+				return ret;
+
+			steamEnvVars.m_SteamAppId.SetRestoreOriginalValue( false ); // We want to keep the change to the path going forward.
+
+			// We're done with main file
+			pMainFile->deleteThis();
+		}
+		else if ( fsInfo.m_bSetSteamDLLPath )
+		{
+			// This is used by the engine to automatically set the path to their steam.dll when running the engine,
+			// so they can debug it without having to copy steam.dll up into their hl2.exe folder.
+			char steamInstallPath[MAX_PATH];
+			ret = SetSteamInstallPath( steamInstallPath, sizeof( steamInstallPath ), steamEnvVars, true );
+			steamEnvVars.m_Path.SetRestoreOriginalValue( false ); // We want to keep the change to the path going forward.
+		}
+	}
 
 	return FS_OK;
 }

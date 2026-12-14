@@ -1,34 +1,29 @@
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: GamepadUI Bonus Maps Panel & Bonus Map Button.
+//          Decompiled from retail HL2 20th Anniversary gamepadui.so.
+//
+//===========================================================================//
+
+#include "gamepadui_bonusmaps.h"
 #include "gamepadui_interface.h"
-#include "gamepadui_image.h"
-#include "gamepadui_util.h"
-#include "gamepadui_frame.h"
-#include "gamepadui_scroll.h"
-#include "gamepadui_genericconfirmation.h"
+#include "gamepadui_basepanel.h"
 
-#include "ienginevgui.h"
+#include "cdll_int.h"
+#include "GameUI/IGameUI.h"
+#include "tier1/convar.h"
 #include "vgui/ILocalize.h"
+#include "vgui/IScheme.h"
 #include "vgui/ISurface.h"
-#include "vgui/IVGui.h"
 
-#include "vgui_controls/ComboBox.h"
-#include "vgui_controls/ImagePanel.h"
-#include "vgui_controls/ScrollBar.h"
+#include <string.h>
 
-#include "KeyValues.h"
-#include "filesystem.h"
-
+// memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+static ConVar gamepadui_selected_challenge( "gamepadui_selected_challenge", "0", FCVAR_ARCHIVE );
 
-#if defined ( GAMEPADUI_ENABLE_BONUSMAPS ) // SDK2013 lacks the necessary files to compile this. (Madi)
-
-class GamepadUIBonusButton;
-
-#define GAMEPADUI_BONUS_SCHEME GAMEPADUI_RESOURCE_FOLDER "schemebonusbutton.res"
-
-ConVar gamepadui_selected_challenge("gamepadui_selected_challenge", "0", FCVAR_ARCHIVE);
-
-const char g_pszMedalNames[4][8] =
+static const char s_pszMedalNames[4][8] =
 {
 	"none",
 	"bronze",
@@ -36,7 +31,12 @@ const char g_pszMedalNames[4][8] =
 	"gold"
 };
 
-void GetChallengeMedals( ChallengeDescription_t *pChallengeDescription, int &iBest, int &iEarnedMedal, int &iNext, int &iNextMedal )
+GamepadUIBonusButton *GamepadUIBonusButton::s_pSelectedButton = NULL;
+
+//-----------------------------------------------------------------------------
+// Purpose: Compute earned and next challenge medals from a challenge entry
+//-----------------------------------------------------------------------------
+static void GetChallengeMedalsLocal( ChallengeDescription_t *pChallengeDescription, int &iBest, int &iEarnedMedal, int &iNext, int &iNextMedal )
 {
 	iBest = pChallengeDescription->iBest;
 
@@ -74,666 +74,607 @@ void GetChallengeMedals( ChallengeDescription_t *pChallengeDescription, int &iBe
 	}
 }
 
-void CycleSelectedChallenge()
+static void CycleSelectedChallenge()
 {
-    int nChallenge = Clamp( gamepadui_selected_challenge.GetInt(), 0, 2 );
-    nChallenge = ( nChallenge + 1 ) % 3;
-    gamepadui_selected_challenge.SetValue( nChallenge );
+	int nCurrent = clamp( gamepadui_selected_challenge.GetInt(), 0, 2 );
+	gamepadui_selected_challenge.SetValue( ( nCurrent + 1 ) % 3 );
 }
 
-class GamepadUIBonusMapsPanel : public GamepadUIFrame
+//=============================================================================
+// GamepadUIBonusButton
+//=============================================================================
+
+GamepadUIBonusButton::GamepadUIBonusButton(
+	vgui::Panel *pParent,
+	vgui::Panel *pActionSignalTarget,
+	const char *pSchemeFile,
+	const char *pCommand,
+	const char *pText,
+	const char *pDescription,
+	const char *pBonusImage )
+	: BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
+	, m_colProgressColor( 255, 0, 0, 255 )
+	, m_flProgressHeight( 1.0f )
+	, m_flMedalSize( 64.0f )
+	, m_flMedalOffsetX( 8.0f )
+	, m_flMedalOffsetY( 8.0f )
+	, m_flLockSize( 80.0f )
+	, m_colLock( 20, 20, 20, 255 )
 {
-    DECLARE_CLASS_SIMPLE( GamepadUIBonusMapsPanel, GamepadUIFrame );
+	m_BonusImage.SetImage( pBonusImage );
+	m_LockImage.SetImage( "gamepadui/lockylock" );
+	m_bChallengeCompleted[0] = false;
+	m_bChallengeCompleted[1] = false;
+	m_bChallengeCompleted[2] = false;
+}
 
-public:
-    GamepadUIBonusMapsPanel( vgui::Panel *pParent, const char* pPanelName );
-
-    void UpdateGradients();
-
-    void OnThink() OVERRIDE;
-    void OnCommand( char const* pCommand ) OVERRIDE;
-
-    MESSAGE_FUNC_HANDLE( OnGamepadUIButtonNavigatedTo, "OnGamepadUIButtonNavigatedTo", button );
-
-    void BuildMapsList();
-    void LayoutBonusButtons();
-    void Paint() OVERRIDE;
-    void ApplySchemeSettings(vgui::IScheme* pScheme) OVERRIDE;
-
-    void OnMouseWheeled( int delta ) OVERRIDE;
-
-private:
-    CUtlVector< GamepadUIBonusButton* > m_pBonusButtons;
-    CUtlVector< BonusMapDescription_t > m_Bonuses;
-
-    GamepadUIScrollState m_ScrollState;
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_BonusOffsetX, "Bonus.OffsetX", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_BonusOffsetY, "Bonus.OffsetY", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_BonusSpacing, "Bonus.Spacing", "0", SchemeValueTypes::ProportionalFloat );
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flFooterMedalSize, "FooterMedal.Current.Size", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flFooterMedalNextSize, "FooterMedal.Next.Size", "0", SchemeValueTypes::ProportionalFloat );
-
-    vgui::HFont m_hGoalFont = vgui::INVALID_FONT;
-
-    GamepadUIImage m_CachedMedals[2];
-    char m_szCachedMedalNames[256][2];
-};
-
-class GamepadUIBonusButton : public GamepadUIButton
+GamepadUIBonusButton::~GamepadUIBonusButton()
 {
-public:
-    DECLARE_CLASS_SIMPLE( GamepadUIBonusButton, GamepadUIButton );
+	if ( s_pSelectedButton == this )
+		s_pSelectedButton = NULL;
+}
 
-    GamepadUIBonusButton( vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char* pSchemeFile, const char* pCommand, const char* pText, const char* pDescription, const char *pBonusImage )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_Image( pBonusImage )
-        , m_LockIcon( "gamepadui/lockylock" )
-    {
-        bCompleted[0] = false;
-        bCompleted[1] = false;
-        bCompleted[2] = false;
-    }
+void GamepadUIBonusButton::NavigateTo()
+{
+	BaseClass::NavigateTo();
+	s_pSelectedButton = this;
+}
 
-    GamepadUIBonusButton( vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char* pSchemeFile, const char* pCommand, const wchar* pText, const wchar* pDescription, const char *pBonusImage )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_Image( pBonusImage )
-        , m_LockIcon( "gamepadui/lockylock" )
-    {
-        bCompleted[0] = false;
-        bCompleted[1] = false;
-        bCompleted[2] = false;
-    }
+ButtonState::State GamepadUIBonusButton::GetCurrentButtonState()
+{
+	if ( this == s_pSelectedButton )
+		return ButtonState::Over;
 
-    ~GamepadUIBonusButton()
-    {
-        if ( s_pLastBonusButton == this )
-            s_pLastBonusButton = NULL;
-    }
+	return BaseClass::GetCurrentButtonState();
+}
 
-    ButtonState GetCurrentButtonState() OVERRIDE
-    {
-        if ( s_pLastBonusButton == this )
-            return ButtonState::Over;
-        return BaseClass::GetCurrentButtonState();
-    }
+void GamepadUIBonusButton::SetBonusDescription( const BonusMapDescription_t &desc )
+{
+	for ( int i = 0; i < 3; ++i )
+	{
+		m_MedalImages[i].Cleanup();
+		m_bChallengeCompleted[i] = false;
+	}
 
-    void Paint() OVERRIDE
-    {
-        int x, y, w, t;
-        GetBounds( x, y, w, t );
+	m_BonusDescription = desc;
 
-        PaintButton();
+	if ( m_BonusDescription.m_pChallenges )
+	{
+		for ( int i = 0; i < m_BonusDescription.m_pChallenges->Count(); ++i )
+		{
+			ChallengeDescription_t *pChallenge = &( (*m_BonusDescription.m_pChallenges)[i] );
+			int iType = pChallenge->iType;
+			if ( iType == -1 )
+				iType = i;
 
-        vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
-        vgui::surface()->DrawSetTexture( m_Image );
-        int imgH = ( w * 9 ) / 16;
-        //vgui::surface()->DrawTexturedRect( 0, 0, w, );
-        float offset = m_flTextOffsetYAnimationValue[ButtonStates::Out] - m_flTextOffsetY;
-        vgui::surface()->DrawTexturedSubRect( 0, 0, w, w * 100 / 180, 0.0f, 0.0f, 1.0f * ( 180.0f / 256.0f ), ( ( imgH - offset ) / imgH ) * 100.0f / 128.0f );
-        vgui::surface()->DrawSetTexture( 0 );
-        if ( !IsEnabled() )
-        {
-            vgui::surface()->DrawSetColor( Color( 255, 255, 255, 16 ) );
-            vgui::surface()->DrawFilledRect( 0, 0, w, w * 100 / 180 );
-
-            vgui::surface()->DrawSetColor( m_colLock );
-            vgui::surface()->DrawSetTexture( m_LockIcon );
-            int nX = m_flWidth / 2 - m_flLockSize / 2;
-            int nY = imgH / 2 - m_flLockSize / 2;
-            vgui::surface()->DrawTexturedRect( nX, nY, nX + m_flLockSize, nY + m_flLockSize );
-        }
-
-        vgui::surface()->DrawSetColor( m_colProgressColor );
-        vgui::surface()->DrawFilledRect( 0, (w * 100 / 180) - m_flProgressHeight, w *  ( IsComplete() ? 1.0f : 0.0f), (w * 100 / 180));
-
-        PaintText();
-
-        int nChallenge = Clamp( gamepadui_selected_challenge.GetInt(), 0, 2 );
-        if ( m_Medals[ nChallenge ].IsValid() )
-        {
-            vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
-            vgui::surface()->DrawSetTexture( m_Medals[ nChallenge ] );
-            vgui::surface()->DrawTexturedRect( m_flMedalOffsetX, m_flMedalOffsetY, m_flMedalOffsetX + m_flMedalSize, m_flMedalOffsetY + m_flMedalSize );
-            vgui::surface()->DrawSetTexture( 0 );
-        }
-    }
-	
-    void ApplySchemeSettings( vgui::IScheme *pScheme )
-    {
-        BaseClass::ApplySchemeSettings( pScheme );
-
-        if (GamepadUI::GetInstance().GetScreenRatio() != 1.0f)
-        {
-            float flScreenRatio = GamepadUI::GetInstance().GetScreenRatio();
-
-            // For now, undo the scaling from base class
-            m_flWidth /= flScreenRatio;
-            for (int i = 0; i < ButtonStates::Count; i++)
-                m_flWidthAnimationValue[i] /= flScreenRatio;
-
-            SetSize( m_flWidth, m_flHeight + m_flExtraHeight );
-            DoAnimations( true );
-        }
-    }
-
-    void NavigateTo() OVERRIDE
-    {
-        BaseClass::NavigateTo();
-        s_pLastBonusButton = this;
-    }
-
-    const BonusMapDescription_t& GetBonusMapDescription() const
-    {
-        return m_BonusMapDesc;
-    }
-
-    bool IsComplete() const
-    {
-        if ( m_BonusMapDesc.bIsFolder )
-            return false;
-        int nChallenge = Clamp( gamepadui_selected_challenge.GetInt(), 0, 2 );
-        return m_BonusMapDesc.bComplete || bCompleted[ nChallenge ];
-    }
-
-    void SetBonusMapDescription( BonusMapDescription_t* pDesc )
-    {
-        for ( auto& medal : m_Medals )
-            medal.Cleanup();
-        m_BonusMapDesc = *pDesc;
-
-        if ( !m_BonusMapDesc.m_pChallenges )
-            return;
-
-        int nNumChallenges = 0;
-        for ( ChallengeDescription_t& challenge : *m_BonusMapDesc.m_pChallenges )
-        {
-            int iChallengeNum = challenge.iType != -1 ? challenge.iType : nNumChallenges;
 			int iBest, iEarnedMedal, iNext, iNextMedal;
-			GetChallengeMedals( &challenge, iBest, iEarnedMedal, iNext, iNextMedal );
+			GetChallengeMedalsLocal( pChallenge, iBest, iEarnedMedal, iNext, iNextMedal );
 
-            bCompleted[ iChallengeNum ] = iNextMedal == -1;
+			if ( iType >= 0 && iType < 3 )
+			{
+				m_bChallengeCompleted[iType] = ( iNextMedal == -1 );
+				int iMedalIdx = clamp( iEarnedMedal, 0, 3 );
 
-            char szBuff[256];
-            if (iChallengeNum < 10)
-                Q_snprintf(szBuff, 256, "vgui/medals/medal_0%i_%s", iChallengeNum, g_pszMedalNames[iEarnedMedal]);
-            else
-                Q_snprintf(szBuff, 256, "vgui/medals/medal_%i_%s", iChallengeNum, g_pszMedalNames[iEarnedMedal]);
-            m_Medals[ iChallengeNum ].SetImage( szBuff );
+				char szMedalPath[256];
+				if ( iType < 10 )
+					V_snprintf( szMedalPath, sizeof( szMedalPath ), "vgui/medals/medal_0%i_%s", iType, s_pszMedalNames[iMedalIdx] );
+				else
+					V_snprintf( szMedalPath, sizeof( szMedalPath ), "vgui/medals/medal_%i_%s", iType, s_pszMedalNames[iMedalIdx] );
 
-            nNumChallenges++;
-        }
-    }
+				m_MedalImages[iType].SetImage( szMedalPath );
+			}
+		}
+	}
+}
 
-    static GamepadUIBonusButton* GetLastBonusButton() { return s_pLastBonusButton; }
-
-private:
-    GamepadUIImage m_Image;
-    GamepadUIImage m_Medals[3];
-    GamepadUIImage m_LockIcon;
-
-    bool bCompleted[3];
-
-    static GamepadUIBonusButton *s_pLastBonusButton;
-
-    BonusMapDescription_t m_BonusMapDesc = {};
-
-    GAMEPADUI_PANEL_PROPERTY( Color, m_colProgressColor, "Button.Background.Progress", "255 0 0 255", SchemeValueTypes::Color );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flProgressHeight, "Button.Progress.Height",     "1", SchemeValueTypes::ProportionalFloat );
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flMedalSize, "Button.Medal.Size", "64", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flMedalOffsetX, "Button.Medal.OffsetX", "8", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flMedalOffsetY, "Button.Medal.OffsetY", "8", SchemeValueTypes::ProportionalFloat );
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flLockSize, "Button.Lock.Size", "80", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( Color, m_colLock, "Button.Lock", "20 20 20 255", SchemeValueTypes::Color );
-};
-
-GamepadUIBonusButton* GamepadUIBonusButton::s_pLastBonusButton = NULL;
-
-GamepadUIBonusMapsPanel::GamepadUIBonusMapsPanel( vgui::Panel *pParent, const char* PanelName ) : BaseClass( pParent, PanelName )
+void GamepadUIBonusButton::Paint()
 {
-    vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( GAMEPADUI_DEFAULT_PANEL_SCHEME, "SchemePanel" );
-    SetScheme( hScheme );
+	int x, y, w, h;
+	GetBounds( x, y, w, h );
 
-    FooterButtonMask buttons = FooterButtons::Back | FooterButtons::Select;
-    SetFooterButtons( buttons, FooterButtons::Select );
+	PaintButton();
 
-    BuildMapsList();
-    Activate();
+	int nImgHeight = ( w * 100 ) / 180;
+	float flBaseHeight16x9 = (float)( ( w * 9 ) / 16 );
+	float flTallRatio = ( flBaseHeight16x9 > 0.0f )
+		? ( ( flBaseHeight16x9 + ( m_flTextOffsetY - m_flTextOffsetYState[ButtonState::Out] ) ) / flBaseHeight16x9 )
+		: 1.0f;
 
-    UpdateGradients();
+	// Bonus map VTF preview is 180x100 inside a 256x128 power-of-two texture
+	vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
+	vgui::surface()->DrawSetTexture( m_BonusImage );
+	vgui::surface()->DrawTexturedSubRect( 0, 0, w, nImgHeight, 0.0f, 0.0f, 180.0f / 256.0f, ( 100.0f / 128.0f ) * flTallRatio );
+	vgui::surface()->DrawSetTexture( 0 );
+
+	if ( !IsEnabled() )
+	{
+		vgui::surface()->DrawSetColor( Color( 255, 255, 255, 16 ) );
+		vgui::surface()->DrawFilledRect( 0, 0, w, nImgHeight );
+
+		vgui::surface()->DrawSetColor( m_colLock );
+		vgui::surface()->DrawSetTexture( m_LockImage );
+		int nLockX = (int)( ( m_flWidth - m_flLockSize ) * 0.5f );
+		int nLockY = (int)( (float)( ( w * 9 ) / 32 ) - ( m_flLockSize * 0.5f ) );
+		vgui::surface()->DrawTexturedRect( nLockX, nLockY, (int)( (float)nLockX + m_flLockSize ), (int)( (float)nLockY + m_flLockSize ) );
+		vgui::surface()->DrawSetTexture( 0 );
+	}
+
+	// Completion accent bar along bottom of preview image
+	int nChallenge = clamp( gamepadui_selected_challenge.GetInt(), 0, 2 );
+	float flCompletion = 0.0f;
+	if ( !m_BonusDescription.bIsFolder && ( m_BonusDescription.bComplete || m_bChallengeCompleted[nChallenge] ) )
+	{
+		flCompletion = 1.0f;
+	}
+
+	vgui::surface()->DrawSetColor( m_colProgressColor );
+	vgui::surface()->DrawFilledRect( 0, (int)( (float)nImgHeight - m_flProgressHeight ), (int)( (float)w * flCompletion ), nImgHeight );
+
+	PaintText();
+
+	// Selected challenge medal overlay
+	if ( m_MedalImages[nChallenge].GetTextureId() > 0 )
+	{
+		vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
+		vgui::surface()->DrawSetTexture( m_MedalImages[nChallenge] );
+		vgui::surface()->DrawTexturedRect(
+			(int)m_flMedalOffsetX,
+			(int)m_flMedalOffsetY,
+			(int)( m_flMedalOffsetX + m_flMedalSize ),
+			(int)( m_flMedalOffsetY + m_flMedalSize ) );
+		vgui::surface()->DrawSetTexture( 0 );
+	}
+}
+
+//=============================================================================
+// GamepadUIBonusMapsPanel
+//=============================================================================
+
+GamepadUIBonusMapsPanel::GamepadUIBonusMapsPanel( vgui::Panel *pParent, const char *pPanelName )
+	: BaseClass( pParent, pPanelName, true, true )
+	, m_BonusOffsetX( 0.0f )
+	, m_BonusOffsetY( 0.0f )
+	, m_BonusSpacing( 0.0f )
+	, m_flFooterMedalSize( 0.0f )
+	, m_flFooterMedalNextSize( 0.0f )
+	, m_hGoalFont( vgui::INVALID_FONT )
+{
+	m_szFooterCurrentMedal[0] = '\0';
+	m_szFooterNextMedal[0] = '\0';
+
+	vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( "gamepadui/schemepanel.res", "SchemePanel" );
+	SetScheme( hScheme );
+
+	SetFooterButtons( FooterButtons::Back | FooterButtons::SelectRight, FooterButtons::SelectRight );
+	BuildMapsList();
+	Activate();
+	UpdateGradients();
+}
+
+GamepadUIBonusMapsPanel::~GamepadUIBonusMapsPanel()
+{
+}
+
+void GamepadUIBonusMapsPanel::ApplySchemeSettings( vgui::IScheme *pScheme )
+{
+	BaseClass::ApplySchemeSettings( pScheme );
+	m_hGoalFont = pScheme->GetFont( "Goal.Font", true );
 }
 
 void GamepadUIBonusMapsPanel::UpdateGradients()
 {
-    const float flTime = GamepadUI::GetInstance().GetTime();
-    GamepadUI::GetInstance().GetGradientHelper()->ResetTargets( flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Up, { 1.0f, 1.0f }, flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Down, { 1.0f, 0.5f }, flTime );
+	float flTime = GamepadUI::GetInstance().GetTime();
+	GamepadUI::GetInstance().GetGradientHelper().ResetTargets( flTime );
+	GamepadUI::GetInstance().GetGradientHelper().SetTargetGradient( GamepadUIGradientSides::Up, { 1.0f, 1.0f }, flTime );
+	GamepadUI::GetInstance().GetGradientHelper().SetTargetGradient( GamepadUIGradientSides::Down, { 1.0f, 0.5f }, flTime );
+}
+
+void GamepadUIBonusMapsPanel::BuildMapsList()
+{
+	for ( int i = 0; i < m_pBonusButtons.Count(); ++i )
+	{
+		delete m_pBonusButtons[i];
+	}
+	m_pBonusButtons.Purge();
+	m_BonusMaps.RemoveAll();
+
+	IGameUI *pGameUI = GamepadUI::GetInstance().GetGameUI();
+	CBonusMapsDatabase *pDB = pGameUI ? pGameUI->GetBonusMapsDatabase() : NULL;
+	if ( !pDB )
+		return;
+
+	pDB->ClearBonusMapsList();
+	pDB->ScanBonusMaps();
+
+	char szDisplayPath[4096];
+	V_snprintf( szDisplayPath, sizeof( szDisplayPath ), "%s/", pDB->GetPath() );
+	(void)szDisplayPath;
+
+	m_strTitle = GamepadUIString( "#GameUI_BonusMaps" );
+
+	int nMapCount = pDB->BonusCount();
+	bool bHasChallenges = false;
+
+	for ( int i = 0; i < nMapCount && i < MAX_LISTED_BONUS_MAPS; ++i )
+	{
+		BonusMapDescription_t *pDesc = pDB->GetBonusData( i );
+		if ( !pDesc )
+			continue;
+
+		if ( pDesc->m_pChallenges )
+			bHasChallenges = true;
+
+		char szImage[MAX_PATH];
+		V_snprintf( szImage, sizeof( szImage ), "vgui/%s", pDesc->szImageName );
+
+		GamepadUIBonusButton *pButton = new GamepadUIBonusButton(
+			this,
+			this,
+			"gamepadui/schemebonusbutton.res",
+			"action_map",
+			pDesc->szMapName,
+			NULL,
+			szImage );
+
+		pButton->SetPriority( i );
+		pButton->SetEnabled( !pDesc->bLocked );
+		pButton->SetForwardToParent( true );
+		pButton->SetBonusDescription( *pDesc );
+
+		m_pBonusButtons.AddToTail( pButton );
+		m_BonusMaps.AddToTail( *pDesc );
+	}
+
+	if ( m_pBonusButtons.Count() > 0 )
+	{
+		m_pBonusButtons[0]->NavigateTo();
+		for ( int i = 1; i < m_pBonusButtons.Count(); ++i )
+		{
+			m_pBonusButtons[i]->SetNavLeft( m_pBonusButtons[i - 1] );
+			m_pBonusButtons[i - 1]->SetNavRight( m_pBonusButtons[i] );
+		}
+	}
+
+	int nFooter = FooterButtons::Back | FooterButtons::SelectRight;
+	if ( bHasChallenges )
+		nFooter |= FooterButtons::Challenges;
+	SetFooterButtons( nFooter, FooterButtons::SelectRight );
 }
 
 void GamepadUIBonusMapsPanel::OnThink()
 {
-    BaseClass::OnThink();
-
-    LayoutBonusButtons();
-}
-
-void GamepadUIBonusMapsPanel::ApplySchemeSettings( vgui::IScheme* pScheme )
-{
-    BaseClass::ApplySchemeSettings( pScheme );
-    m_hGoalFont = pScheme->GetFont( "Goal.Font", true );
-
-    if (GamepadUI::GetInstance().GetScreenRatio() != 1.0f)
-    {
-        float flScreenRatio = GamepadUI::GetInstance().GetScreenRatio();
-        m_BonusOffsetX *= flScreenRatio;
-    }
-}
-
-void GamepadUIBonusMapsPanel::OnGamepadUIButtonNavigatedTo( vgui::VPANEL button )
-{
-    // TODO: Scroll
-#if 0
-    GamepadUIButton *pButton = dynamic_cast< GamepadUIButton * >( vgui::ipanel()->GetPanel( button, GetModuleName() ) );
-    if ( pButton )
-    {
-        int nParentW, nParentH;
-	    GetParent()->GetSize( nParentW, nParentH );
-
-        int nX, nY;
-        pButton->GetPos( nX, nY );
-        if ( nX + pButton->m_flWidth > nParentW || nX < 0 )
-        {
-            int nTargetX = pButton->GetPriority() * (pButton->m_flWidth + m_BonusSpacing);
-
-            if ( nX < nParentW / 2 )
-            {
-                nTargetX += nParentW - m_BonusOffsetX;
-                // Add a bit of spacing to make this more visually appealing :)
-                nTargetX -= m_BonusSpacing;
-            }
-            else
-            {
-                nTargetX += pButton->m_flWidth;
-                // Add a bit of spacing to make this more visually appealing :)
-                nTargetX += (pButton->m_flWidth / 2) + m_BonusSpacing;
-            }
-
-
-            m_ScrollState.SetScrollTarget( nTargetX - ( nParentW - m_BonusOffsetX ), GamepadUI::GetInstance().GetTime() );
-        }
-    }
-#endif
-}
-
-#define MAX_LISTED_BONUS_MAPS 128
-
-void GamepadUIBonusMapsPanel::BuildMapsList()
-{
-    m_pBonusButtons.PurgeAndDeleteElements();
-
-    GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->ClearBonusMapsList();
-    GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->ScanBonusMaps();
-
-    char szDisplayPath[_MAX_PATH];
-	Q_snprintf( szDisplayPath, _MAX_PATH, "%s/", GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->GetPath() );
-
-    //bool bIsRoot = !Q_strcmp( GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->GetPath(), "." );
-    //if ( bIsRoot )
-        GetFrameTitle() = GamepadUIString( "#GameUI_BonusMaps" );
-    //else
-    //    GetFrameTitle() = GamepadUIString( szDisplayPath );
-
-	int iMapCount = GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->BonusCount();
-
-    bool bHasChallenges = false;
-
-	// add to the list
-	for ( int iMapIndex = 0; iMapIndex < iMapCount && iMapIndex < MAX_LISTED_BONUS_MAPS; ++iMapIndex )
-	{
-        BonusMapDescription_t *pDesc = GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->GetBonusData( iMapIndex );
-
-        char szImage[MAX_PATH];
-        V_snprintf( szImage, sizeof( szImage ), "vgui/%s", pDesc->szImageName );
-
-        if ( pDesc->m_pChallenges )
-            bHasChallenges = true;
-
-        GamepadUIBonusButton *pChapterButton = new GamepadUIBonusButton(
-            this, this,
-            GAMEPADUI_BONUS_SCHEME, "action_map",
-            pDesc->szMapName, NULL, /*pDesc->szComment*/ szImage);
-        pChapterButton->SetPriority( iMapIndex );
-        pChapterButton->SetEnabled( !pDesc->bLocked );
-        pChapterButton->SetForwardToParent( true );
-        pChapterButton->SetBonusMapDescription( pDesc );
-
-		m_pBonusButtons.AddToTail( pChapterButton );
-        m_Bonuses.AddToTail( *pDesc );
-	}
-
-    if ( m_pBonusButtons.Count() > 0 )
-        m_pBonusButtons[0]->NavigateTo();
-
-    for ( int i = 1; i < m_pBonusButtons.Count(); i++)
-    {
-        m_pBonusButtons[i]->SetNavLeft(m_pBonusButtons[i - 1]);
-        m_pBonusButtons[i - 1]->SetNavRight(m_pBonusButtons[i] );
-    }
-
-    FooterButtonMask buttons = FooterButtons::Back | FooterButtons::Select;
-    if (bHasChallenges)
-        buttons |= FooterButtons::Challenge;
-    SetFooterButtons( buttons, FooterButtons::Select );
+	BaseClass::OnThink();
+	LayoutBonusButtons();
 }
 
 void GamepadUIBonusMapsPanel::LayoutBonusButtons()
 {
-    int nParentW, nParentH;
-	GetParent()->GetSize( nParentW, nParentH );
+	vgui::Panel *pParent = GetParent();
+	if ( !pParent )
+		return;
 
-    float flScrollClamp = 0.0f;
-    for ( int i = 0; i < m_pBonusButtons.Count(); i++ )
-    {
-        int nSize = ( m_pBonusButtons[0]->GetWide() + m_BonusSpacing );
+	int nParentW, nParentH;
+	pParent->GetSize( nParentW, nParentH );
 
-        if ( i < m_pBonusButtons.Count() - 2 )
-            flScrollClamp += nSize;
-    }
+	float flMaxScroll = 0.0f;
+	for ( int i = 0; i < m_pBonusButtons.Count(); ++i )
+	{
+		int nWide = m_pBonusButtons[0]->GetWide();
+		if ( i < m_pBonusButtons.Count() - 2 )
+		{
+			flMaxScroll += (float)(int)( (float)nWide + m_BonusSpacing );
+		}
+	}
 
-    m_ScrollState.UpdateScrollBounds( 0.0f, flScrollClamp );
+	m_ScrollState.UpdateScrollBounds( 0.0f, flMaxScroll );
 
-    int x = m_BonusOffsetX;
-    int y = m_BonusOffsetY;
-    CUtlVector< CUtlVector< GamepadUIBonusButton* > > pButtonRows;
-    int j = 0;
-    for ( int i = 0; i < m_pBonusButtons.Count(); i++ )
-    {
-        int size = ( m_pBonusButtons[0]->GetWide() + m_BonusSpacing );
+	int nX = (int)m_BonusOffsetX;
+	int nY = (int)m_BonusOffsetY;
+	int nCol = 0;
 
-        if ( x + size > nParentW - m_BonusOffsetX )
-        {
-            j = 0;
-            x = m_BonusOffsetX;
-            y += m_pBonusButtons[0]->GetTall() + m_BonusSpacing;
-        }
+	CUtlVector< CUtlVector<GamepadUIBonusButton *> > vecColumns;
 
-        m_pBonusButtons[i]->SetPos( x, y );
-        m_pBonusButtons[i]->SetVisible( true );
-        j++;
+	for ( int i = 0; i < m_pBonusButtons.Count(); ++i )
+	{
+		int nWide = m_pBonusButtons[0]->GetWide();
+		int nStepX = (int)( (float)nWide + m_BonusSpacing );
 
-        x += size + m_BonusSpacing;
-        while (pButtonRows.Size() <= j)
-            pButtonRows.AddToTail();
-        pButtonRows[j].AddToTail( m_pBonusButtons[i] );
-    }
+		if ( (float)( nX + nStepX ) > (float)nParentW - m_BonusOffsetX )
+		{
+			nX = (int)m_BonusOffsetX;
+			int nTall = m_pBonusButtons[0]->GetTall();
+			nY = (int)( (float)nY + (float)nTall + m_BonusSpacing );
+			nCol = 0;
+		}
 
-    for ( int i = 0; i < pButtonRows.Count(); i++ )
-    {
-        for (int j = 1; j < pButtonRows[i].Count(); j++)
-        {
-            pButtonRows[i][j]->SetNavUp(pButtonRows[i][j - 1]);
-            pButtonRows[i][j - 1]->SetNavDown(pButtonRows[i][j]);
-        }
-    }
+		m_pBonusButtons[i]->SetPos( nX, nY );
+		m_pBonusButtons[i]->SetVisible( true );
 
-    m_ScrollState.UpdateScrolling( 2.0f, GamepadUI::GetInstance().GetTime() );
-}
+		nX = (int)( (float)nX + (float)nStepX + m_BonusSpacing );
 
-void GamepadUIBonusMapsPanel::OnCommand( char const* pCommand )
-{
-    if ( !V_strcmp( pCommand, "action_back" ) )
-    {
-        bool bIsRoot = !Q_strcmp( GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->GetPath(), "." );
-        if ( bIsRoot )
-            Close();
-        else
-        {
-            GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->BackPath();
+		int nColIdx = nCol++;
+		while ( vecColumns.Count() <= nColIdx )
+		{
+			vecColumns.AddToTail();
+		}
+		vecColumns[nColIdx].AddToTail( m_pBonusButtons[i] );
+	}
 
-            BuildMapsList();
-        }
-    }
-    else if ( !V_strcmp( pCommand, "action_challenges" ) )
-    {
-        CycleSelectedChallenge();
-    }
-    else if ( !V_strcmp( pCommand, "action_map" ) )
-    {
-        GamepadUIBonusButton* pButton = GamepadUIBonusButton::GetLastBonusButton();
-        if ( pButton )
-        {
-		    int mapIndex = pButton->GetPriority();
-		    if ( GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->IsValidIndex( mapIndex ) )
-		    {
-			    BonusMapDescription_t *pBonusMap = GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->GetBonusData( mapIndex );
+	// Wire up vertical navigation within each grid column
+	for ( int c = 0; c < vecColumns.Count(); ++c )
+	{
+		CUtlVector<GamepadUIBonusButton *> &col = vecColumns[c];
+		for ( int r = 1; r < col.Count(); ++r )
+		{
+			col[r]->SetNavUp( col[r - 1] );
+			col[r - 1]->SetNavDown( col[r] );
+		}
+	}
 
-			    // Don't do anything with locked items
-			    if ( pBonusMap->bLocked )
-				    return;
-
-			    const char *shortName = pBonusMap->szShortName;
-			    if ( shortName && shortName[ 0 ] )
-			    {
-				    if ( pBonusMap->bIsFolder )
-				    {
-					    GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->AppendPath( shortName );
-
-					    BuildMapsList();
-                    }
-                    else
-                    {
-					    // Load the game, return to top and switch to engine
-					    char sz[ 256 ];
-
-					    // Set the challenge mode if one is selected
-                        int iChallenge = 0;
-
-                        GamepadUIBonusButton* pButton = GamepadUIBonusButton::GetLastBonusButton();
-                        if ( pButton )
-                        {
-                            const BonusMapDescription_t& desc = pButton->GetBonusMapDescription();
-                            if ( desc.m_pChallenges )
-                            {
-                                iChallenge = Clamp( gamepadui_selected_challenge.GetInt(), 0, 2 ) + 1;
-                            }
-                        }
-
-                        // Set commentary
-                        ConVarRef commentary( "commentary" );
-                        commentary.SetValue( 0 );
-
-                        ConVarRef sv_cheats( "sv_cheats" );
-                        sv_cheats.SetValue( 0 );
-
-					    if ( iChallenge > 0 )
-					    {
-						    Q_snprintf( sz, sizeof( sz ), "sv_bonus_challenge %i\n", iChallenge );
-						    GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted(sz);
-
-						    ChallengeDescription_t *pChallengeDescription = &((*pBonusMap->m_pChallenges)[ iChallenge - 1 ]);
-
-						    // Set up medal goals
-						    GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->SetCurrentChallengeObjectives( pChallengeDescription->iBronze, pChallengeDescription->iSilver, pChallengeDescription->iGold );
-						    GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->SetCurrentChallengeNames( pBonusMap->szFileName, pBonusMap->szMapName, pChallengeDescription->szName );
-					    }
-
-					    if ( pBonusMap->szMapFileName[ 0 ] != '.' )
-					    {
-						    Q_snprintf( sz, sizeof( sz ), "map %s\n", pBonusMap->szMapFileName );
-					    }
-					    else
-					    {
-						    const char *pchSubDir = Q_strnchr( GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->GetPath(), '/', Q_strlen( GamepadUI::GetInstance().GetGameUI()->GetBonusMapsDatabase()->GetPath() ) );
-
-						    if ( pchSubDir )
-						    {
-							    pchSubDir = Q_strnchr( pchSubDir + 1, '/', Q_strlen( pchSubDir ) );
-
-							    if ( pchSubDir )
-							    {
-								    ++pchSubDir;
-								    const char *pchMapFileName = pBonusMap->szMapFileName + 2;
-								    Q_snprintf( sz, sizeof( sz ), "map %s/%s\n", pchSubDir, pchMapFileName );
-							    }
-						    }
-					    }
-
-                        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( sz );
-
-					    OnClose();
-                    }
-                }
-            }
-        }
-    }
-    else
-    {
-        BaseClass::OnCommand( pCommand );
-    }
+	m_ScrollState.UpdateScroll( GamepadUI::GetInstance().GetTime(), 0.5f );
 }
 
 void GamepadUIBonusMapsPanel::Paint()
 {
-    BaseClass::Paint();
+	BaseClass::Paint();
 
-    GamepadUIBonusButton* pButton = GamepadUIBonusButton::GetLastBonusButton();
-    if ( !pButton )
-        return;
+	GamepadUIBonusButton *pSelected = GamepadUIBonusButton::s_pSelectedButton;
+	if ( !pSelected )
+		return;
 
-    const BonusMapDescription_t& desc = pButton->GetBonusMapDescription();
-    if ( !desc.m_pChallenges )
-        return;
+	CUtlVector<ChallengeDescription_t> *pChallenges = pSelected->GetBonusDescription().m_pChallenges;
+	if ( !pChallenges )
+		return;
 
-    int nCurrentChallenge = Clamp(gamepadui_selected_challenge.GetInt(), 0, 2);
+	int nChallenge = clamp( gamepadui_selected_challenge.GetInt(), 0, 2 );
+	ChallengeDescription_t *pChallengeDesc = NULL;
+	int nMatchedType = -1;
 
-    int nNumChallenges = 0;
-    for (ChallengeDescription_t& challenge : *desc.m_pChallenges)
-    {
-        int iChallengeNum = challenge.iType != -1 ? challenge.iType : nNumChallenges;
+	for ( int i = 0; i < pChallenges->Count(); ++i )
+	{
+		int iType = (*pChallenges)[i].iType;
+		if ( iType == -1 )
+			iType = i;
 
-        if ( iChallengeNum == nCurrentChallenge )
-        {
-            int iBest, iEarnedMedal, iNext, iNextMedal;
-            GetChallengeMedals( &challenge, iBest, iEarnedMedal, iNext, iNextMedal );
+		if ( iType == nChallenge )
+		{
+			pChallengeDesc = &( (*pChallenges)[i] );
+			nMatchedType = iType;
+			break;
+		}
+	}
 
-            int nParentW, nParentH;
-	        GetParent()->GetSize( nParentW, nParentH );
+	if ( !pChallengeDesc )
+		return;
 
-            char szBuff[256];
-            if ( iEarnedMedal != -1 )
-            {
-                if (iChallengeNum < 10)
-                    Q_snprintf(szBuff, 256, "vgui/medals/medal_0%i_%s", iChallengeNum, g_pszMedalNames[iEarnedMedal]);
-                else
-                    Q_snprintf(szBuff, 256, "vgui/medals/medal_%i_%s", iChallengeNum, g_pszMedalNames[iEarnedMedal]);
-                if ( V_strcmp( m_szCachedMedalNames[0], szBuff))
-                {
-                    m_CachedMedals[ 0 ].SetImage( szBuff );
-                    V_strcpy( m_szCachedMedalNames[0], szBuff);
-                }
-            }
-            else
-            {
-                m_CachedMedals[0].Cleanup();
-                V_strcpy(m_szCachedMedalNames[0], "");
-            }
+	int iBest = -1, iEarnedMedal = -1, iNext = -1, iNextMedal = -1;
+	GetChallengeMedalsLocal( pChallengeDesc, iBest, iEarnedMedal, iNext, iNextMedal );
 
-            if ( iNextMedal != -1 )
-            {
-                if (iChallengeNum < 10)
-                    Q_snprintf(szBuff, 256, "vgui/medals/medal_0%i_%s", iChallengeNum, g_pszMedalNames[iNextMedal]);
-                else
-                    Q_snprintf(szBuff, 256, "vgui/medals/medal_%i_%s", iChallengeNum, g_pszMedalNames[iNextMedal]);
-                if ( V_strcmp( m_szCachedMedalNames[1], szBuff))
-                {
-                    m_CachedMedals[ 1 ].SetImage( szBuff );
-                    V_strcpy( m_szCachedMedalNames[1], szBuff);
-                }
-            }
-            else
-            {
-                m_CachedMedals[1].Cleanup();
-                V_strcpy(m_szCachedMedalNames[1], "");
-            }
+	vgui::Panel *pParent = GetParent();
+	if ( !pParent )
+		return;
 
-            float flX = m_flFooterButtonsOffsetX + m_nFooterButtonWidth + m_flFooterButtonsSpacing;
-            float flY = nParentH - m_flFooterButtonsOffsetY - m_nFooterButtonHeight;
+	int nParentW, nParentH;
+	pParent->GetSize( nParentW, nParentH );
 
-            // Josh: I should clean this later...
-            int iBestWide = 0;
-            int iBestTall = 0;
-            if (iBest != -1)
-            {
-                char szBuff[256];
-                wchar_t szWideBuff[256];
-                wchar_t szWideBuff2[256];
+	// Update cached current earned medal texture
+	if ( iEarnedMedal >= 0 && iEarnedMedal < 4 )
+	{
+		char szMedal[256];
+		V_snprintf( szMedal, sizeof( szMedal ), "vgui/medals/medal_0%i_%s", nMatchedType, s_pszMedalNames[iEarnedMedal] );
+		if ( strcmp( m_szFooterCurrentMedal, szMedal ) != 0 )
+		{
+			m_FooterCurrentMedal.SetImage( szMedal );
+			V_strncpy( m_szFooterCurrentMedal, szMedal, sizeof( m_szFooterCurrentMedal ) );
+		}
+	}
+	else
+	{
+		m_FooterCurrentMedal.Cleanup();
+		m_szFooterCurrentMedal[0] = '\0';
+	}
 
-                Q_snprintf(szBuff, sizeof(szBuff), "%i", iBest);
-                g_pVGuiLocalize->ConvertANSIToUnicode(szBuff, szWideBuff2, sizeof(szWideBuff2));
-                g_pVGuiLocalize->ConstructString(szWideBuff, sizeof(szWideBuff), g_pVGuiLocalize->Find("#GameUI_BonusMapsBest"), 1, szWideBuff2);
+	// Update cached next goal medal texture
+	if ( iNextMedal >= 0 && iNextMedal < 4 )
+	{
+		char szMedal[256];
+		V_snprintf( szMedal, sizeof( szMedal ), "vgui/medals/medal_0%i_%s", nMatchedType, s_pszMedalNames[iNextMedal] );
+		if ( strcmp( m_szFooterNextMedal, szMedal ) != 0 )
+		{
+			m_FooterNextMedal.SetImage( szMedal );
+			V_strncpy( m_szFooterNextMedal, szMedal, sizeof( m_szFooterNextMedal ) );
+		}
+	}
+	else
+	{
+		m_FooterNextMedal.Cleanup();
+		m_szFooterNextMedal[0] = '\0';
+	}
 
-                if ( m_CachedMedals[0].IsValid() )
-                {
-                    vgui::surface()->DrawSetTexture( m_CachedMedals[ 0 ] );
-                    vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
-                    vgui::surface()->DrawTexturedRect( flX, flY, flX + m_flFooterMedalSize, flY + m_flFooterMedalSize );
-                }
+	float flBaseX = m_flFooterButtonsOffsetX + m_flFooterButtonsSpacing + (float)m_nFooterButtonWidth;
+	float flBaseY = (float)nParentH - m_flFooterButtonsOffsetY - (float)m_nFooterButtonHeight;
 
-                vgui::surface()->DrawSetTextColor(Color(255, 255, 255, 255));
-                vgui::surface()->DrawSetTextFont( m_hGoalFont );
-                vgui::surface()->DrawSetTextPos( flX + m_flFooterMedalSize + m_flFooterButtonsSpacing, flY );
-                vgui::surface()->GetTextSize( m_hGoalFont, szWideBuff, iBestWide, iBestTall);
-                vgui::surface()->DrawPrintText( szWideBuff, V_wcslen(szWideBuff) );
-            }
+	int nBestW = 0, nBestH = 0;
+	if ( iBest != -1 && g_pVGuiLocalize )
+	{
+		char szNum[256];
+		V_snprintf( szNum, sizeof( szNum ), "%i", iBest );
+		wchar_t wszNum[256];
+		V_UTF8ToUnicode( szNum, wszNum, sizeof( wszNum ) );
 
-            int iNextWide = 0;
-            int iNextTall = 0;
-            if (iNext != -1)
-            {
-                char szBuff[256];
-                wchar_t szWideBuff[256];
-                wchar_t szWideBuff2[256];
+		const wchar_t *pwszBestFmt = g_pVGuiLocalize->Find( "#GameUI_BonusMapsBest" );
+		wchar_t wszBest[256];
+		g_pVGuiLocalize->ConstructString( wszBest, sizeof( wszBest ), pwszBestFmt ? pwszBestFmt : L"Best: %s1", 1, wszNum );
 
-                Q_snprintf(szBuff, sizeof(szBuff), "%i", iNext);
-                g_pVGuiLocalize->ConvertANSIToUnicode(szBuff, szWideBuff2, sizeof(szWideBuff2));
-                g_pVGuiLocalize->ConstructString(szWideBuff, sizeof(szWideBuff), g_pVGuiLocalize->Find("#GameUI_BonusMapsGoal"), 1, szWideBuff2);
+		if ( m_FooterCurrentMedal.GetTextureId() > 0 )
+		{
+			vgui::surface()->DrawSetTexture( m_FooterCurrentMedal );
+			vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
+			vgui::surface()->DrawTexturedRect(
+				(int)flBaseX,
+				(int)flBaseY,
+				(int)( flBaseX + m_flFooterMedalSize ),
+				(int)( flBaseY + m_flFooterMedalSize ) );
+		}
 
-                vgui::surface()->DrawSetTextColor(Color(255, 255, 255, 255));
-                vgui::surface()->DrawSetTextFont( m_hGoalFont );
-                vgui::surface()->DrawSetTextPos( flX + m_flFooterMedalSize + m_flFooterButtonsSpacing, flY + iBestTall );
-                vgui::surface()->GetTextSize( m_hGoalFont, szWideBuff, iNextWide, iNextTall);
-                vgui::surface()->DrawPrintText( szWideBuff, V_wcslen(szWideBuff) );
+		vgui::surface()->DrawSetTextColor( Color( 255, 255, 255, 255 ) );
+		vgui::surface()->DrawSetTextFont( m_hGoalFont );
+		vgui::surface()->DrawSetTextPos( (int)( flBaseX + m_flFooterMedalSize + m_flFooterButtonsSpacing ), (int)flBaseY );
+		vgui::surface()->GetTextSize( m_hGoalFont, wszBest, nBestW, nBestH );
+		vgui::surface()->DrawPrintText( wszBest, (int)wcslen( wszBest ) );
+	}
 
-                if ( m_CachedMedals[1].IsValid() )
-                {
-                    vgui::surface()->DrawSetTexture( m_CachedMedals[ 1 ] );
-                    vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
-                    float flX2 = flX + m_flFooterMedalSize + Max(iNextWide, iBestWide) + 2 * m_flFooterButtonsSpacing;
-                    float flY2 = flY + iBestTall;
-                    vgui::surface()->DrawTexturedRect( flX2, flY2, flX2 + m_flFooterMedalNextSize, flY2 + m_flFooterMedalNextSize);
-                }
-            }
+	int nGoalW = 0, nGoalH = 0;
+	if ( iNext != -1 && g_pVGuiLocalize )
+	{
+		char szNum[256];
+		V_snprintf( szNum, sizeof( szNum ), "%i", iNext );
+		wchar_t wszNum[256];
+		V_UTF8ToUnicode( szNum, wszNum, sizeof( wszNum ) );
 
-            return;
-        }
+		const wchar_t *pwszGoalFmt = g_pVGuiLocalize->Find( "#GameUI_BonusMapsGoal" );
+		wchar_t wszGoal[256];
+		g_pVGuiLocalize->ConstructString( wszGoal, sizeof( wszGoal ), pwszGoalFmt ? pwszGoalFmt : L"Goal: %s1", 1, wszNum );
 
-        nNumChallenges++;
-    }
+		vgui::surface()->DrawSetTextColor( Color( 255, 255, 255, 255 ) );
+		vgui::surface()->DrawSetTextFont( m_hGoalFont );
+		vgui::surface()->DrawSetTextPos( (int)( flBaseX + m_flFooterMedalSize + m_flFooterButtonsSpacing ), (int)( flBaseY + (float)nBestH ) );
+		vgui::surface()->GetTextSize( m_hGoalFont, wszGoal, nGoalW, nGoalH );
+		vgui::surface()->DrawPrintText( wszGoal, (int)wcslen( wszGoal ) );
+
+		if ( m_FooterNextMedal.GetTextureId() > 0 )
+		{
+			vgui::surface()->DrawSetTexture( m_FooterNextMedal );
+			vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
+			float flMedalX = flBaseX + m_flFooterMedalSize + ( 2.0f * m_flFooterButtonsSpacing ) + (float)MAX( nBestW, nGoalW );
+			float flMedalY = flBaseY + (float)nBestH;
+			vgui::surface()->DrawTexturedRect(
+				(int)flMedalX,
+				(int)flMedalY,
+				(int)( flMedalX + m_flFooterMedalNextSize ),
+				(int)( flMedalY + m_flFooterMedalNextSize ) );
+		}
+	}
 }
 
 void GamepadUIBonusMapsPanel::OnMouseWheeled( int nDelta )
 {
-    // TODO: Scroll
-    //m_ScrollState.OnMouseWheeled( nDelta * m_BonusSpacing * 20.0f, GamepadUI::GetInstance().GetTime() );
+}
+
+void GamepadUIBonusMapsPanel::OnGamepadUIButtonNavigatedTo( vgui::VPANEL button )
+{
+}
+
+void GamepadUIBonusMapsPanel::OnCommand( const char *pCommand )
+{
+	if ( !V_strcmp( pCommand, "action_back" ) )
+	{
+		IGameUI *pGameUI = GamepadUI::GetInstance().GetGameUI();
+		CBonusMapsDatabase *pDB = pGameUI ? pGameUI->GetBonusMapsDatabase() : NULL;
+		if ( !pDB || !V_strcmp( pDB->GetPath(), "." ) )
+		{
+			Close();
+		}
+		else
+		{
+			pDB->BackPath();
+			BuildMapsList();
+		}
+	}
+	else if ( !V_strcmp( pCommand, "action_challenges" ) )
+	{
+		CycleSelectedChallenge();
+	}
+	else if ( !V_strcmp( pCommand, "action_map" ) )
+	{
+		GamepadUIBonusButton *pSelected = GamepadUIBonusButton::s_pSelectedButton;
+		if ( !pSelected )
+			return;
+
+		IGameUI *pGameUI = GamepadUI::GetInstance().GetGameUI();
+		CBonusMapsDatabase *pDB = pGameUI ? pGameUI->GetBonusMapsDatabase() : NULL;
+		if ( !pDB )
+			return;
+
+		int nMapIndex = pSelected->GetPriority();
+		if ( !pDB->IsValidIndex( nMapIndex ) )
+			return;
+
+		BonusMapDescription_t *pBonusMap = pDB->GetBonusData( nMapIndex );
+		if ( !pBonusMap || pBonusMap->bLocked || !pBonusMap->szShortName[0] )
+			return;
+
+		if ( pBonusMap->bIsFolder )
+		{
+			pDB->AppendPath( pBonusMap->szShortName );
+			BuildMapsList();
+		}
+		else
+		{
+			char szCmd[256];
+			szCmd[0] = '\0';
+
+			ConVarRef commentary( "commentary" );
+			if ( commentary.IsValid() )
+				commentary.SetValue( 0 );
+
+			ConVarRef sv_cheats( "sv_cheats" );
+			if ( sv_cheats.IsValid() )
+				sv_cheats.SetValue( 0 );
+
+			IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient();
+
+			if ( pSelected->GetBonusDescription().m_pChallenges )
+			{
+				int iChallenge = clamp( gamepadui_selected_challenge.GetInt(), 0, 2 );
+				V_snprintf( szCmd, sizeof( szCmd ), "sv_bonus_challenge %i\n", iChallenge + 1 );
+				if ( pEngine )
+				{
+					pEngine->ClientCmd_Unrestricted( szCmd );
+				}
+
+				if ( pBonusMap->m_pChallenges && pBonusMap->m_pChallenges->IsValidIndex( iChallenge ) )
+				{
+					ChallengeDescription_t *pChallengeDesc = &( (*pBonusMap->m_pChallenges)[iChallenge] );
+					pDB->SetCurrentChallengeObjectives( pChallengeDesc->iBronze, pChallengeDesc->iSilver, pChallengeDesc->iGold );
+					pDB->SetCurrentChallengeNames( pBonusMap->szFileName, pBonusMap->szMapName, pChallengeDesc->szName );
+				}
+			}
+
+			if ( pBonusMap->szMapFileName[0] != '.' )
+			{
+				V_snprintf( szCmd, sizeof( szCmd ), "map %s\n", pBonusMap->szMapFileName );
+			}
+			else
+			{
+				const char *pchPath = pDB->GetPath();
+				const char *pchSubDir = V_strnchr( pchPath, '/', (int)strlen( pchPath ) );
+				if ( pchSubDir )
+				{
+					pchSubDir = V_strnchr( pchSubDir + 1, '/', (int)strlen( pchSubDir + 1 ) );
+					if ( pchSubDir )
+					{
+						++pchSubDir;
+						const char *pchMapFileName = pBonusMap->szMapFileName + 2;
+						V_snprintf( szCmd, sizeof( szCmd ), "map %s/%s\n", pchSubDir, pchMapFileName );
+					}
+				}
+			}
+
+			if ( pEngine )
+			{
+				pEngine->ClientCmd_Unrestricted( szCmd );
+			}
+			OnClose();
+		}
+	}
+	else
+	{
+		BaseClass::OnCommand( pCommand );
+	}
 }
 
 CON_COMMAND( gamepadui_openbonusmapsdialog, "" )
 {
-    new GamepadUIBonusMapsPanel( GamepadUI::GetInstance().GetBasePanel(), "" );
+	new GamepadUIBonusMapsPanel( GamepadUI::GetInstance().GetBasePanel(), "" );
 }
-
-#endif // GAMEPADUI_ENABLE_BONUSMAPS

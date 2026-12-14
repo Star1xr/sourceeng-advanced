@@ -1,216 +1,200 @@
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: Animated, scheme-driven GamepadUI button control.
+//
+//===========================================================================//
+
 #ifndef GAMEPADUI_BUTTON_H
 #define GAMEPADUI_BUTTON_H
+
 #ifdef _WIN32
 #pragma once
 #endif
 
-#include "gamepadui_panel.h"
-#include "gamepadui_string.h"
-#include "gamepadui_glyph.h"
+#include "gamepadui_util.h"
 #include "vgui_controls/Button.h"
+#include "vgui_controls/PanelAnimationVar.h"
 
-namespace ButtonStates
-{
-    enum ButtonState
-    {
-        Out,
-        Over,
-        Pressed,
-
-        Count,
-    };
-}
-using ButtonState = ButtonStates::ButtonState;
-
-namespace FooterButtons
-{
-    enum FooterButton
-    {
-        None   = 0,
-        Back   = ( 1 << 0 ),
-        Cancel = ( 1 << 1 ),
-        LeftSelect = ( 1 << 2 ),
-
-        // This button and any before are to the left.
-        LeftMask = ( LeftSelect | Back | Cancel ),
-        // Any buttons after here are to the right.
-        DeclineMask = ( Back | Cancel ),
-
-        Select = ( 1 << 3 ),
-        Apply  = ( 1 << 4 ),
-        Okay   = ( 1 << 5 ),
-        Commentary  = ( 1 << 6 ),
-        BonusMaps  = ( 1 << 7 ),
-        Challenge  = ( 1 << 8 ),
-        UseDefaults  = ( 1 << 9 ),
-
-        // Buttons that are 'confirmatory'
-        ConfirmMask = ( LeftSelect | Select | Okay ),
-    };
-    static const int MaxFooterButtons = 10;
-
-    inline const char* GetButtonName( FooterButton button )
-    {
-        switch ( button )
-        {
-            case Back:   return "#GameUI_Back";
-            case Cancel: return "#GameUI_Cancel";
-            case LeftSelect:
-            case Select: return "#GameUI_Select";
-            case Apply:  return "#GameUI_Apply";
-            case Okay:   return "#GameUI_Ok";
-            case Commentary: return "#GameUI_Commentary";
-            case BonusMaps: return "#Deck_BonusMaps";
-            case Challenge: return "#Deck_Challenges";
-            case UseDefaults: return "#GameUI_UseDefaults";
-        }
-        return "Unknown";
-    }
-
-    inline const char* GetButtonAction( FooterButton button )
-    {
-        switch ( button )
-        {
-            case Back:   return "action_back";
-            case Cancel: return "action_cancel";
-            case LeftSelect:
-            case Select: return "action_select";
-            case Apply:  return "action_apply";
-            case Okay:   return "action_okay";
-            case Commentary: return "action_commentary";
-            case BonusMaps: return "action_bonus_maps";
-            case Challenge: return "action_challenges";
-            case UseDefaults: return "action_usedefaults";
-        }
-        return "";
-    }
-
-    inline const char* GetButtonActionHandleString( FooterButton button )
-    {
-        switch ( button )
-        {
-            case Back:   return "menu_cancel";
-            case Cancel: return "menu_cancel";
-            case LeftSelect:
-            case Select: return "menu_select";
-            case Apply:  return "menu_y";
-            case Okay:   return "menu_select";
-            case Commentary: return "menu_y";
-            case BonusMaps: return "menu_x";
-            case Challenge: return "menu_y";
-            case UseDefaults: return "menu_x";
-        }
-        return "";
-    }
-
-	inline FooterButton GetButtonByIdx( int i )
-	{
-		return static_cast< FooterButton >( 1 << i );
-	}
-
-	using FooterButtonMask = unsigned int;
-}
-using FooterButton = FooterButtons::FooterButton;
-using FooterButtonMask = FooterButtons::FooterButtonMask;
-
+//-----------------------------------------------------------------------------
+// Purpose: Base button control for all HL2 Anniversary GamepadUI menus/panels
+//-----------------------------------------------------------------------------
 class GamepadUIButton : public vgui::Button, public SchemeValueMap
 {
-    DECLARE_CLASS_SIMPLE( GamepadUIButton, vgui::Button );
+	DECLARE_CLASS_SIMPLE( GamepadUIButton, vgui::Button );
+
 public:
-    GamepadUIButton( vgui::Panel *pParent, vgui::Panel* pActionSignalTarget, const char *pSchemeFile, const char *pCommand, const char *pText, const char *pDescription );
-    GamepadUIButton( vgui::Panel *pParent, vgui::Panel* pActionSignalTarget, const char *pSchemeFile, const char *pCommand, const wchar_t *pText, const wchar_t *pDescription );
+	GamepadUIButton(
+		vgui::Panel *pParent,
+		vgui::Panel *pActionSignalTarget,
+		const char *pszSchemeFile,
+		const char *pszCommand,
+		const char *pszText,
+		const char *pszDescription = "" );
 
-    void ApplySchemeSettings( vgui::IScheme* pScheme ) OVERRIDE;
-    void OnThink() OVERRIDE;
-    void Paint() OVERRIDE;
-    void OnKeyCodePressed( vgui::KeyCode code ) OVERRIDE;
-    void OnKeyCodeReleased( vgui::KeyCode code ) OVERRIDE;
-    void NavigateTo() OVERRIDE;
-    void NavigateFrom() OVERRIDE;
-    void OnCursorEntered() OVERRIDE;
-    void FireActionSignal() OVERRIDE;
+	GamepadUIButton(
+		vgui::Panel *pParent,
+		vgui::Panel *pActionSignalTarget,
+		const char *pszSchemeFile,
+		const char *pszCommand,
+		const wchar_t *pwszText,
+		const wchar_t *pwszDescription = L"" );
 
-    MESSAGE_FUNC( OnSiblingGamepadUIButtonOpened, "OnSiblingGamepadUIButtonOpened" );
+	virtual ~GamepadUIButton();
 
-    virtual void RunAnimations( ButtonState state );
-    void DoAnimations( bool bForce = false );
-    void PaintButton();
-    void PaintBorders();
-    int  PaintText();
+	// vgui::Button / vgui::Panel overrides (matching retail vtable)
+	virtual void ApplySchemeSettings( vgui::IScheme *pScheme ) OVERRIDE;
+	virtual void OnThink() OVERRIDE;
+	virtual void OnCursorEntered() OVERRIDE;
+	virtual void OnKeyCodePressed( vgui::KeyCode code ) OVERRIDE;
+	virtual void OnKeyCodeReleased( vgui::KeyCode code ) OVERRIDE;
+	virtual void Paint() OVERRIDE;
+	virtual void NavigateTo() OVERRIDE;
+	virtual void NavigateFrom() OVERRIDE;
+	virtual void FireActionSignal() OVERRIDE;
 
-    void SetPriority( int nPriority ) { m_nPriority = nPriority; }
-    int  GetPriority() const { return m_nPriority; }
+	// Message / new virtual methods matching retail GamepadUIButton slots [260, 286..288]
+	MESSAGE_FUNC( OnSiblingGamepadUIButtonOpened, "OnSiblingGamepadUIButtonOpened" );
+	MESSAGE_FUNC( OnHotkey, "Hotkey" ) {}
+	virtual void RunAnimations( ButtonState::State eState );
+	virtual ButtonState::State GetCurrentButtonState();
 
-    void SetFooterButton( FooterButton button );
-    FooterButton GetFooterButton() const;
+	// Rendering helpers usable by subclasses
+	void PaintButton();
+	void PaintBorders();
+	int PaintText();
+	void DoAnimations( bool bForce = false );
 
-    void SetForwardToParent( bool bForwardToParent );
-    bool GetForwardToParent() const;
+	// Footer / navigation / metadata accessors
+	void SetFooterButton( int nFooterButton );
+	int GetFooterButton() const { return m_nFooterButton; }
+	bool IsFooterButton() const { return m_nFooterButton != 0; }
 
-          GamepadUIString& GetButtonText()              { return m_strButtonText; }
-    const GamepadUIString& GetButtonText()        const { return m_strButtonText; }
-          GamepadUIString& GetButtonDescription()       { return m_strButtonDescription; }
-    const GamepadUIString& GetButtonDescription() const { return m_strButtonDescription; }
+	void SetForwardToParent( bool bForward ) { m_bForwardToParent = bForward; }
+	bool GetForwardToParent() const { return m_bForwardToParent; }
 
-    virtual ButtonState GetCurrentButtonState();
+	void SetCategory( const char *pszCategory );
+	const char *GetCategory() const;
 
-    bool IsFooterButton() const;
+	void SetPriority( int nPriority ) { m_nPriority = nPriority; }
+	int GetPriority() const { return m_nPriority; }
 
-    float GetDrawHeight() const { return m_flHeight + m_flExtraHeight; }
-    float GetMaxHeight() const { return m_flHeightAnimationValue[ ButtonStates::Over ] + m_flCachedExtraHeight; }
+	void SetAllCaps( bool bAllCaps );
+	bool IsAllCaps() const { return m_bButtonAllCaps; }
 
-    void SetMouseNavigate( bool bMouseNavigate ) { m_bMouseNavigate = bMouseNavigate; }
+	void SetButtonText( const char *pszText );
+	void SetButtonText( const wchar_t *pwszText );
+	void SetButtonDescription( const char *pszDescription );
+	void SetButtonDescription( const wchar_t *pwszDescription );
+	const GamepadUIString &GetButtonText() const { return m_strButtonText; }
+	const GamepadUIString &GetButtonDescription() const { return m_strButtonDescription; }
+
+	float GetCurrentWidth() const { return m_flWidth; }
+	float GetCurrentHeight() const { return m_flHeight + m_flExtraHeight; }
+	float GetExtraHeight() const { return m_flExtraHeight; }
+	float GetWrappedDescriptionHeight() const { return m_flWrappedDescriptionHeight; }
+
+	vgui::HFont GetTextFont() const { return m_hTextFont; }
+	vgui::HFont GetTextFontOver() const { return m_hTextFontOver; }
+	vgui::HFont GetDescriptionFont() const { return m_hDescriptionFont; }
+
+	static bool s_bSuppressNav;
 
 protected:
+	void InitCommon( vgui::Panel *pActionSignalTarget, const char *pszSchemeFile, const char *pszCommand );
+	void RegisterSchemeValues();
 
-    ButtonState m_ePreviousState = ButtonStates::Out;
+	ButtonState::State	m_ePreviousState;
+	bool				m_bButtonAllCaps;
+	bool				m_bControllerDepressed;
+	bool				m_bNavigated;
+	bool				m_bForwardToParent;
+	bool				m_bAllowMouseNav;
 
-    bool m_bCursorOver = false;
-    bool m_bControllerPressed = false;
-    bool m_bNavigateTo = false;
-    bool m_bForwardToParent = false;
-    bool m_bMouseNavigate = true;
+	// Dynamic extra height animation for wrapped descriptions
+	float				m_flExtraHeight;
+	float				m_flWrappedDescriptionHeight;
+	float				m_flExtraHeightTarget;
+	float				m_flExtraHeightStart;
+	float				m_flExtraHeightStartTime;
 
-    float m_flExtraHeight = 0;
-    float m_flCachedExtraHeight = 0;
-    float m_flTargetExtraHeight = 0;
-    float m_flLastExtraHeight = 0;
-    float m_flExtraHeightTime = 0;
+	int					m_nFooterButton;
+	GamepadUIString		m_strButtonText;
+	GamepadUIString		m_strButtonDescription;
+	GamepadUIGlyph		m_Glyph;
+	CUtlString			m_strCategory;
+	int					m_nPriority;
 
-    FooterButton m_eFooterButton = FooterButtons::None;
+	// Animated panel properties (matched to retail CPanelAnimationVar + SchemeValueMap)
+	CPanelAnimationVar( float, m_flWidth, "m_flWidth", "392" );
+	float m_flWidthState[ButtonState::Count];
+	float m_flWidthAnimDuration;
 
-    GamepadUIString m_strButtonText;
-    GamepadUIString m_strButtonDescription;
-    GamepadUIGlyph m_glyph;
+	CPanelAnimationVar( float, m_flHeight, "m_flHeight", "40" );
+	float m_flHeightState[ButtonState::Count];
+	float m_flHeightAnimDuration;
 
-public:
+	CPanelAnimationVar( float, m_flTextOffsetX, "m_flTextOffsetX", "10" );
+	float m_flTextOffsetXState[ButtonState::Count];
+	float m_flTextOffsetXAnimDuration;
 
-    int m_nPriority = 0;
+	CPanelAnimationVar( float, m_flTextOffsetY, "m_flTextOffsetY", "0" );
+	float m_flTextOffsetYState[ButtonState::Count];
+	float m_flTextOffsetYAnimDuration;
 
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( float, m_flWidth,                "Button.Width",               "392",             SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( float, m_flHeight,               "Button.Height",              "40",              SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( float, m_flTextOffsetX,          "Button.Text.OffsetX",        "10",              SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( float, m_flTextOffsetY,          "Button.Text.OffsetY",        "0",               SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( float, m_flDescriptionOffsetX,   "Button.Description.OffsetX", "0",               SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( float, m_flDescriptionOffsetY,   "Button.Description.OffsetY", "0",               SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colBackgroundColor,     "Button.Background",          "0 0 0 0",         SchemeValueTypes::Color );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colTextColor,           "Button.Text",                "255 255 255 255", SchemeValueTypes::Color );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colDescriptionColor,    "Button.Description",         "255 255 255 255", SchemeValueTypes::Color );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( float, m_flGlyphFade,            "Button.Glyphs.Fade",         "0",               SchemeValueTypes::Float );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( bool,  m_bDescriptionHide,       "Button.Description.Hide",    "0",               SchemeValueTypes::Bool );
+	CPanelAnimationVar( float, m_flDescriptionOffsetX, "m_flDescriptionOffsetX", "0" );
+	float m_flDescriptionOffsetXState[ButtonState::Count];
+	float m_flDescriptionOffsetXAnimDuration;
 
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( float, m_flTextLeftBorder,       "Button.Text.LeftBorder",       "0",               SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colLeftBorder,          "Button.Background.LeftBorder", "0 0 0 0",         SchemeValueTypes::Color );
+	CPanelAnimationVar( float, m_flDescriptionOffsetY, "m_flDescriptionOffsetY", "0" );
+	float m_flDescriptionOffsetYState[ButtonState::Count];
+	float m_flDescriptionOffsetYAnimDuration;
 
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( float, m_flTextBottomBorder,       "Button.Text.BottomBorder",       "0",               SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colBottomBorder,          "Button.Background.BottomBorder", "0 0 0 0",         SchemeValueTypes::Color );
+	CPanelAnimationVar( Color, m_colBackgroundColor, "m_colBackgroundColor", "0 0 0 0" );
+	Color m_colBackgroundColorState[ButtonState::Count];
+	float m_flBackgroundAnimDuration;
 
-    GAMEPADUI_PANEL_PROPERTY( bool, m_CenterX,          "Button.Text.CenterX",     "0", SchemeValueTypes::Bool );
-    GAMEPADUI_PANEL_PROPERTY( bool, m_bDescriptionWrap, "Button.Description.Wrap", "1", SchemeValueTypes::Bool );
+	CPanelAnimationVar( Color, m_colTextColor, "m_colTextColor", "255 255 255 255" );
+	Color m_colTextColorState[ButtonState::Count];
+	float m_flTextAnimDuration;
 
-    vgui::HFont m_hTextFont        = vgui::INVALID_FONT;
-    vgui::HFont m_hTextFontOver    = vgui::INVALID_FONT;
-    vgui::HFont m_hDescriptionFont = vgui::INVALID_FONT;
+	CPanelAnimationVar( Color, m_colDescriptionColor, "m_colDescriptionColor", "255 255 255 255" );
+	Color m_colDescriptionColorState[ButtonState::Count];
+	float m_flDescriptionAnimDuration;
+
+	CPanelAnimationVar( float, m_flBackgroundBlurAmount, "m_flBackgroundBlurAmount", "0" );
+	float m_flBackgroundBlurAmountState[ButtonState::Count];
+	float m_flBackgroundBlurAnimDuration;
+
+	CPanelAnimationVar( float, m_flGlyphFade, "m_flGlyphFade", "0" );
+	float m_flGlyphFadeState[ButtonState::Count];
+	float m_flGlyphFadeAnimDuration;
+
+	CPanelAnimationVar( bool, m_bDescriptionHide, "m_bDescriptionHide", "0" );
+	bool m_bDescriptionHideState[ButtonState::Count];
+	float m_flDescriptionHideAnimDuration;
+
+	CPanelAnimationVar( float, m_flTextLeftBorder, "m_flTextLeftBorder", "0" );
+	float m_flTextLeftBorderState[ButtonState::Count];
+	float m_flTextLeftBorderAnimDuration;
+
+	CPanelAnimationVar( Color, m_colLeftBorder, "m_colLeftBorder", "0 0 0 0" );
+	Color m_colLeftBorderState[ButtonState::Count];
+	float m_flLeftBorderAnimDuration;
+
+	CPanelAnimationVar( float, m_flTextBottomBorder, "m_flTextBottomBorder", "0" );
+	float m_flTextBottomBorderState[ButtonState::Count];
+	float m_flTextBottomBorderAnimDuration;
+
+	CPanelAnimationVar( Color, m_colBottomBorder, "m_colBottomBorder", "0 0 0 0" );
+	Color m_colBottomBorderState[ButtonState::Count];
+	float m_flBottomBorderAnimDuration;
+
+	GAMEPADUI_PANEL_PROPERTY_BOOL( m_CenterX, "Button.Text.CenterX", "0" );
+	GAMEPADUI_PANEL_PROPERTY_BOOL( m_bDescriptionWrap, "Button.Description.Wrap", "1" );
+
+	vgui::HFont m_hTextFont;
+	vgui::HFont m_hTextFontOver;
+	vgui::HFont m_hDescriptionFont;
 };
 
 #endif // GAMEPADUI_BUTTON_H

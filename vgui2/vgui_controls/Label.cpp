@@ -88,6 +88,7 @@ void Label::Init()
 	_fontOverrideName = NULL;
 	m_bWrap = false;
 	m_bCenterWrap = false;
+	VGUI_NOV2024_ONLY( m_bAllCaps = false; )
 	m_bAutoWideToContents = false;
 	m_bUseProportionalInsets = false;
 	m_bAutoWideDirty = false;
@@ -144,6 +145,16 @@ void Label::GetContentSize(int &wide, int &tall)
 
 	tall = max((ty1 - ty0) + _textInset[1], iTall);
 }
+
+#if !defined( VGUI_CONTROLS_OCT2024 )
+//-----------------------------------------------------------------------------
+// Purpose: Return the size of the text image
+//-----------------------------------------------------------------------------
+void Label::GetTextImageSize( int &wide, int &tall )
+{
+	_textImage->GetSize( wide, tall );
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Calculate the keyboard key that is a hotkey 
@@ -361,14 +372,8 @@ void Label::SetTextInset(int xInset, int yInset)
 //-----------------------------------------------------------------------------
 void Label::GetTextInset(int *xInset, int *yInset )
 {
-	if ( xInset )
-	{
-		*xInset = _textInset[0];
-	}
-	if ( yInset )
-	{
-		*yInset = _textInset[1];
-	}
+	*xInset = _textInset[0];
+	*yInset = _textInset[1];
 }
 
 //-----------------------------------------------------------------------------
@@ -826,7 +831,7 @@ int Label::AddImage(IImage *image, int offset)
 {
 	int newImage = _imageDar.AddToTail();
 	_imageDar[newImage].image = image;
-	_imageDar[newImage].offset = (short)offset;
+	_imageDar[newImage].offset = offset;
 	_imageDar[newImage].xpos = -1;
 	_imageDar[newImage].width = -1;
 	InvalidateLayout();
@@ -864,7 +869,7 @@ void Label::SetImageAtIndex(int index, IImage *image, int offset)
 	if ( _imageDar[index].image != image || _imageDar[index].offset != offset)
 	{
 		_imageDar[index].image = image;
-		_imageDar[index].offset = (short)offset;
+		_imageDar[index].offset = offset;
 		InvalidateLayout();
 	}
 }
@@ -931,7 +936,7 @@ void Label::SetImagePreOffset(int index, int preOffset)
 {
 	if (_imageDar.IsValidIndex(index) && _imageDar[index].offset != preOffset)
 	{
-		_imageDar[index].offset = (short)preOffset;
+		_imageDar[index].offset = preOffset;
 		InvalidateLayout();
 	}
 }
@@ -941,8 +946,8 @@ void Label::SetImagePreOffset(int index, int preOffset)
 //-----------------------------------------------------------------------------
 void Label::SetImageBounds(int index, int x, int width)
 {
-	_imageDar[index].xpos = (short)x;
-	_imageDar[index].width = (short)width;
+	_imageDar[index].xpos = x;
+	_imageDar[index].width = width;
 }
 
 //-----------------------------------------------------------------------------
@@ -1249,12 +1254,21 @@ void Label::ApplySettings( KeyValues *inResourceData )
 
 	int inset_x = inResourceData->GetInt("textinsetx", _textInset[0]);
 	int inset_y = inResourceData->GetInt("textinsety", _textInset[1]);
+	VGUI_NOV2024_ONLY( float flInsetY = inResourceData->GetFloat("textinsety", (float)_textInset[1]); )
 	// Had to play it safe and add a new key for backwards compatibility
 	m_bUseProportionalInsets = inResourceData->GetInt("use_proportional_insets", 0) > 0;
 	if ( m_bUseProportionalInsets )
 	{
 		inset_x = scheme()->GetProportionalScaledValueEx( GetScheme(), inset_x );
 	}
+
+#if !defined( VGUI_CONTROLS_OCT2024 )
+	if ( m_bUseProportionalInsets && !inResourceData->IsEmpty( "textinsety" ) )
+	{
+		int nScale = scheme()->GetProportionalScaledValueEx( GetScheme(), 1000 );
+		inset_y = int( ceilf( ( flInsetY * nScale ) / 1000.0f ) );
+	}
+#endif
 
 	SetTextInset( inset_x, inset_y );
 

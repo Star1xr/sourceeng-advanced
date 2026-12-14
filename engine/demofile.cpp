@@ -345,13 +345,13 @@ int CDemoFile::ReadRawData( char *buffer, int length )
 	int size;
 	
 	Assert( m_pBuffer && m_pBuffer->IsValid() );
-	if ( !m_pBuffer || !m_pBuffer->IsValid() )
+	size = m_pBuffer->GetInt();
+
+	if ( buffer && (length < size) )
 	{
-		Host_EndGame(true, "Error reading demo message data.\n");
+		DevMsg("CDemoFile::ReadRawData: buffe overflow (%i).\n", size );
 		return -1;
 	}
-
-	size = m_pBuffer->GetInt();
 
 	if ( !buffer )
 	{
@@ -364,12 +364,18 @@ int CDemoFile::ReadRawData( char *buffer, int length )
 	{
 		// given buffer is too small
 		DevMsg("CDemoFile::ReadRawData: buffer overflow (%i).\n", size );
-		m_pBuffer->SeekGet( CUtlBuffer::SEEK_CURRENT, -(int)sizeof( int ) ); // rewind our get pointer
+		m_pBuffer->SeekGet( CUtlBuffer::SEEK_CURRENT, size );
 		return -1;
 	}
 
 	// read data into buffer
 	m_pBuffer->Get( buffer, size );
+
+	if ( !m_pBuffer || !m_pBuffer->IsValid() )
+	{
+		Host_EndGame(true, "Error reading demo message data.\n");
+		return -1;
+	}
 
 	return size;
 }

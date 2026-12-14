@@ -87,7 +87,7 @@ extern ConVar sensitivity;
 
 static C_BasePlayer *s_pLocalPlayer = NULL;
 
-static ConVar	cl_customsounds ( "cl_customsounds", "1", 0, "Enable customized player sound playback" );
+static ConVar	cl_customsounds ( "cl_customsounds", "0", 0, "Enable customized player sound playback" );
 static ConVar	spec_track		( "spec_track", "0", 0, "Tracks an entity in spec mode" );
 static ConVar	cl_smooth		( "cl_smooth", "1", 0, "Smooth view/eye origin after prediction errors" );
 static ConVar	cl_smoothtime	( 
@@ -185,6 +185,10 @@ BEGIN_RECV_TABLE_NOBASE( CPlayerLocalData, DT_Local )
 	RecvPropVector( RECVINFO( m_skybox3d.fog.dirPrimary ) ),
 	RecvPropInt( RECVINFO( m_skybox3d.fog.colorPrimary ) ),
 	RecvPropInt( RECVINFO( m_skybox3d.fog.colorSecondary ) ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	RecvPropInt( RECVINFO( m_skybox3d.fog.colorPrimaryHDR ) ),
+	RecvPropInt( RECVINFO( m_skybox3d.fog.colorSecondaryHDR ) ),
+#endif
 	RecvPropFloat( RECVINFO( m_skybox3d.fog.start ) ),
 	RecvPropFloat( RECVINFO( m_skybox3d.fog.end ) ),
 	RecvPropFloat( RECVINFO( m_skybox3d.fog.maxdensity ) ),
@@ -2807,17 +2811,17 @@ bool C_BasePlayer::GetSteamID( CSteamID *pID )
 	player_info_t pi;
 	if ( engine->GetPlayerInfo( entindex(), &pi ) )
 	{
-		if ( pi.friendsID && steamapicontext && steamapicontext->SteamUtils() )
+		if ( pi.friendsID && SteamUtils() )
 		{
 #if 1	// new
 			static EUniverse universe = k_EUniverseInvalid;
 
 			if ( universe == k_EUniverseInvalid )
-				universe = steamapicontext->SteamUtils()->GetConnectedUniverse();
+				universe = SteamUtils()->GetConnectedUniverse();
 
 			pID->InstancedSet( pi.friendsID, 1, universe, k_EAccountTypeIndividual );
 #else	// old
-			pID->InstancedSet( pi.friendsID, 1, steamapicontext->SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
+			pID->InstancedSet( pi.friendsID, 1, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
 #endif
 
 			return true;

@@ -1772,6 +1772,7 @@ void CMorphMgr::AllocateMaterials()
 	pVMTKeyValues->SetString( "$nocull", "1" );
 	pVMTKeyValues->SetString( "$ignorez", "1" );
 	m_pVisualizeMorphAccum = g_pMaterialSystem->CreateMaterial( "___visualizeMorphAccum.vmt", pVMTKeyValues );
+	m_pVisualizeMorphAccum->IncrementReferenceCount();
 
 	if ( !m_bUsingConstantRegisters )
 	{
@@ -1780,12 +1781,14 @@ void CMorphMgr::AllocateMaterials()
 		pVMTKeyValues->SetString( "$nocull", "1" );
 		pVMTKeyValues->SetString( "$ignorez", "1" );
 		m_pRenderMorphWeight = g_pMaterialSystem->CreateMaterial( "___morphweight.vmt", pVMTKeyValues );
+		m_pRenderMorphWeight->IncrementReferenceCount();
 
 		pVMTKeyValues = new KeyValues( "debugmorphaccumulator" );
 		pVMTKeyValues->SetString( "$basetexture", "_rt_MorphWeight" );
 		pVMTKeyValues->SetString( "$nocull", "1" );
 		pVMTKeyValues->SetString( "$ignorez", "1" );
 		m_pVisualizeMorphWeight = g_pMaterialSystem->CreateMaterial( "___visualizeMorphWeight.vmt", pVMTKeyValues );
+		m_pVisualizeMorphWeight->IncrementReferenceCount();
 	}
 }
 

@@ -256,7 +256,7 @@ void CHLTVDemoRecorder::RecordStringTables()
 	// kludge
 	void *data = NULL;
 	int dataLen = 512 * 1024;
-	while ( dataLen <= DEMO_FILE_MAX_STRINGTABLE_SIZE )
+	while ( true )
 	{
 		data = realloc( data, dataLen );
 		bf_write buf( data, dataLen );
@@ -277,10 +277,6 @@ void CHLTVDemoRecorder::RecordStringTables()
 		dataLen *= 2;
 	}
 
-	if ( dataLen > DEMO_FILE_MAX_STRINGTABLE_SIZE )
-	{
-		Warning( "Failed to RecordStringTables. Trying to record string table that's bigger than max string table size\n" );
-	}
 
 	free(data);
 }

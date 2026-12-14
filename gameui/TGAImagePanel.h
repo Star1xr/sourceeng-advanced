@@ -26,6 +26,7 @@ public:
 
 	~CTGAImagePanel();
 
+	void SetTGA( const char *filename, const char *pathID );
 	void SetTGA( const char *filename );
 	void SetTGANonMod( const char *filename );
 
@@ -34,7 +35,6 @@ public:
 private:
 	int m_iTextureID;
 	int m_iImageWidth, m_iImageHeight;
-	int m_iImageRealWidth, m_iImageRealHeight;
 	bool m_bHasValidTexture, m_bLoadedTexture;
 	char m_szTGAName[256];
 };

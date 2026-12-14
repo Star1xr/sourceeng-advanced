@@ -9,6 +9,11 @@
 #include "vgui_surfacelib/FontManager.h"
 #include <vgui/ISurface.h>
 #include <tier0/dbg.h>
+#include <tier0/icommandline.h>
+#if defined( VGUI_FONT_FREETYPE ) && defined( VGUI_FONT_INTERFACE )
+#include "tier1/KeyValues.h"
+#include "SDL.h"
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
@@ -26,6 +31,14 @@ extern bool s_bSupportsUnicode;
 #endif
 
 //-----------------------------------------------------------------------------
+// Purpose: -freetype forces FreeType for system fonts
+//-----------------------------------------------------------------------------
+bool UseFreetypeFonts()
+{
+	return CommandLine()->CheckParm( "-freetype" ) != NULL;
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: singleton accessor
 //-----------------------------------------------------------------------------
 CFontManager &FontManager()
@@ -38,12 +51,18 @@ CFontManager &FontManager()
 //-----------------------------------------------------------------------------
 CFontManager::CFontManager()
 {
+	m_bFreetypeInitialized = false;
+
 	// add a single empty font, to act as an invalid font handle 0
 	m_FontAmalgams.EnsureCapacity( MAX_INITIAL_FONTS );
 	m_FontAmalgams.AddToTail();
 	m_Win32Fonts.EnsureCapacity( MAX_INITIAL_FONTS );
 
-#ifdef POSIX
+#if defined( VGUI_FONT_FREETYPE ) && defined( VGUI_FONT_INTERFACE )
+	library = NULL;
+	m_pFcConfig = NULL;
+	m_pFontDataHelper = NULL;
+#elif defined( VGUI_FONT_FREETYPE )
 	FT_Error error = FT_Init_FreeType( &library ); 
 	if ( error )
 		Error( "Unable to initalize freetype library, is it installed?" );
@@ -58,6 +77,52 @@ CFontManager::CFontManager()
 
 	m_pFileSystem = NULL;
 	m_pMaterialSystem = NULL;
+#if defined( VGUI_FONT_FREETYPE ) && defined( VGUI_FONT_INTERFACE )
+	InitFreetype();
+#endif
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: FreeType is set up by the constructor where it is used
+//-----------------------------------------------------------------------------
+void CFontManager::InitFreetype()
+{
+#if defined( VGUI_FONT_FREETYPE ) && defined( VGUI_FONT_INTERFACE )
+	if ( m_bFreetypeInitialized || !m_pFileSystem )
+		return;
+
+	KeyValues *pFontInfo = new KeyValues( "FontInfo" );
+	if ( pFontInfo->LoadFromFile( m_pFileSystem, "resource/FontInfo.kv", "PLATFORM" ) )
+	{
+		for ( KeyValues *pSubKey = pFontInfo->GetFirstSubKey(); pSubKey; pSubKey = pSubKey->GetNextKey() )
+		{
+			if ( !V_strcmp( pSubKey->GetString(), "freetype2" ) )
+			{
+				m_FontFileNames.AddString( pSubKey->GetName() );
+				Msg( "[CFontManager] Forcing freetype2 for %s\n", pSubKey->GetName() );
+			}
+		}
+	}
+	pFontInfo->deleteThis();
+
+	char szFontConfigPath[1024];
+	m_pFileSystem->RelativePathToFullPath( "fontconfig/fonts.conf", "PLATFORM", szFontConfigPath, sizeof( szFontConfigPath ) );
+	V_StripFilename( szFontConfigPath );
+	SDL_setenv( "FONTCONFIG_PATH", szFontConfigPath, 1 );
+
+	V_MakeAbsolutePath( szFontConfigPath, sizeof( szFontConfigPath ), "." );
+	SDL_setenv( "PANGO_SYSCONFDIR", szFontConfigPath, 1 );
+	SDL_setenv( "PANGO_LIBDIR", szFontConfigPath, 1 );
+
+	FT_Error error = FT_Init_FreeType( &library );
+	if ( error )
+		Error( "Unable to initalize freetype library, is it installed?" );
+
+	m_pFcConfig = FcInitLoadConfigAndFonts();
+	FcConfigSetCurrent( m_pFcConfig );
+
+	m_bFreetypeInitialized = true;
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -75,7 +140,7 @@ CFontManager::~CFontManager()
 {
 	ClearAllFonts();
 	m_FontAmalgams.RemoveAll();
-#ifdef POSIX
+#ifdef VGUI_FONT_FREETYPE
 	FT_Done_FreeType( library );
 #endif
 }
@@ -115,6 +180,35 @@ bool CFontManager::SetFontGlyphSet(HFont font, const char *windowsFontName, int 
 	return SetFontGlyphSet( font, windowsFontName, tall, weight, blur, scanlines, flags, 0, 0);
 }
 
+#ifdef LINUX
+static const struct { const char *src; const char *dst; } g_LinuxFontAliases[] =
+{
+	{ "Trebuchet MS", "DejaVu Sans" },
+	{ "Verdana", "DejaVu Sans" },
+	{ "Verdana Bold Italic", "DejaVu Sans" },
+	{ "Verdana Bold", "DejaVu Sans" },
+	{ "Verdana Italic", "DejaVu Sans" },
+	{ "Tahoma", "DejaVu Sans" },
+	{ "Arial", "Liberation Sans" },
+	{ "Arial Bold", "Liberation Sans" },
+	{ "Courier", "Liberation Mono" },
+	{ "Courier New", "Liberation Mono" },
+	{ "Lucida Console", "Liberation Mono" },
+	{ "Impact", "DejaVu Sans" },
+	{ NULL, NULL }
+};
+
+const char *RemapLinuxFontName( const char *windowsFontName )
+{
+	for ( int i = 0; g_LinuxFontAliases[i].src; i++ )
+	{
+		if ( !Q_stricmp( g_LinuxFontAliases[i].src, windowsFontName ) )
+			return g_LinuxFontAliases[i].dst;
+	}
+	return windowsFontName;
+}
+#endif
+
 //-----------------------------------------------------------------------------
 // Purpose: Sets the valid glyph ranges for a font created by CreateFont()
 //-----------------------------------------------------------------------------
@@ -152,12 +246,26 @@ bool CFontManager::SetFontGlyphSet(HFont font, const char *windowsFontName, int 
 			}
 		}
 	}
+#ifdef LINUX
+	windowsFontName = RemapLinuxFontName( windowsFontName );
+#endif
+	if ( !windowsFontName || !windowsFontName[0] )
+	{
+		windowsFontName = "";
+	}
 	font_t *winFont = CreateOrFindWin32Font( windowsFontName, tall, weight, blur, scanlines, flags );
 
 
 	// cycle until valid english/extended font support has been created
 	do
 	{
+#ifdef VGUI_FONT_INTERFACE
+		if ( winFont && winFont->SupportsFullCharacterRange() )
+		{
+			bForceSingleFontForXbox = true;
+		}
+#endif
+
 		// add to the amalgam
 		if ( bForceSingleFontForXbox || IsFontForeignLanguageCapable( windowsFontName ) )
 		{
@@ -247,7 +355,7 @@ bool CFontManager::SetBitmapFontGlyphSet(HFont font, const char *windowsFontName
 	if ( winFont )
 	{
 		// bitmap fonts are only 0-255
-		m_FontAmalgams[font].AddFont( winFont, 0x0000, 0x00FF );
+		m_FontAmalgams[font].AddFont( (font_t *)winFont, 0x0000, 0x00FF );
 		return true;
 	}
 
@@ -280,7 +388,59 @@ font_t *CFontManager::CreateOrFindWin32Font(const char *windowsFontName, int tal
 		i = m_Win32Fonts.AddToTail();
 		m_Win32Fonts[i] = NULL;
 
-#ifdef POSIX
+#if defined( VGUI_FONT_FREETYPE ) && defined( VGUI_FONT_INTERFACE )
+		int memSize = 0;
+		bool bItalic = ( flags & vgui::ISurface::FONTFLAG_ITALIC ) != 0;
+		bool bForceFreetype = m_FontFileNames.Find( windowsFontName ) != UTL_INVAL_SYMBOL;
+		bool bUseFreetype = UseFreetypeFonts() || bForceFreetype;
+
+#ifdef WIN32
+		if ( !bUseFreetype )
+		{
+			m_Win32Fonts[i] = new CWin32Font();
+			if ( m_Win32Fonts[i]->Create( windowsFontName, NULL, 0, tall, weight, blur, scanlines, flags ) )
+			{
+				winFont = m_Win32Fonts[i];
+			}
+			else
+			{
+				delete m_Win32Fonts[i];
+				m_Win32Fonts.Remove( i );
+				return NULL;
+			}
+		}
+		else
+#endif
+		{
+			void *pchFontData = m_pFontDataHelper( windowsFontName, memSize, NULL, false, weight, bItalic );
+			if ( !pchFontData )
+			{
+				char *filename = CLinuxFont::GetFontFileName( windowsFontName, weight, bItalic );
+				if ( filename )
+				{
+					pchFontData = m_pFontDataHelper( windowsFontName, memSize, filename, false, weight, bItalic );
+					free( filename );
+				}
+			}
+
+			if ( pchFontData )
+			{
+				m_Win32Fonts[i] = new CLinuxFont();
+				if ( m_Win32Fonts[i]->Create( windowsFontName, pchFontData, memSize, tall, weight, blur, scanlines, flags ) )
+				{
+					winFont = m_Win32Fonts[i];
+				}
+			}
+
+			if ( !winFont )
+			{
+				if ( m_Win32Fonts[i] )
+					delete m_Win32Fonts[i];
+				m_Win32Fonts.Remove( i );
+				return NULL;
+			}
+		}
+#elif defined( VGUI_FONT_FREETYPE )
 		int memSize = 0;
 		void *pchFontData = m_pFontDataHelper( windowsFontName, memSize, NULL );
 
@@ -315,6 +475,8 @@ font_t *CFontManager::CreateOrFindWin32Font(const char *windowsFontName, int tal
 			return NULL;
 		}
 
+#elif defined( VGUI_FONT_INTERFACE )
+		// no system font implementation on this platform
 #else
 		m_Win32Fonts[i] = new font_t();
 		if (m_Win32Fonts[i]->Create(windowsFontName, tall, weight, blur, scanlines, flags))
@@ -356,7 +518,7 @@ CBitmapFont *CFontManager::CreateOrFindBitmapFont(const char *windowsFontName, f
 		}
 
 		CBitmapFont *bitmapFont = reinterpret_cast< CBitmapFont* >( font );
-		if ( bitmapFont->IsEqualTo( windowsFontName, scalex, scaley, flags ) )
+		if ( bitmapFont->IsEqualTo_Bitmap( windowsFontName, scalex, scaley, flags ) )
 		{
 			winFont = bitmapFont;
 			break;
@@ -371,10 +533,10 @@ CBitmapFont *CFontManager::CreateOrFindBitmapFont(const char *windowsFontName, f
 		i = m_Win32Fonts.AddToTail();
 
 		CBitmapFont *bitmapFont = new CBitmapFont();
-		if ( bitmapFont->Create( windowsFontName, scalex, scaley, flags ) )
+		if ( bitmapFont->Create_Bitmap( windowsFontName, scalex, scaley, flags ) )
 		{
 			// add to the list
-			m_Win32Fonts[i] = bitmapFont;
+			m_Win32Fonts[i] = (font_t *)bitmapFont;
 			winFont = bitmapFont;
 		}
 		else
@@ -421,11 +583,6 @@ font_t *CFontManager::GetFontForChar(vgui::HFont font, wchar_t wch)
 //-----------------------------------------------------------------------------
 void CFontManager::GetCharABCwide(HFont font, int ch, int &a, int &b, int &c)
 {
-	if ( !m_FontAmalgams.IsValidIndex( font ) )
-	{
-		a = b = c = 0;
-		return;
-	}
 
 	font_t *winFont = m_FontAmalgams[font].GetFontForChar(ch);
 	if (winFont)
@@ -517,8 +674,8 @@ void CFontManager::GetTextSize(HFont font, const wchar_t *text, int &wide, int &
 	tall = GetFontTall(font);
 	
 	float xx = 0;
-	char chBefore = 0;
-	char chAfter = 0;
+	wchar_t chBefore = 0;
+	wchar_t chAfter = 0;
 	for (int i = 0; ; i++)
 	{
 		wchar_t ch = text[i];
@@ -750,7 +907,7 @@ void CFontManager::GetKernedCharWidth( vgui::HFont font, wchar_t ch, wchar_t chB
 	if ( m_FontAmalgams[font].GetFontForChar( chAfter ) != pFont )
 		chAfter = 0;
 
-#ifdef POSIX
+#if defined( VGUI_FONT_FREETYPE ) || defined( VGUI_FONT_INTERFACE )
 	pFont->GetKernedCharWidth( ch, chBefore, chAfter, wide, flabcA, flabcC );
 #else
 	pFont->GetKernedCharWidth( ch, chBefore, chAfter, wide, flabcA );

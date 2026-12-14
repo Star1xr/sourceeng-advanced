@@ -11,6 +11,308 @@
 
 #ifndef _WIN32
 
+#if !defined( PLATFORM_64BITS )
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <sys/time.h>
+#include <sys/types.h>
+
+#include "TextConsoleUnix.h"
+#include "tier0/icommandline.h"
+#include "filesystem.h"
+
+#define CONSOLE_LOG_FILE "console.log"
+
+bool CTextConsoleUnix::Init()
+{
+	static struct termios termNew;
+	sigset_t block_ttou;
+
+	sigemptyset( &block_ttou );
+	sigaddset( &block_ttou, SIGTTOU );
+	sigprocmask( SIG_BLOCK, &block_ttou, NULL );
+
+	tty = stdout;
+
+	// this code is for echo-ing key presses to the connected tty
+	// (which is != STDOUT)
+	if ( isatty( STDIN_FILENO ) )
+	{
+		tty = fopen( ctermid( NULL ), "w+" );
+		if ( !tty )
+		{
+			printf( "Unable to open tty(%s) for output\n", ctermid( NULL ) );
+			tty = stdout;
+		}
+		else
+		{
+			setbuf( tty, NULL ); // turn buffering off
+		}
+	}
+	else
+	{
+		tty = fopen( "/dev/null", "w+" );
+		if ( !tty )
+		{
+			tty = stdout;
+		}
+	}
+
+	tcgetattr( STDIN_FILENO, &termStored );
+
+	memcpy( &termNew, &termStored, sizeof( struct termios ) );
+
+	// Disable canonical mode, and set buffer size to 1 byte
+	termNew.c_lflag &= ( ~ICANON );
+	termNew.c_cc[ VMIN ] = 1;
+	termNew.c_cc[ VTIME ] = 0;
+
+	// disable echo
+	termNew.c_lflag &= ( ~ECHO );
+
+	tcsetattr( STDIN_FILENO, TCSANOW, &termNew );
+	sigprocmask( SIG_UNBLOCK, &block_ttou, NULL );
+
+	m_bConDebug = CommandLine()->FindParm( "-condebug" ) != 0;
+	if ( m_bConDebug && CommandLine()->FindParm( "-conclearlog" ) )
+	{
+		g_pFullFileSystem->RemoveFile( CONSOLE_LOG_FILE, "GAME" );
+	}
+
+	return CTextConsole::Init();
+}
+
+void CTextConsoleUnix::ShutDown( void )
+{
+	sigset_t block_ttou;
+
+	sigemptyset( &block_ttou );
+	sigaddset( &block_ttou, SIGTTOU );
+	sigprocmask( SIG_BLOCK, &block_ttou, NULL );
+	tcsetattr( STDIN_FILENO, TCSANOW, &termStored );
+	sigprocmask( SIG_UNBLOCK, &block_ttou, NULL );
+
+	CTextConsole::ShutDown();
+}
+
+// return 0 if the kb isn't hit
+int CTextConsoleUnix::kbhit( void )
+{
+	fd_set rfds;
+	struct timeval tv;
+
+	// Watch stdin (fd 0) to see when it has input.
+	FD_ZERO( &rfds );
+	FD_SET( STDIN_FILENO, &rfds );
+
+	// Return immediately.
+	tv.tv_sec = 0;
+	tv.tv_usec = 0;
+
+	// Must be in raw or cbreak mode for this to work correctly.
+	return select( STDIN_FILENO + 1, &rfds, NULL, NULL, &tv ) != -1 && FD_ISSET( STDIN_FILENO, &rfds );
+}
+
+char * CTextConsoleUnix::GetLine( void )
+{
+	// early return for 99.999% case :)
+	if ( !kbhit() )
+		return NULL;
+
+	ESCAPE_STATE es = ESCAPE_CLEAR;
+	sigset_t block_ttou;
+
+	sigemptyset( &block_ttou );
+	sigaddset( &block_ttou, SIGTTOU );
+	sigaddset( &block_ttou, SIGTTIN );
+	sigprocmask( SIG_BLOCK, &block_ttou, NULL );
+
+	while ( 1 )
+	{
+		char	ch;
+		int		nLen;
+
+		if ( !kbhit() )
+			break;
+
+		ch = 0;
+		int numRead = read( STDIN_FILENO, &ch, 1 );
+		if ( !numRead )
+			break;
+
+		switch ( ch )
+		{
+		case '\n':	// Enter
+			es = ESCAPE_CLEAR;
+
+			nLen = ReceiveNewline();
+			if ( nLen )
+			{
+				sigprocmask( SIG_UNBLOCK, &block_ttou, NULL );
+				return m_szConsoleText;
+			}
+			break;
+
+		case 127:	// Backspace
+		case '\b':	// Backspace
+			es = ESCAPE_CLEAR;
+			ReceiveBackspace();
+			break;
+
+		case '\t':	// TAB
+			es = ESCAPE_CLEAR;
+			ReceiveTab();
+			break;
+
+		case 27:	// Escape character
+			es = ESCAPE_RECEIVED;
+			break;
+
+		case '[':	// 2nd part of escape sequence
+		case 'O':
+		case 'o':
+			switch ( es )
+			{
+			case ESCAPE_CLEAR:
+			case ESCAPE_BRACKET_RECEIVED:
+				es = ESCAPE_CLEAR;
+				ReceiveStandardChar( ch );
+				break;
+
+			case ESCAPE_RECEIVED:
+				es = ESCAPE_BRACKET_RECEIVED;
+				break;
+			}
+			break;
+
+		case 'A':
+			if ( es == ESCAPE_BRACKET_RECEIVED )
+			{
+				es = ESCAPE_CLEAR;
+				ReceiveUpArrow();
+			}
+			else
+			{
+				es = ESCAPE_CLEAR;
+				ReceiveStandardChar( ch );
+			}
+			break;
+
+		case 'B':
+			if ( es == ESCAPE_BRACKET_RECEIVED )
+			{
+				es = ESCAPE_CLEAR;
+				ReceiveDownArrow();
+			}
+			else
+			{
+				es = ESCAPE_CLEAR;
+				ReceiveStandardChar( ch );
+			}
+			break;
+
+		case 'C':
+			if ( es == ESCAPE_BRACKET_RECEIVED )
+			{
+				es = ESCAPE_CLEAR;
+				ReceiveRightArrow();
+			}
+			else
+			{
+				es = ESCAPE_CLEAR;
+				ReceiveStandardChar( ch );
+			}
+			break;
+
+		case 'D':
+			if ( es == ESCAPE_BRACKET_RECEIVED )
+			{
+				es = ESCAPE_CLEAR;
+				ReceiveLeftArrow();
+			}
+			else
+			{
+				es = ESCAPE_CLEAR;
+				ReceiveStandardChar( ch );
+			}
+			break;
+
+		default:
+			if ( es != ESCAPE_BRACKET_RECEIVED )	// Just eat this char if it's an unsupported escape
+			{
+				if ( ( ch >= ' ' ) && ( ch <= '~' ) )	// dont' accept nonprintable chars
+				{
+					es = ESCAPE_CLEAR;
+					ReceiveStandardChar( ch );
+				}
+			}
+			break;
+		}
+
+		fflush( stdout );
+	}
+
+	sigprocmask( SIG_UNBLOCK, &block_ttou, NULL );
+	return NULL;
+}
+
+void CTextConsoleUnix::PrintRaw( const char * pszMsg, int nChars )
+{
+	if ( nChars <= 0 )
+	{
+		nChars = strlen( pszMsg );
+		if ( nChars <= 0 )
+			return;
+	}
+
+	if ( m_bConDebug )
+	{
+		FileHandle_t fh = g_pFullFileSystem->Open( CONSOLE_LOG_FILE, "a" );
+		if ( fh != FILESYSTEM_INVALID_HANDLE )
+		{
+			g_pFullFileSystem->Write( pszMsg, nChars, fh );
+			g_pFullFileSystem->Close( fh );
+		}
+	}
+
+	fwrite( pszMsg, 1, nChars, stdout );
+}
+
+void CTextConsoleUnix::Echo( const char * pszMsg, int nChars )
+{
+	if ( nChars <= 0 )
+	{
+		nChars = strlen( pszMsg );
+		if ( nChars <= 0 )
+			return;
+	}
+
+	fwrite( pszMsg, 1, nChars, tty );
+}
+
+int CTextConsoleUnix::GetWidth( void )
+{
+	struct winsize ws;
+	int nWidth;
+
+	nWidth = 0;
+
+	if ( ioctl( STDOUT_FILENO, TIOCGWINSZ, &ws ) == 0 )
+	{
+		nWidth = (int)ws.ws_col;
+	}
+
+	if ( nWidth <= 1 )
+	{
+		nWidth = 80;
+	}
+
+	return nWidth;
+}
+#else
 #include <sys/ioctl.h>
 
 #include "TextConsoleUnix.h"
@@ -45,12 +347,12 @@ TINFO_SYM(int,    tgetflag, (char *id), (id), return);
 TINFO_SYM(int,    tgetnum,  (char *id), (id), return);
 TINFO_SYM(int,    tgetent,  (char *bufp, const char *name), (bufp, name), return);
 TINFO_SYM(char *, tgetstr,  (char *id, char **area), (id, area), return);
-
 #endif // LINUX
-
-//----------------------------------------------------------------------------------------------------------------------
-// init_tinfo_functions
-//----------------------------------------------------------------------------------------------------------------------
+#if !defined( PLATFORM_64BITS )
+#define PRESET_READER_THREADID()
+#else // the reader thread can test g_threadid before pthread_create has stored it
+#define PRESET_READER_THREADID() ( g_threadid = (pthread_t)0 )
+#endif
 static bool init_tinfo_functions()
 {
 #if !defined( LINUX )
@@ -177,7 +479,8 @@ static bool add_command( const char *cmd, int cmd_len )
 			pthread_mutex_lock( &g_lock );
 			if ( g_Commands.Count() < 32 )
 			{
-				CUtlString szCommand( cmd, cmd_len );
+				CUtlString szCommand;
+				szCommand.SetDirect( cmd, cmd_len );
 				g_Commands.AddToTail( szCommand );
 
 				g_ProcessingCommands = true;
@@ -307,7 +610,7 @@ bool CTextConsoleUnix::Init()
 		void *(*terminal_threadproc) (void *) = editline_threadproc;
 		if ( !init_tinfo_functions() )
 			terminal_threadproc = fgets_threadproc;
-
+		PRESET_READER_THREADID();
 		if ( pthread_create( &g_threadid, NULL, terminal_threadproc, (void *)m_tty ) != 0 )
 		{
 			g_threadid = (pthread_t)-1;
@@ -418,5 +721,6 @@ int CTextConsoleUnix::GetWidth()
 
 	return nWidth;
 }
+#endif
 
 #endif // !_WIN32

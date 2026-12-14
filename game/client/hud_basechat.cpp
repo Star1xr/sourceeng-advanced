@@ -653,7 +653,6 @@ CBaseHudChat::CBaseHudChat( const char *pElementName )
 	}
 
 	m_pChatHistory = new CHudChatHistory( this, "HudChatHistory" );
-	m_pFilterPanel = NULL;
 
 	CreateChatLines();
 	CreateChatInputLine();
@@ -1082,7 +1081,7 @@ void CBaseHudChat::OnTick( void )
 	if ( line )
 	{
 		vgui::HFont font = line->GetFont();
-		m_iFontHeight = vgui::scheme()->GetProportionalScaledValue(vgui::surface()->GetFontTall( font )) + 2;
+		m_iFontHeight = vgui::surface()->GetFontTall( font ) + 2;
 
 		// Put input area at bottom
 

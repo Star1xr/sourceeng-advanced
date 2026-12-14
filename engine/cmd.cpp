@@ -205,10 +205,6 @@ CON_COMMAND( BindToggle, "Performs a bind <key> \"increment var <cvar> 0 1 1\"" 
 	Cbuf_InsertText( newCmd );
 }
 
-CON_COMMAND_F( PerfMark, "inserts a telemetry marker into the stream. If args are provided, they will be included.", FCVAR_NONE )
-{
-	// Nothing to do, we had our message written out by Cbuf_ExecuteCommand. 
-}
 
 
 //-----------------------------------------------------------------------------
@@ -251,33 +247,6 @@ void Cbuf_AddText( const char *pText )
 // Escape an argument for a command. This *can* fail as many characters cannot
 // actually be passed through the old command syntax...
 //-----------------------------------------------------------------------------
-bool Cbuf_EscapeCommandArg( const char *pText, char *pOut, unsigned int nOut )
-{
-	// Okay, so, to be honest, all we can do with the super limited syntax is ensure we don't have quotes or control
-	// characters, and then wrap the string in quotes. Hence escape *argument*. Anything more advanced than that is just
-	// not allowable.
-	if ( !pText || !*pText )
-		return false;
-
-	for (const char *pChar = pText; pChar && *pChar; pChar++ )
-	{
-		// ASCII control characters (codepoints <= 31) are just not sane to pass to this system. This includes \n and
-		// \r.
-		if ( *pChar <= (char)31 )
-			return false;
-
-		// Can't quote these with current syntax.
-		if ( *pChar == '"' )
-			return false;
-	}
-
-	// Room for quotes+null in out?
-	if ( !pOut || nOut < (unsigned int)V_strlen( pText ) + 3 )
-		return false;
-
-	V_snprintf( pOut, nOut, "\"%s\"", pText );
-	return true;
-}
 
 //-----------------------------------------------------------------------------
 // Adds command text at the beginning of the buffer
@@ -464,6 +433,7 @@ static char const *Cmd_TranslateFileAssociation(char const *param )
 	return retval;
 }
 
+
 //-----------------------------------------------------------------------------
 // Purpose: Adds command line parameters as script statements
 // Commands lead with a +, and continue until a - or another +
@@ -493,7 +463,7 @@ CON_COMMAND( stuffcmds, "Parses and stuffs command line + commands to command bu
 		if (szParm[0] == '-') 
 		{
 			// skip -XXX options and eat their args
-			const char *szValue = CommandLine()->ParmValueByIndex( i );
+			const char *szValue = CommandLine()->ParmValue( szParm );
 			if ( szValue )
 				i++;
 			continue;
@@ -501,7 +471,7 @@ CON_COMMAND( stuffcmds, "Parses and stuffs command line + commands to command bu
 		if (szParm[0] == '+')
 		{
 			// convert +XXX options and stuff them into the build buffer
-			const char *szValue = CommandLine()->ParmValueByIndex( i );
+			const char *szValue = CommandLine()->ParmValue( szParm );
 			if (szValue)
 			{
 				build.PutString(va("%s %s\n", szParm+1, szValue));
@@ -569,26 +539,32 @@ void Cmd_Exec_f( const CCommand &args )
 	LOCK_COMMAND_BUFFER();
 	char	fileName[MAX_OSPATH];
 
-	int argc = args.ArgC();
-
-	if ( argc != 2 )
+	if ( args.ArgC() < 2 )
 	{
-		ConMsg( "exec <filename>: execute a script file\n" );
+		ConMsg( "exec <filename> [path id]: execute a script file\n" );
 		return;
 	}
 
 	const char *szFile = args[1];
 
-	const char *pPathID = "*";
+	const char *pPathID = ( args.ArgC() >= 3 ) ? args[2] : "*";
 
-	Q_snprintf( fileName, sizeof( fileName ), "//%s/cfg/%s", pPathID, szFile );
-	Q_DefaultExtension( fileName, ".cfg", sizeof( fileName ) );
-
-	// check path validity
-	if ( !COM_IsValidPath( fileName ) )
+	if ( !Q_stricmp( pPathID, "T" ) )
 	{
-		ConMsg( "exec %s: invalid path.\n", fileName );
-		return;
+		// Tools path...
+		Q_snprintf( fileName, sizeof( fileName ), "T:/cfg/%s", szFile );
+	}
+	else
+	{
+		Q_snprintf( fileName, sizeof( fileName ), "//%s/cfg/%s", pPathID, szFile );
+		Q_DefaultExtension( fileName, ".cfg", sizeof( fileName ) );
+
+		// check path validity
+		if ( !COM_IsValidPath( fileName ) )
+		{
+			ConMsg( "exec %s: invalid path.\n", fileName );
+			return;
+		}
 	}
 
 	// check for invalid file extensions
@@ -624,13 +600,13 @@ void Cmd_Exec_f( const CCommand &args )
 		}
 	}
 
-	char *buf = new char[16384];
-	int len = 0;
-	char *f = (char *)COM_LoadStackFile( fileName, buf, 16384, len );
+	char buf[16384];
+	char *f;
+	int len;
+	f = (char *)COM_LoadStackFile( fileName, buf, sizeof( buf ), len );
 	if ( !f )
 	{
 		ConMsg( "exec: couldn't exec %s\n", szFile );
-		delete[] buf;
 		return;
 	}
 
@@ -659,6 +635,9 @@ void Cmd_Exec_f( const CCommand &args )
 		if ( Q_strlen( com_token ) <= 0 )
 			break;
 
+		if ( pszDataPtr && Q_strlen( pszDataPtr ) > 0 && pszDataPtr[0] == '#' )
+			continue;
+
 		Cbuf_InsertText( com_token );
 
 		// Execute all commands provoked by the current line read from the file
@@ -685,8 +664,6 @@ void Cmd_Exec_f( const CCommand &args )
 			free( f );
 		}
 	}
-
-	delete[] buf;
 
 	// force any queued convar changes to flush before reading/writing them
 	UpdateMaterialSystemConfig();
@@ -1048,12 +1025,6 @@ const ConCommandBase *Cmd_ExecuteCommand( const CCommand &command, cmd_source_t 
 		}
 	}
 
-	// Bail out before we update convars if we're runnign in default mode.
-	if ( pCommand && src == src_command && CommandLine()->CheckParm( "-default" ) && !pCommand->IsFlagSet( FCVAR_EXEC_DESPITE_DEFAULT ) )
-	{
-		Msg( "Ignoring cvar \"%s\" due to -default on command line\n", pCommand->GetName() );
-		return NULL;
-	}
 
 	// check cvars
 	if ( cv->IsCommand( command ) )

@@ -15,11 +15,6 @@
 #include "tier0/vprof.h"
 #include "checksum_crc.h"
 #include "tier0/icommandline.h"
-#if defined( CLIENT_DLL )
-#include "clientmode_shared.h"
-#include <vgui/ISurface.h>
-#include <vgui/IScheme.h>
-#endif
 
 #if defined( TF_CLIENT_DLL ) || defined( TF_DLL )
 #include "tf_shareddefs.h"
@@ -316,6 +311,17 @@ public:
 		{
 			soundemitterbase->AddSoundOverrides( scriptfile );
 		}
+#endif
+#ifdef HL2_ANNIVERSARY_NOV2024
+		// sound scripts from workshop addons
+		FileFindHandle_t hFind;
+		for ( const char *pszFile = g_pFullFileSystem->FindFirstEx( "scripts" CORRECT_PATH_SEPARATOR_S "game_sounds_*.txt", "WORKSHOP_ASSET_TRACKING", &hFind ); pszFile; pszFile = g_pFullFileSystem->FindNext( hFind ) )
+		{
+			char szFile[1024];
+			V_sprintf_safe( szFile, "scripts/%s", pszFile );
+			soundemitterbase->AddSoundOverrides( szFile );
+		}
+		g_pFullFileSystem->FindClose( hFind );
 #endif
 
 #if !defined( CLIENT_DLL )
@@ -1026,24 +1032,6 @@ CON_COMMAND_F( sv_soundemitter_flush, "Flushes the sounds.txt system (server onl
 #endif
 {
 	S_SoundEmitterSystemFlush( );
-}
-
-
-// Merged episodes: merged_switch changes the mounted content; the sound script
-// manifest depends on it, so rebuild the sound script system (not a cheat command,
-// it is issued by the engine right after the switch).
-#if defined( CLIENT_DLL )
-CON_COMMAND_F( merged_reload_cl, "Reload sound scripts after merged_switch (client)", FCVAR_HIDDEN | FCVAR_DONTRECORD )
-#else
-CON_COMMAND_F( merged_reload_sv, "Reload sound scripts after merged_switch (server)", FCVAR_HIDDEN | FCVAR_DONTRECORD )
-#endif
-{
-	g_SoundEmitterSystem.Shutdown();
-	g_SoundEmitterSystem.Init();
-#if !defined( CLIENT_DLL )
-	g_SoundEmitterSystem.LevelInitPreEntity();
-	ClearModelSoundsCache();
-#endif
 }
 
 #if !defined(_RETAIL)

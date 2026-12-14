@@ -351,7 +351,7 @@ bool CDmxSerializer::UnserializeAttributes( CUtlBuffer &buf, CDmxElement *pEleme
 		}
 		else
 		{
-			buf.GetString( nameBuf );
+			buf.GetString( nameBuf, sizeof( nameBuf ) );
 			pName = nameBuf;
 		}
 		DmAttributeType_t nAttributeType = (DmAttributeType_t)buf.GetChar();
@@ -431,15 +431,12 @@ bool CDmxSerializer::Unserialize( CUtlBuffer &buf, int nEncodingVersion, CDmxEle
 	if ( bReadStringTable )
 	{
 		nStrings = buf.GetShort();
-		if ( nStrings > 0 )
-		{
-			offsetTable = ( int* )stackalloc( nStrings * sizeof( int ) );
+		offsetTable = ( int* )stackalloc( nStrings * sizeof( int ) );
 
-			// this causes entire string table to be mapped in memory at once
-			int nStringMemoryUsage = GetStringOffsetTable( buf, offsetTable, nStrings );
-			stringTable = ( char* )stackalloc( nStringMemoryUsage * sizeof( char ) );
-			buf.Get( stringTable, nStringMemoryUsage );
-		}
+		// this causes entire string table to be mapped in memory at once
+		int nStringMemoryUsage = GetStringOffsetTable( buf, offsetTable, nStrings );
+		stringTable = ( char* )stackalloc( nStringMemoryUsage * sizeof( char ) );
+		buf.Get( stringTable, nStringMemoryUsage );
 	}
 
 	// Read in the element count.
@@ -450,11 +447,6 @@ bool CDmxSerializer::Unserialize( CUtlBuffer &buf, int nEncodingVersion, CDmxEle
 		return true;
 	}
 
-	if ( nElementCount < 0 || ( bReadStringTable && !stringTable ) )
-	{
-		// Invalid file. Non-empty files with a string table need at least one to associate with elements.
-		return false;
-	}
 
 	char pTypeBuf[256];
 	char pName[2048];
@@ -465,7 +457,7 @@ bool CDmxSerializer::Unserialize( CUtlBuffer &buf, int nEncodingVersion, CDmxEle
 	for ( int i = 0; i < nElementCount; ++i )
 	{
 		const char *pType = NULL;
-		if ( stringTable )
+		if ( bReadStringTable )
 		{
 			int si = buf.GetShort();
 			if ( si >= nStrings )
@@ -474,10 +466,10 @@ bool CDmxSerializer::Unserialize( CUtlBuffer &buf, int nEncodingVersion, CDmxEle
 		}
 		else
 		{
-			buf.GetString( pTypeBuf );
+			buf.GetString( pTypeBuf, sizeof( pTypeBuf ) );
 			pType = pTypeBuf;
 		}
-		buf.GetString( pName );
+		buf.GetString( pName, sizeof( pName ) );
 		buf.Get( &id, sizeof(DmObjectId_t) );
 
 		CDmxElement *pElement = new CDmxElement( pType );
@@ -562,20 +554,14 @@ bool ReadDMXHeader( CUtlBuffer &buf, char *pEncodingName, int nEncodingNameLen, 
 	bool bBufHasCRLF = buf.ContainsCRLF();
 	buf.SetBufferType( true, !bBufIsText || bBufHasCRLF );
 
-	char header[ DMX_MAX_HEADER_LENGTH ] = { 0 };
+	char header[ DMX_MAX_HEADER_LENGTH ];
 	bool bOk = buf.ParseToken( DMX_VERSION_STARTING_TOKEN, DMX_VERSION_ENDING_TOKEN, header, sizeof( header ) );
 	if ( bOk )
 	{
 #ifdef _WIN32
 		int nAssigned = sscanf_s( header, "encoding %s %d format %s %d\n", pEncodingName, nEncodingNameLen, &nEncodingVersion, pFormatName, nFormatNameLen, &nFormatVersion );
 #else
-		// sscanf considered harmful. We don't have POSIX 2008 support on OS X and "C11 Annex K" is optional... (optional specs considered useful)
-		char pTmpEncodingName[ sizeof( header ) ] = { 0 };
-		char pTmpFormatName  [ sizeof( header ) ] = { 0 };
-		int nAssigned = sscanf( header, "encoding %s %d format %s %d\n", pTmpEncodingName, &nEncodingVersion, pTmpFormatName, &nFormatVersion );
-		bOk = ( V_strlen( pTmpEncodingName ) < nEncodingNameLen ) && ( V_strlen( pTmpFormatName ) < nFormatNameLen );
-		V_strncpy( pEncodingName, pTmpEncodingName, nEncodingNameLen );
-		V_strncpy( pFormatName, pTmpFormatName, nFormatNameLen );
+		int nAssigned = sscanf( header, "encoding %s %d format %s %d\n", pEncodingName, &nEncodingVersion, pFormatName, &nFormatVersion );
 #endif
 		bOk = bOk && ( nAssigned == 4 );
 		if ( bOk )

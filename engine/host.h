@@ -88,6 +88,7 @@ void Host_EndGame (bool bShowMainMenu, PRINTF_FORMAT_STRING const char *message,
 // build info
 // day counter from Sep 30 2003
 extern int build_number( void );
+void GetPlatformMapPath( const char *pMapPath, char *pPlatformMapPath, int maxLength );
 
 
 // Choke local client's/server's packets?

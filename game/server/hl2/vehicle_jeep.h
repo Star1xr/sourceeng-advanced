@@ -121,6 +121,8 @@ private:
 
 protected:
 
+	NOV2024_VIRTUAL void UpdateSteeringAngle( void );
+	NOV2024_ONLY( virtual bool IsJalopy( void ); )
 	virtual void HandleWater( void );
 	bool		 CheckWater( void );
 

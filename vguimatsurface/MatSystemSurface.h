@@ -108,7 +108,6 @@ public:
 
 	virtual bool DrawGetTextureFile(int id, char *filename, int maxlen );
 	virtual int	 DrawGetTextureId( char const *filename );
-	virtual int  DrawGetTextureId( ITexture *pTexture );
 	virtual void DrawSetTextureFile(int id, const char *filename, int hardwareFilter, bool forceReload);
 	virtual void DrawSetTexture(int id);
 	virtual void DrawGetTextureSize(int id, int &wide, int &tall);
@@ -233,9 +232,10 @@ public:
 	virtual void Begin3DPaint( int iLeft, int iTop, int iRight, int iBottom, bool bRenderToTexture = true );
 	virtual void End3DPaint();
 
-	virtual void BeginSkinCompositionPainting() OVERRIDE;
-	virtual void EndSkinCompositionPainting() OVERRIDE;
-	virtual void ClearFontGlyphTextures() OVERRIDE;
+	void BeginSkinCompositionPainting();
+	void EndSkinCompositionPainting();
+
+	virtual void DrawSetTextureRGBAEx2( int id, const unsigned char *rgba, int wide, int tall, ImageFormat imageFormat, bool bNoPointSample, bool bAdditive ) OVERRIDE;
 
 	// Disable clipping during rendering
 	virtual void DisableClipping( bool bDisable ) OVERRIDE;
@@ -330,7 +330,7 @@ public:
 
 	virtual const char *GetWebkitHTMLUserAgentString() { return "Valve Client"; }
 
-	virtual void *Deprecated_AccessChromeHTMLController() { return NULL; }
+	virtual void *AccessChromeHTMLController() { return m_pChromeHTMLController; }
 
 	virtual void SetFullscreenViewport( int x, int y, int w, int h ) OVERRIDE;
 	virtual void SetFullscreenViewportAndRenderTarget( int x, int y, int w, int h, ITexture *pRenderTarget ) OVERRIDE;
@@ -467,9 +467,14 @@ private:
 	// Stack of paint state...
 	CUtlVector<	PaintState_t > m_PaintStateStack;
 
+	// present in the retail layout; nothing in this module uses it
+	CUtlVector< int > m_UnusedList;
+	void *m_pChromeHTMLController;
+
 	vgui::HFont				m_hCurrentFont;
 	vgui::HCursor			_currentCursor;
 	bool					m_cursorAlwaysVisible;
+	int						m_nUnused;
 
 	// The currently bound texture
 	int m_iBoundTexture;
@@ -478,6 +483,9 @@ private:
 	enum { MAX_BATCHED_CHAR_VERTS = 4096 };
 	vgui::Vertex_t m_BatchedCharVerts[ MAX_BATCHED_CHAR_VERTS ];
 	int m_nBatchedCharVertCount;
+
+	// the batched characters are colour glyphs, drawn untinted
+	bool m_bBatchedColorGlyphs;
 
 	// What's the rectangle we're drawing in 3D paint mode?
 	int m_n3DLeft, m_n3DRight, m_n3DTop, m_n3DBottom;
@@ -556,8 +564,21 @@ private:
 	int m_nFullscreenViewportWidth;
 	int m_nFullscreenViewportHeight;
 	ITexture *m_pFullscreenRenderTarget;
+	bool m_bUnused;
 
-#if defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
+#if defined( VGUI_FONT_FREETYPE ) && defined( VGUI_FONT_INTERFACE )
+	struct font_entry
+	{
+		void *data;
+		int size;
+		int weight;
+		bool italic;
+	};
+
+	static CUtlDict< CUtlVector< font_entry > *, unsigned short > m_FontData;
+
+	static void *FontDataHelper( const char *pchFontName, int &size, const char *fontFileName, bool bRegister, int weight, bool italic );
+#elif defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
 	struct font_entry
 	{
 		void *data;

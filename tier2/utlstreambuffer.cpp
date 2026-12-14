@@ -40,7 +40,8 @@ CUtlStreamBuffer::CUtlStreamBuffer( const char *pFileName, const char *pPath, in
 
 	if ( bDelayOpen )
 	{
-		m_pFileName = V_strdup( pFileName );
+		m_pFileName = new char[ Q_strlen( pFileName ) + 1 ];
+		Q_strcpy( m_pFileName, pFileName );
 
 		if ( pPath )
 		{

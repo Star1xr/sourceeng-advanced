@@ -31,6 +31,10 @@
 // memdbgon -must- be the last include file in a .cpp file.
 #include "tier0/memdbgon.h"
 
+#if !defined( OSX )
+bool g_bUsePseudoBufs = ( Plat_GetCommandLineA() ) ? ( strstr( Plat_GetCommandLineA(), "-gl_enable_pseudobufs" ) != NULL ) : false;
+bool g_bDisableStaticBuffer = ( Plat_GetCommandLineA() ) ? ( strstr( Plat_GetCommandLineA(), "-gl_disable_static_buffer" ) != NULL ) : false;
+#else
 // 7LS TODO : took out cmdline here
 bool g_bUsePseudoBufs = false; //( Plat_GetCommandLineA() ) ? ( strstr( Plat_GetCommandLineA(), "-gl_enable_pseudobufs" ) != NULL ) : false;
 #ifdef OSX
@@ -38,6 +42,7 @@ bool g_bUsePseudoBufs = false; //( Plat_GetCommandLineA() ) ? ( strstr( Plat_Get
 bool g_bDisableStaticBuffer = true;
 #else
 bool g_bDisableStaticBuffer = false; //( Plat_GetCommandLineA() ) ? ( strstr( Plat_GetCommandLineA(), "-gl_disable_static_buffer" ) != NULL ) : false;
+#endif
 #endif
 
 // http://www.opengl.org/registry/specs/ARB/vertex_buffer_object.txt
@@ -57,6 +62,7 @@ bool CGLMBuffer::m_bStaticBufferUsed[ GL_MAX_STATIC_BUFFERS ];
 
 extern bool g_bNullD3DDevice; 
 
+#if defined( OSX )
 //===========================================================================//
 
 static uint gMaxPersistentOffset[kGLMNumBufferTypes] =
@@ -180,6 +186,7 @@ void CPersistentBuffer::Append( uint nSize )
 }
 
 //===========================================================================//
+#endif
 
 #if GL_ENABLE_INDEX_VERIFICATION
 
@@ -453,8 +460,10 @@ CGLMBuffer::CGLMBuffer( GLMContext *pCtx, EGLMBufferType type, uint size, uint o
 
 	m_pStaticBuffer = NULL;
 	m_nPinnedMemoryOfs = -1;
+#if defined( OSX )
 	m_nPersistentBufferStartOffset = 0;
 	m_bUsingPersistentBuffer = false;
+#endif
 
 	m_bEnableAsyncMap = false;
 	m_bEnableExplicitFlush = false;
@@ -702,6 +711,7 @@ void CGLMBuffer::Lock( GLMBuffLockParams *pParams, char **pAddressOut )
 #endif
 
 	m_pStaticBuffer = NULL;
+#if defined( OSX )
 	bool bUsingPersistentBuffer = false;
 
 	uint padding = 0;
@@ -717,6 +727,7 @@ void CGLMBuffer::Lock( GLMBuffLockParams *pParams, char **pAddressOut )
 			padding = pParams->m_nOffset - persistentBufferOffset;
 		}
 	}
+#endif
 	
 	if ( m_bPseudo )
 	{
@@ -765,6 +776,7 @@ void CGLMBuffer::Lock( GLMBuffLockParams *pParams, char **pAddressOut )
 		}
 #endif
 	}
+#if defined( OSX )
 	else if ( m_bDynamic && gGL->m_bHave_GL_ARB_buffer_storage && ( m_pCtx->GetCurPersistentBuffer( m_type )->GetBytesRemaining() >= ( pParams->m_nSize + padding ) ) )
 	{
 		CPersistentBuffer *pTempBuffer = m_pCtx->GetCurPersistentBuffer( m_type );
@@ -792,6 +804,7 @@ void CGLMBuffer::Lock( GLMBuffLockParams *pParams, char **pAddressOut )
 
 		//DevMsg( " --> buff=%x, startOffset=%d, paramsOffset=%d, persistOffset = %d\n", this, m_nPersistentBufferStartOffset, pParams->m_nOffset, persistentBufferOffset );
 	}
+#endif
 #ifndef OSX
 	else if ( m_bDynamic && gGL->m_bHave_GL_AMD_pinned_memory && ( m_pCtx->GetCurPinnedMemoryBuffer()->GetBytesRemaining() >= pParams->m_nSize ) )
 	{
@@ -812,7 +825,15 @@ void CGLMBuffer::Lock( GLMBuffLockParams *pParams, char **pAddressOut )
 		pTempBuffer->Append( pParams->m_nSize );
 	}
 #endif // OSX
+#if !defined( OSX )
+	else if ( !m_pCtx->m_bPreferMapBufferRange && !g_bDisableStaticBuffer && ( pParams->m_bDiscard || pParams->m_bNoOverwrite ) && ( pParams->m_nSize <= GL_STATIC_BUFFER_SIZE ) )
+#elif defined( OSX )
+	// On macOS Metal-backed OpenGL, glBufferSubData on a streaming VBO/IBO stalls
+	// (~20ms/frame vs ~0.4ms/frame with GL_APPLE_flush_buffer_range unsynchronized map+flush).
+	else if ( !gGL->m_bHave_GL_APPLE_flush_buffer_range && !g_bDisableStaticBuffer && ( pParams->m_bDiscard || pParams->m_bNoOverwrite ) && ( pParams->m_nSize <= GL_STATIC_BUFFER_SIZE ) )
+#else
 	else if ( !g_bDisableStaticBuffer && ( pParams->m_bDiscard || pParams->m_bNoOverwrite ) && ( pParams->m_nSize <= GL_STATIC_BUFFER_SIZE ) )
+#endif
 	{
 #if TOGL_SUPPORT_NULL_DEVICE
 		if ( !g_bNullD3DDevice )
@@ -874,7 +895,11 @@ void CGLMBuffer::Lock( GLMBuffLockParams *pParams, char **pAddressOut )
 		}
 
 		// adjust async map option appropriately, leave explicit flush unchanged
+#ifdef OSX
+		SetModes( pParams->m_bNoOverwrite || pParams->m_bDiscard, m_bEnableExplicitFlush, pParams->m_bDiscard );
+#else
 		SetModes( pParams->m_bNoOverwrite, m_bEnableExplicitFlush );
+#endif
 
 		// map
 		char *mapPtr;
@@ -942,6 +967,7 @@ void CGLMBuffer::Lock( GLMBuffLockParams *pParams, char **pAddressOut )
 		m_dirtyMaxOffset = pParams->m_nOffset + pParams->m_nSize;
 	}
 
+#if defined( OSX )
 	if ( m_bUsingPersistentBuffer != bUsingPersistentBuffer )
 	{
 		// Up the revision number when switching from a persistent to a non persistent buffer (or vice versa)
@@ -949,6 +975,7 @@ void CGLMBuffer::Lock( GLMBuffLockParams *pParams, char **pAddressOut )
 		m_nRevision++;
 		m_bUsingPersistentBuffer = bUsingPersistentBuffer;
 	}
+#endif
 
 	m_bMapped = true;
 
@@ -1098,6 +1125,7 @@ void CGLMBuffer::Unlock( int nActualSize, const void *pActualData )
 	}
 	else
 #endif // !OSX
+#if defined( OSX )
 	if ( m_bUsingPersistentBuffer )
 	{
 		if ( nActualSize )
@@ -1108,7 +1136,9 @@ void CGLMBuffer::Unlock( int nActualSize, const void *pActualData )
 			//DevMsg( "   <-- actualSize=%d, persistOffset = %d\n", nActualSize, pTempBuffer->GetOffset() );
 		}
 	}
-	else if ( m_pStaticBuffer )
+	else
+#endif
+	if ( m_pStaticBuffer )
 	{
 #if TOGL_SUPPORT_NULL_DEVICE
 		if ( !g_bNullD3DDevice )
@@ -1116,6 +1146,8 @@ void CGLMBuffer::Unlock( int nActualSize, const void *pActualData )
 		{
 			if ( nActualSize )
 			{
+#if !defined( OSX )
+#endif
 				tmZone( TELEMETRY_LEVEL2, TMZF_NONE, "UnlockSubData" );
 
 	#ifdef REPORT_LOCK_TIME
@@ -1166,6 +1198,8 @@ void CGLMBuffer::Unlock( int nActualSize, const void *pActualData )
 	}
 	else
 	{
+#if !defined( OSX )
+#endif
 		tmZone( TELEMETRY_LEVEL2, TMZF_NONE, "UnlockUnmap" );
 
 		if ( pActualData )
@@ -1178,7 +1212,11 @@ void CGLMBuffer::Unlock( int nActualSize, const void *pActualData )
 		Assert( nActualSize <= (int)( m_dirtyMaxOffset - m_dirtyMinOffset ) );
 
 		// time to do explicit flush (currently m_bEnableExplicitFlush is always true)
+#ifdef OSX
+		if ( m_bEnableExplicitFlush && nActualSize > 0 )
+#else
 		if ( m_bEnableExplicitFlush )
+#endif
 		{
 			FlushRange( m_dirtyMinOffset, nActualSize );
 		}
@@ -1209,7 +1247,9 @@ void CGLMBuffer::Unlock( int nActualSize, const void *pActualData )
 	m_bMapped = false;
 }
 
+#if defined( OSX )
 GLuint CGLMBuffer::GetHandle() const
 { 
 	return ( m_bUsingPersistentBuffer ? m_pCtx->GetCurPersistentBuffer( m_type )->GetHandle() : m_nHandle ); 
 }
+#endif

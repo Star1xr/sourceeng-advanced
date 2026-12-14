@@ -81,18 +81,14 @@ ConVar	sk_dmg_inflict_scale3( "sk_dmg_inflict_scale3", "0.75", FCVAR_REPLICATED 
 // Damage scale for damage taken by the player on each skill level.
 ConVar	sk_dmg_take_scale1( "sk_dmg_take_scale1", "0.50", FCVAR_REPLICATED );
 ConVar	sk_dmg_take_scale2( "sk_dmg_take_scale2", "1.00", FCVAR_REPLICATED );
-#ifdef HL2_EPISODIC
-	ConVar	sk_dmg_take_scale3( "sk_dmg_take_scale3", "2.0", FCVAR_REPLICATED );
-#else
 	ConVar	sk_dmg_take_scale3( "sk_dmg_take_scale3", "1.50", FCVAR_REPLICATED );
-#endif//HL2_EPISODIC
 
 ConVar	sk_allow_autoaim( "sk_allow_autoaim", "1", FCVAR_REPLICATED | FCVAR_ARCHIVE_XBOX );
 
 // Autoaim scale
-ConVar	sk_autoaim_scale1( "sk_autoaim_scale1", "1.0", FCVAR_REPLICATED );
-ConVar	sk_autoaim_scale2( "sk_autoaim_scale2", "1.0", FCVAR_REPLICATED );
-//ConVar	sk_autoaim_scale3( "sk_autoaim_scale3", "0.0", FCVAR_REPLICATED ); NOT CURRENTLY OFFERED ON SKILL 3
+NOV2024_ONLY( ConVar	sc_autoaim_scale( "sc_autoaim_scale", "1.0", FCVAR_REPLICATED | FCVAR_ARCHIVE ); ) OCT2024_ONLY( ConVar	sk_autoaim_scale1( "sk_autoaim_scale1", "1.0", FCVAR_REPLICATED ); )
+NOV2024_ONLY( ConVar	joy_autoaim_scale( "joy_autoaim_scale", "1.0", FCVAR_REPLICATED | FCVAR_ARCHIVE ); ) OCT2024_ONLY( ConVar	sk_autoaim_scale2( "sk_autoaim_scale2", "1.0", FCVAR_REPLICATED ); )
+NOV2024_ONLY( ConVar	m_autoaim_scale( "m_autoaim_scale", "1.0", FCVAR_REPLICATED | FCVAR_ARCHIVE ); )
 
 // Quantity scale for ammo received by the player.
 ConVar	sk_ammo_qty_scale1 ( "sk_ammo_qty_scale1", "1.20", FCVAR_REPLICATED );
@@ -181,6 +177,11 @@ ConVar	sk_max_gauss_round		( "sk_max_gauss_round", "0", FCVAR_REPLICATED );
 ConVar	sk_npc_dmg_gunship			( "sk_npc_dmg_gunship", "0", FCVAR_REPLICATED );
 ConVar	sk_npc_dmg_gunship_to_plr	( "sk_npc_dmg_gunship_to_plr", "0", FCVAR_REPLICATED );
 
+// Strider minigun
+NOV2024_ONLY( ConVar	sk_npc_dmg_strider_to_plr	( "sk_npc_dmg_strider_to_plr", "5", FCVAR_REPLICATED ); )
+NOV2024_ONLY( ConVar	sk_npc_dmg_strider			( "sk_npc_dmg_strider", "5", FCVAR_REPLICATED ); )
+NOV2024_ONLY( ConVar	sk_max_strider				( "sk_max_strider", "15", FCVAR_REPLICATED ); )
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : iDmgType - 
@@ -188,12 +189,17 @@ ConVar	sk_npc_dmg_gunship_to_plr	( "sk_npc_dmg_gunship_to_plr", "0", FCVAR_REPLI
 //-----------------------------------------------------------------------------
 int CHalfLife2::Damage_GetTimeBased( void )
 {
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	int iDamage = ( DMG_PARALYZE | DMG_NERVEGAS | DMG_POISON | DMG_RADIATION | DMG_DROWNRECOVER | DMG_ACID | DMG_SLOWBURN );
-	return iDamage;
-#else
-	return BaseClass::Damage_GetTimeBased();
+		int iDamage = ( DMG_PARALYZE | DMG_NERVEGAS | DMG_POISON | DMG_RADIATION | DMG_DROWNRECOVER | DMG_ACID | DMG_SLOWBURN );
+		return iDamage;
 #endif
+	}
+	else
+	{
+		return BaseClass::Damage_GetTimeBased();
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -204,12 +210,17 @@ int CHalfLife2::Damage_GetTimeBased( void )
 bool CHalfLife2::Damage_IsTimeBased( int iDmgType )
 {
 	// Damage types that are time-based.
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	// This makes me think EP2 should have its own rules, but they are #ifdef all over in here.
-	return ( ( iDmgType & ( DMG_PARALYZE | DMG_NERVEGAS | DMG_POISON | DMG_RADIATION | DMG_DROWNRECOVER | DMG_ACID | DMG_SLOWBURN ) ) != 0 );
-#else
-	return BaseClass::Damage_IsTimeBased( iDmgType );
+		// This makes me think EP2 should have its own rules, but they are #ifdef all over in here.
+		return ( ( iDmgType & ( DMG_PARALYZE | DMG_NERVEGAS | DMG_POISON | DMG_RADIATION | DMG_DROWNRECOVER | DMG_ACID | DMG_SLOWBURN ) ) != 0 );
 #endif
+	}
+	else
+	{
+		return BaseClass::Damage_IsTimeBased( iDmgType );
+	}
 }
 
 #ifdef CLIENT_DLL
@@ -1684,6 +1695,7 @@ bool CHalfLife2::ShouldAutoAim( CBasePlayer *pPlayer, edict_t *target )
 	return sk_allow_autoaim.GetBool() != 0;
 }
 
+#ifndef HL2_ANNIVERSARY_NOV2024
 //---------------------------------------------------------
 //---------------------------------------------------------
 float CHalfLife2::GetAutoAimScale( CBasePlayer *pPlayer )
@@ -1704,6 +1716,7 @@ float CHalfLife2::GetAutoAimScale( CBasePlayer *pPlayer )
 	}
 #endif
 }
+#endif
 
 //---------------------------------------------------------
 //---------------------------------------------------------
@@ -1856,11 +1869,7 @@ CAmmoDef *GetAmmoDef()
 		// now that the AmmoDef code is behaving correctly.
 		//
 		//=====================================================================
-#ifdef HL2_EPISODIC
-		def.AddAmmoType("StriderMinigun",	DMG_BULLET,					TRACER_LINE,			5, 5, 15, 1.0 * 750 * 12, AMMO_FORCE_DROP_IF_CARRIED ); // hit like a 1.0kg weight at 750 ft/s
-#else
-		def.AddAmmoType("StriderMinigun",	DMG_BULLET,					TRACER_LINE,			5, 15,15, 1.0 * 750 * 12, AMMO_FORCE_DROP_IF_CARRIED ); // hit like a 1.0kg weight at 750 ft/s
-#endif//HL2_EPISODIC
+		def.AddAmmoType("StriderMinigun",	DMG_BULLET,					TRACER_LINE,			NOV2024_ONLY( "sk_npc_dmg_strider_to_plr", "sk_npc_dmg_strider", "sk_max_strider" ) OCT2024_ONLY( 5, 15,15 ), 1.0 * 750 * 12, AMMO_FORCE_DROP_IF_CARRIED ); // hit like a 1.0kg weight at 750 ft/s
 
 		def.AddAmmoType("StriderMinigunDirect",	DMG_BULLET,				TRACER_LINE,			2, 2, 15, 1.0 * 750 * 12, AMMO_FORCE_DROP_IF_CARRIED ); // hit like a 1.0kg weight at 750 ft/s
 		def.AddAmmoType("HelicopterGun",	DMG_BULLET,					TRACER_LINE_AND_WHIZ,	"sk_npc_dmg_helicopter_to_plr", "sk_npc_dmg_helicopter",	"sk_max_smg1",	BULLET_IMPULSE(400, 1225), AMMO_FORCE_DROP_IF_CARRIED | AMMO_INTERPRET_PLRDAMAGE_AS_DAMAGE_TO_PLAYER );

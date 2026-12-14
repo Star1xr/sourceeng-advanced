@@ -646,7 +646,7 @@ void CAI_BaseNPC::Ignite( float flFlameLifetime, bool bNPCOnly, float flSize, bo
 	CBasePlayer *pPlayer = AI_GetSinglePlayer();
 	if ( pPlayer->IRelationType( this ) != D_LI )
 	{
-		CNPC_Alyx *alyx = CNPC_Alyx::GetAlyx();
+		CNPC_Alyx_Episodic *alyx = CNPC_Alyx_Episodic::GetAlyx();
 
 		if ( alyx )
 		{
@@ -3008,7 +3008,7 @@ void CAI_BaseNPC::RunAnimation( void )
 			//But here it doesn't and not setting it causes any animation set through here to be stomped by the 
 			//ideal sequence before it has a chance of playing out (since there's code that reselects the ideal 
 			//sequence if it doesn't match the current one).
-			if ( hl2_episodic.GetBool() )
+			if ( IsHL2Episodic() )
 			{
 				m_nIdealSequence = iSequence;
 			}
@@ -4492,6 +4492,19 @@ void CAI_BaseNPC::ClearSenseConditions( void )
 
 //-----------------------------------------------------------------------------
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+void CAI_BaseNPC::GroundTrace( const Vector &mins, Vector maxs, trace_t &trace )
+{
+	maxs -= Vector( 0.0f, 0.0f, 0.2f );
+
+	Vector vecStart	= GetAbsOrigin() + Vector( 0, 0, .1f );
+	Vector vecDown	= GetAbsOrigin();
+	vecDown.z -= 4.0;
+
+	m_pMoveProbe->TraceHull( vecStart, vecDown, mins, maxs, MASK_NPCSOLID, &trace );
+}
+#endif
+
 void CAI_BaseNPC::CheckOnGround( void )
 {
 	bool bScriptedWait = ( IsCurSchedule( SCHED_WAIT_FOR_SCRIPT ) || ( m_hCine && m_scriptState == CAI_BaseNPC::SCRIPT_WAIT ) );
@@ -4518,6 +4531,10 @@ void CAI_BaseNPC::CheckOnGround( void )
 
 				if ( mins != maxs ) // some NPCs have no hull, so mins == maxs == vec3_origin
 				{
+#ifdef HL2_ANNIVERSARY_NOV2024
+					trace_t trace;
+					GroundTrace( mins, maxs, trace );
+#else
 					maxs -= Vector( 0.0f, 0.0f, 0.2f );
 
 					Vector vecStart	= GetAbsOrigin() + Vector( 0, 0, .1f );
@@ -4526,6 +4543,7 @@ void CAI_BaseNPC::CheckOnGround( void )
 
 					trace_t trace;
 					m_pMoveProbe->TraceHull( vecStart, vecDown, mins, maxs, MASK_NPCSOLID, &trace );
+#endif
 
 					if (trace.fraction == 1.0)
 					{
@@ -4746,9 +4764,12 @@ void CAI_BaseNPC::GatherConditions( void )
 //-----------------------------------------------------------------------------
 void CAI_BaseNPC::PrescheduleThink( void )
 {
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	CheckForScriptedNPCInteractions();
+		CheckForScriptedNPCInteractions();
 #endif
+	}
 
 	// If we use weapons, and our desired weapon state is not the current, fix it
 	if( (CapabilitiesGet() & bits_CAP_USE_WEAPONS) && (m_iDesiredWeaponState == DESIREDWEAPONSTATE_HOLSTERED || m_iDesiredWeaponState == DESIREDWEAPONSTATE_UNHOLSTERED || m_iDesiredWeaponState == DESIREDWEAPONSTATE_HOLSTERED_DESTROYED ) )
@@ -11331,7 +11352,6 @@ CAI_BaseNPC::CAI_BaseNPC(void)
 	m_flHeadYaw					= 0;
 	m_flHeadPitch				= 0;
 	m_spawnEquipment			= NULL_STRING;
-	m_SquadName = NULL_STRING;
 	m_pEnemies					= new CAI_Enemies;
 	m_bIgnoreUnseenEnemies		= false;
 	m_flEyeIntegRate			= 0.95;
@@ -12045,21 +12065,24 @@ bool CAI_BaseNPC::IsNavigationUrgent()
 
 bool CAI_BaseNPC::ShouldFailNav( bool bMovementFailed )
 {
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
 
-	if ( ai_vehicle_avoidance.GetBool() )
-	{
-		// Never be blocked this way by a vehicle (creates too many headaches around the levels)
-		CBaseEntity *pEntity = GetNavigator()->GetBlockingEntity();
-		if ( pEntity && pEntity->GetServerVehicle() )
+		if ( ai_vehicle_avoidance.GetBool() )
 		{
-			// Vital allies never get stuck, and urgent moves cannot be blocked by a vehicle
-			if ( Classify() == CLASS_PLAYER_ALLY_VITAL || IsNavigationUrgent() )
-				return false;
+			// Never be blocked this way by a vehicle (creates too many headaches around the levels)
+			CBaseEntity *pEntity = GetNavigator()->GetBlockingEntity();
+			if ( pEntity && pEntity->GetServerVehicle() )
+			{
+				// Vital allies never get stuck, and urgent moves cannot be blocked by a vehicle
+				if ( Classify() == CLASS_PLAYER_ALLY_VITAL || IsNavigationUrgent() )
+					return false;
+			}
 		}
-	}
 
-#endif // HL2_EPISODIC
+#endif
+	}
 
 	// It's up to the schedule that requested movement to deal with failed movement.  Currently, only a handfull of 
 	// schedules are considered Urgent, and they need to deal with what to do when there's no route, which by inspection
@@ -12608,7 +12631,7 @@ bool CAI_BaseNPC::IsCoverPosition( const Vector &vecThreat, const Vector &vecPos
 
 	AI_TraceLOS( vecThreat, vecPosition, this, &tr, &filter );
 
-	if( tr.fraction != 1.0 && hl2_episodic.GetBool() )
+	if( tr.fraction != 1.0 && IsHL2Episodic() )
 	{
 		if( tr.m_pEnt->m_iClassname == m_iClassname )
 		{

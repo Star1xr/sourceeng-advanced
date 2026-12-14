@@ -40,6 +40,9 @@
 #include "sys_dll.h"
 #include "cmd.h"
 #include "tier0/icommandline.h"
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+#include "iworkshop.h"
+#endif
 #include "filesystem.h"
 #include "filesystem_engine.h"
 #include "icliententitylist.h"
@@ -126,6 +129,7 @@ static void voiceconvar_file_changed_f( IConVar *pConVar, const char *pOldValue,
 ConVar voice_recordtofile("voice_recordtofile", "0", 0, "Record mic data and decompressed voice data into 'voice_micdata.wav' and 'voice_decompressed.wav'");
 ConVar voice_inputfromfile("voice_inputfromfile", "0", 0, "Get voice input from 'voice_input.wav' rather than from the microphone.", &voiceconvar_file_changed_f );
 ConVar sv_allow_voice_from_file( "sv_allow_voice_from_file", "1", FCVAR_REPLICATED, "Allow or disallow clients from using voice_inputfromfile on this server.", &voiceconvar_file_changed_f );
+ConVar sv_use_steam_voice( "sv_use_steam_voice", "1", FCVAR_REPLICATED, "Enable/disable using Steam Voice instead of the old voice codec (if enabled, voice_inputfromfile will no longer function)." );
 
 class CStatusLineBuilder
 {
@@ -134,11 +138,11 @@ public:
 	void Reset() { m_curPosition = 0; m_szLine[0] = '\0'; }
 	void AddColumnText( const char *pszText, unsigned int columnWidth )
 	{
-		size_t len = strlen( m_szLine );
+		int len = strlen( m_szLine );
 
 		if ( m_curPosition > len )
 		{
-			for ( size_t i = len; i < m_curPosition; i++ )
+			for ( int i = len; i < m_curPosition; i++ )
 			{
 				m_szLine[i] = ' ';
 			}
@@ -163,7 +167,7 @@ public:
 	const char *GetLine() { return m_szLine; }
 
 private:
-	size_t m_curPosition;
+	int m_curPosition;
 	char m_szLine[512];
 };
 
@@ -175,10 +179,10 @@ uint GetSteamAppID()
 	if ( !bHaveValidSteamInterface )
 	{
 #ifndef SWDS
-		if ( Steam3Client().SteamUtils() )
+		if ( SteamUtils() )
 		{
 			bHaveValidSteamInterface = true;
-			sunAppID = Steam3Client().SteamUtils()->GetAppID();
+			sunAppID = SteamUtils()->GetAppID();
 		}
 #endif
 		if ( Steam3Server().SteamGameServerUtils() )
@@ -197,8 +201,8 @@ uint GetSteamAppID()
 EUniverse GetSteamUniverse()
 {
 #ifndef SWDS
-	if ( Steam3Client().SteamUtils() )
-		return Steam3Client().SteamUtils()->GetConnectedUniverse();
+	if ( SteamUtils() )
+		return SteamUtils()->GetConnectedUniverse();
 #endif
 	if ( Steam3Server().SteamGameServerUtils() )
 		return Steam3Server().SteamGameServerUtils()->GetConnectedUniverse();
@@ -206,6 +210,8 @@ EUniverse GetSteamUniverse()
 	return k_EUniverseInvalid;
 }
 
+char gpszVersionString[32];
+char gpszProductString[32];
 // Globals
 int	gHostSpawnCount = 0;
 
@@ -532,7 +538,7 @@ CON_COMMAND( status, "Display map and connection status." )
 	}
 	
 
-	print( "version : %s/%d %d %s%s%s\n", GetSteamInfIDVersionInfo().szVersionString,
+	print( "version : %s/%d %d %s%s%s\n", gpszVersionString,
 		PROTOCOL_VERSION, build_number(), bGSSecure ? "secure" : "insecure", pchSecureReasonString, pchUniverse );
 
 	if ( NET_IsMultiplayer() )
@@ -585,8 +591,6 @@ CON_COMMAND( status, "Display map and connection status." )
 	}
 
 	print( "map     : %s at: %d x, %d y, %d z\n", sv.GetMapName(), (int)MainViewOrigin()[0], (int)MainViewOrigin()[1], (int)MainViewOrigin()[2]);
-	static ConVarRef sv_tags( "sv_tags" );
-	print( "tags    : %s\n", sv_tags.GetString() );
 
 	if ( hltv && hltv->IsActive() )
 	{
@@ -607,12 +611,6 @@ CON_COMMAND( status, "Display map and connection status." )
 	print( "players : %i humans, %i bots (%i max)\n", nHumans, nBots, sv.GetMaxClients() );
 	// ============================================================
 
-	print( "edicts  : %d used of %d max\n", sv.num_edicts - sv.free_edicts, sv.max_edicts );
-
-	if ( ( g_iServerGameDLLVersion >= 10 ) && serverGameDLL )
-	{
-		serverGameDLL->Status( print );
-	}
 
 	// Early exit for this server.
 	if ( args.ArgC() == 2 )
@@ -733,23 +731,6 @@ bool CL_PortalDemo_MapCheck( const char *name )
 	return true;
 }
 
-int _Host_Map_f_CompletionFunc( char const *cmdname, char const *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] );
-
-// Note, leaves name alone if no match possible
-static bool Host_Map_Helper_FuzzyName( const CCommand &args, char *name, size_t bufsize )
-{
-	char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ];
-	CUtlString argv0;
-	argv0 = args.Arg( 0 );
-	argv0 += " ";
-
-	if ( _Host_Map_f_CompletionFunc( argv0, args.ArgS(), commands ) > 0 )
-	{
-		Q_strncpy( name, &commands[ 0 ][ argv0.Length() ], bufsize );
-		return true;
-	}
-	return false;
-}
 
 void Host_Map_Helper( const CCommand &args, bool bEditmode, bool bBackground, bool bCommentary )
 {
@@ -761,34 +742,10 @@ void Host_Map_Helper( const CCommand &args, bool bEditmode, bool bBackground, bo
 		return;
 	}
 
-	const char *pszReason = NULL;
-	if ( ( g_iServerGameDLLVersion >= 10 ) && !serverGameDLL->IsManualMapChangeOkay( &pszReason ) )
-	{
-		if ( pszReason && pszReason[0] )
-		{
-			Warning( "%s\n", pszReason );
-		}
-		return;
-	}
-
-	char szMapName[ MAX_QPATH ] = { 0 };
-	V_strncpy( szMapName, args[ 1 ], sizeof( szMapName ) );
-
-	// Call find map, proceed for any value besides NotFound
-	IVEngineServer::eFindMapResult eResult = g_pVEngineServer->FindMap( szMapName, sizeof( szMapName ) );
-	if ( eResult == IVEngineServer::eFindMap_NotFound )
-	{
-		Warning( "map load failed: %s not found or invalid\n", args[ 1 ] );
-		return;
-	}
+	char szMapName[ MAX_QPATH ];
+	GetPlatformMapPath( args[ 1 ], szMapName, sizeof( szMapName ) );
 
 	COM_TimestampedLog( "*** Map Load: %s", szMapName );
-
-	// There is a precision issue here, as described Bruce Dawson's blog.
-	// In our case, we don't care because we're looking for anything on the order of second precision, which 
-	// covers runtime up to around 4 months.
-	static ConVarRef dev_loadtime_map_start( "dev_loadtime_map_start" );
-	dev_loadtime_map_start.SetValue( (float)Plat_FloatTime() );
 
 	// If I was in edit mode reload config file
 	// to overwrite WC edit key bindings
@@ -809,6 +766,13 @@ void Host_Map_Helper( const CCommand &args, bool bEditmode, bool bBackground, bo
 
 	g_bInCommentaryMode = bCommentary;
 #endif
+
+	// If there is a .bsp on the end, strip it off!
+	int i = Q_strlen( szMapName );
+	if ( i > 4 && !Q_stricmp( szMapName + i - 4, ".bsp" ) )
+	{
+		szMapName[i-4] = 0;
+	}
 
 	if ( !CL_HL2Demo_MapCheck( szMapName ) )
 	{
@@ -834,6 +798,14 @@ void Host_Map_Helper( const CCommand &args, bool bEditmode, bool bBackground, bo
 	cl.demonum = -1;
 
 	Host_Disconnect( false );	// stop old game
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+	if ( workshop ) workshop->Unknown24();
+	if ( workshop && workshop->Unknown11( false ) )
+	{
+		Cbuf_AddText( "flush_content" );
+		Cbuf_Execute();
+	}
+#endif
 
 	HostState_NewGame( szMapName, false, bBackground );
 
@@ -1024,41 +996,19 @@ void Host_Changelevel_f( const CCommand &args )
 		return;
 	}
 
-	char szName[MAX_PATH] = { 0 };
-	V_strncpy( szName, args[1], sizeof( szName ) );
-
-	// Call find map to attempt to resolve fuzzy/non-canonical map names
-	IVEngineServer::eFindMapResult eResult = g_pVEngineServer->FindMap( szName, sizeof( szName ) );
-	if ( eResult == IVEngineServer::eFindMap_NotFound )
+	if ( !CL_HL2Demo_MapCheck(args[1]) )
 	{
-		// Warn, but but proceed even if the map is not found, such that we hit the proper server_levelchange_failed
-		// codepath and event later on.
-		Warning( "Failed to find map %s\n", args[ 1 ] );
-	}
-
-	if ( !CL_HL2Demo_MapCheck(szName) )
-	{
-		Warning( "changelevel failed: %s not found\n", szName );
+		Warning( "changelevel failed: %s not found\n", args[1] );
 		return;
 	}
 
-	if ( !CL_PortalDemo_MapCheck(szName) )
+	if ( !CL_PortalDemo_MapCheck(args[1]) )
 	{
-		Warning( "changelevel failed: %s not found\n", szName );
+		Warning( "changelevel failed: %s not found\n", args[1] );
 		return;
 	}
 
-	const char *pszReason = NULL;
-	if ( ( g_iServerGameDLLVersion >= 10 ) && !serverGameDLL->IsManualMapChangeOkay( &pszReason ) )
-	{
-		if ( pszReason && pszReason[0] )
-		{
-			Warning( "%s", pszReason );
-		}
-		return;
-	}
-
-	HostState_ChangeLevelMP( szName, args[2] );
+	HostState_ChangeLevelMP( args[1], args[2] );
 }
 
 //-----------------------------------------------------------------------------
@@ -1078,21 +1028,9 @@ void Host_Changelevel2_f( const CCommand &args )
 		return;
 	}
 
-	char szName[MAX_PATH] = { 0 };
-	V_strncpy( szName, args[1], sizeof( szName ) );
-	IVEngineServer::eFindMapResult eResult = g_pVEngineServer->FindMap( szName, sizeof( szName ) );
-	if ( eResult == IVEngineServer::eFindMap_NotFound )
-	{
-		if ( !CL_IsHL2Demo() || (CL_IsHL2Demo() && !(!Q_stricmp( szName, "d1_trainstation_03" ) || !Q_stricmp( szName, "d1_town_02a" ))) )	
-		{
-			Warning( "changelevel2 failed: %s not found\n", szName );
-			return;
-		}
-	}
-
 #if !defined(SWDS)
 	// needs to be before CL_HL2Demo_MapCheck() check as d1_trainstation_03 isn't a valid map
-	if ( IsPC() && CL_IsHL2Demo() && !sv.IsDedicated() && !Q_stricmp( szName, "d1_trainstation_03" ) ) 
+	if ( IsPC() && CL_IsHL2Demo() && !sv.IsDedicated() && !Q_stricmp( args[1], "d1_trainstation_03" ) ) 
 	{
 		void CL_DemoTransitionFromTrainstation();
 		CL_DemoTransitionFromTrainstation();
@@ -1100,14 +1038,14 @@ void Host_Changelevel2_f( const CCommand &args )
 	}
 
 	// needs to be before CL_HL2Demo_MapCheck() check as d1_trainstation_03 isn't a valid map
-	if ( IsPC() && CL_IsHL2Demo() && !sv.IsDedicated() && !Q_stricmp( szName, "d1_town_02a" ) && !Q_stricmp( args[2], "d1_town_02_02a" )) 
+	if ( IsPC() && CL_IsHL2Demo() && !sv.IsDedicated() && !Q_stricmp( args[1], "d1_town_02a" ) && !Q_stricmp( args[2], "d1_town_02_02a" )) 
 	{
 		void CL_DemoTransitionFromRavenholm();
 		CL_DemoTransitionFromRavenholm();
 		return; 
 	}
 
-	if ( IsPC() && CL_IsPortalDemo() && !sv.IsDedicated() && !Q_stricmp( szName, "testchmb_a_07" ) ) 
+	if ( IsPC() && CL_IsPortalDemo() && !sv.IsDedicated() && !Q_stricmp( args[1], "testchmb_a_07" ) ) 
 	{
 		void CL_DemoTransitionFromTestChmb();
 		CL_DemoTransitionFromTestChmb();
@@ -1117,13 +1055,13 @@ void Host_Changelevel2_f( const CCommand &args )
 #endif
 
 	// allow a level transition to d1_trainstation_03 so the Host_Changelevel() can act on it
-	if ( !CL_HL2Demo_MapCheck( szName ) ) 
+	if ( !CL_HL2Demo_MapCheck( args[1] ) ) 
 	{
-		Warning( "changelevel failed: %s not found\n", szName );
+		Warning( "changelevel failed: %s not found\n", args[1] );
 		return;	
 	}
 
-	HostState_ChangeLevelSP( szName, args[2] );
+	HostState_ChangeLevelSP( args[1], args[2] );
 }
 
 
@@ -1187,22 +1125,188 @@ DWORD __declspec(dllimport) __stdcall GetEnvironmentVariableA( const char *, cha
 }
 #endif // _WIN32
 
+static int sClientVersion = 0;
+static int sServerVersion = 0;
+
+int GetClientVersion()
+{
+	return sClientVersion;
+}
+
+int GetServerVersion()
+{
+	return sServerVersion;
+}
+
+int build_number( void )
+{
+	return sServerVersion;
+}
+
+AppId_t DetermineAppID( const char *pchGameDir, const char *pchBaseDir )
+{
+	char szSteamInf[1024];
+	char szFullPath[1024];
+
+	V_ComposeFileName( pchGameDir, "steam.inf", szSteamInf, sizeof( szSteamInf ) );
+	V_MakeAbsolutePath( szFullPath, sizeof( szFullPath ), szSteamInf, pchBaseDir );
+
+	// steam.inf first, then gameinfo.txt
+	FILE *fp = fopen( szFullPath, "rb" );
+	if ( !fp )
+	{
+		char szGameInfo[1024];
+		V_ComposeFileName( pchGameDir, "gameinfo.txt", szGameInfo, sizeof( szGameInfo ) );
+		V_MakeAbsolutePath( szFullPath, sizeof( szFullPath ), szGameInfo, pchBaseDir );
+		struct stat statGameInfo;
+		if ( stat( szFullPath, &statGameInfo ) != 0 )
+		{
+			fclose( fp );
+			return 0;
+		}
+
+		fp = fopen( szFullPath, "rb" );
+		if ( !fp )
+			return 0;
+
+		int nSize = statGameInfo.st_size;
+		char *pchBuffer = (char *)_alloca( nSize + 1 );
+		int nRead = fread( pchBuffer, nSize, 1, fp ) * nSize;
+		pchBuffer[nRead] = 0;
+		fclose( fp );
+
+		KeyValues *pkvGameInfo = new KeyValues( "gameinfo" );
+		KeyValues::AutoDelete autodelete_pkvGameInfo( pkvGameInfo );
+		if ( !pkvGameInfo->LoadFromBuffer( "gameinfo.txt", pchBuffer ) )
+			return 0;
+
+		return pkvGameInfo->GetInt( "FileSystem/SteamAppId" );
+	}
+	else
+	{
+		struct stat statSteamInf;
+		if ( stat( szFullPath, &statSteamInf ) != 0 )
+		{
+			fclose( fp );
+			return 0;
+		}
+
+		int nSize = statSteamInf.st_size;
+		char *pchBuffer = (char *)_alloca( nSize + 1 );
+		int nRead = fread( pchBuffer, nSize, 1, fp ) * nSize;
+		fclose( fp );
+		pchBuffer[nRead] = 0;
+
+		const char *pchParse = pchBuffer;
+		while ( ( pchParse = COM_Parse( pchParse ) ) != NULL )
+		{
+			if ( Q_strlen( com_token ) <= 0 )
+				break;
+
+			if ( !Q_strnicmp( com_token, "AppID=", 6 ) )
+			{
+				char szAppID[32];
+				Q_strncpy( szAppID, com_token + 6, sizeof( szAppID ) - 1 );
+				return atoi( szAppID );
+			}
+		}
+		return 0;
+	}
+}
+
+void ParseSteamInfFile( const char *pszFile )
+{
+	int gotKeys = 0;
+	int nAppID = 0;
+	FileHandle_t fp = g_pFileSystem->Open( pszFile, "r" );
+	if ( fp )
+	{
+		int bufsize = g_pFileSystem->Size( fp );
+		char *buffer = (char *)_alloca( bufsize + 1 );
+
+		int iBytesRead = g_pFileSystem->Read( buffer, bufsize, fp );
+		g_pFileSystem->Close( fp );
+		buffer[iBytesRead] = 0;
+
+		const char *pbuf = buffer;
+		while ( 1 )
+		{
+			pbuf = COM_Parse( pbuf );
+			if ( !pbuf )
+				break;
+			if ( Q_strlen( com_token ) <= 0 || gotKeys >= 5 )
+				break;
+
+			if ( !Q_strnicmp( com_token, "PatchVersion=", Q_strlen( "PatchVersion=" ) ) )
+			{
+				Q_strncpy( gpszVersionString, com_token + Q_strlen( "PatchVersion=" ), sizeof( gpszVersionString ) - 1 );
+				gpszVersionString[sizeof( gpszVersionString ) - 1] = 0;
+				sClientVersion = atoi( gpszVersionString );
+				++gotKeys;
+				continue;
+			}
+
+			if ( !Q_strnicmp( com_token, "ProductName=", Q_strlen( "ProductName=" ) ) )
+			{
+				Q_strncpy( gpszProductString, com_token + Q_strlen( "ProductName=" ), sizeof( gpszProductString ) - 1 );
+				gpszProductString[sizeof( gpszProductString ) - 1] = 0;
+				++gotKeys;
+				continue;
+			}
+
+			if ( !Q_strnicmp( com_token, "ServerVersion=", Q_strlen( "ServerVersion=" ) ) )
+			{
+				char szServerVersion[256];
+				Q_strncpy( szServerVersion, com_token + Q_strlen( "ServerVersion=" ), sizeof( szServerVersion ) - 1 );
+				szServerVersion[sizeof( szServerVersion ) - 1] = 0;
+				sServerVersion = atoi( szServerVersion );
+				++gotKeys;
+				continue;
+			}
+
+			if ( !Q_strnicmp( com_token, "AppID=", Q_strlen( "AppID=" ) ) )
+			{
+				char szAppID[32];
+				Q_strncpy( szAppID, com_token + Q_strlen( "AppID=" ), sizeof( szAppID ) - 1 );
+				nAppID = atoi( szAppID );
+				++gotKeys;
+				continue;
+			}
+		}
+	}
+}
+
+void Host_InitVersion()
+{
+	Q_strcpy( gpszVersionString, "1.0.2.0" );
+	Q_strcpy( gpszProductString, "valve" );
+
+	ParseSteamInfFile( "steam.inf" );
+}
+
+void Host_InitAppID( const char *pchGameDir, const char *pchBaseDir )
+{
+	AppId_t nAppID = DetermineAppID( pchGameDir, pchBaseDir );
+	if ( nAppID )
+	{
+		// Steam picks the app ID up from steam_appid.txt in the working directory
+		FILE *fh = fopen( "steam_appid.txt", "wb" );
+		if ( fh )
+		{
+			char szAppID[256];
+			Q_snprintf( szAppID, sizeof( szAppID ), "%u\n", nAppID );
+			fwrite( szAppID, Q_strlen( szAppID ) + 1, 1, fh );
+			fclose( fh );
+		}
+	}
+	Sys_SetSteamAppID( nAppID );
+}
+
 CON_COMMAND( version, "Print version info string." )
 {
-	ConMsg( "Build Label:          %8d   # Uniquely identifies each build\n", GetSteamInfIDVersionInfo().ServerVersion );
-	ConMsg( "Network PatchVersion: %8s   # Determines client and server compatibility\n", GetSteamInfIDVersionInfo().szVersionString );
+	ConMsg( "Build Label:          %8d   # Uniquely identifies each build\n", GetServerVersion() );
+	ConMsg( "Network PatchVersion: %8s   # Determines client and server compatibility\n", gpszVersionString );
 	ConMsg( "Protocol version:     %8d   # High level network protocol version\n", PROTOCOL_VERSION );
-
-	if ( sv.IsDedicated() || serverGameDLL )
-	{
-		ConMsg( "Server version:       %8i\n", GetSteamInfIDVersionInfo().ServerVersion );
-		ConMsg( "Server AppID:         %8i\n", GetSteamInfIDVersionInfo().ServerAppID );
-	}
-	if ( !sv.IsDedicated() )
-	{
-		ConMsg( "Client version:       %8i\n", GetSteamInfIDVersionInfo().ClientVersion );
-		ConMsg( "Client AppID:         %8i\n", GetSteamInfIDVersionInfo().AppID );
-	}
 }
 
 
@@ -1968,8 +2072,8 @@ void Host_VoiceRecordStop_f(void)
 #if !defined( NO_VOICE )
 		if (Voice_IsRecording())
 		{
-			CL_SendVoicePacket( g_bUsingSteamVoice ? false : true );
-			Voice_UserDesiresStop();
+			CL_SendVoicePacket( true );
+			Voice_RecordStop();
 		}
 #endif
 	}
@@ -2283,34 +2387,6 @@ CON_COMMAND( cache_print_summary, "cache_print_summary [section]\nPrint out a su
 	g_pDataCache->OutputReport( DC_SUMMARY_REPORT, pszSection );
 }
 
-CON_COMMAND( sv_dump_edicts, "Display a list of edicts allocated on the server." )
-{
-	if ( !sv.IsActive() )
-		return;
-
-	CUtlMap<CUtlString, int> classNameCountMap;
-	classNameCountMap.SetLessFunc( UtlStringLessFunc );
-
-	Msg( "\nCurrent server edicts:\n");
-	for ( int i = 0; i < sv.num_edicts; ++i )
-	{
-		CUtlMap<CUtlString, int>::IndexType_t index = classNameCountMap.Find( sv.edicts[ i ].GetClassName() );
-		if ( index == classNameCountMap.InvalidIndex() )
-		{
-			index = classNameCountMap.Insert( sv.edicts[ i ].GetClassName(), 0 );
-		}
-
-		classNameCountMap[ index ]++;
-	}
-
-	Msg( "Count Classname\n");
-	FOR_EACH_MAP( classNameCountMap, i )
-	{
-		Msg("%5d %s\n", classNameCountMap[ i ], classNameCountMap.Key(i).String() );
-	}
-	Msg( "NumEdicts: %d\n", sv.num_edicts );
-	Msg( "FreeEdicts: %d\n\n", sv.free_edicts );
-}
 
 // make valve_ds only?
 CON_COMMAND_F( memory_list, "dump memory list (linux only)", FCVAR_CHEAT )
@@ -2338,50 +2414,6 @@ CON_COMMAND_F( memory_diff, "show memory stats relative to snapshot", FCVAR_CHEA
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-CON_COMMAND( namelockid, "Prevent name changes for this userID." )
-{
-	if ( args.ArgC() <= 2 )
-	{
-		ConMsg( "Usage:  namelockid < userid > < 0 | 1 >\n" );
-		return;
-	}
-
-	CBaseClient	*pClient = NULL;
-
-	int iIndex = Q_atoi( args[1] );
-	if ( iIndex > 0 )
-	{
-		for ( int i = 0; i < sv.GetClientCount(); i++ )
-		{
-			pClient = static_cast< CBaseClient* >( sv.GetClient( i ) );
-
-			if ( !pClient->IsConnected() )
-				continue;
-
-#if defined( REPLAY_ENABLED )
-			if ( pClient->IsReplay() )
-				continue;
-#endif
-
-			if ( pClient->IsHLTV() )
-				continue;
-
-			if ( pClient->GetUserID() == iIndex )
-				break;
-
-			pClient = NULL;
-		}
-	}
-
-	if ( pClient )
-	{
-		pClient->SetPlayerNameLocked( ( Q_atoi( args[2] ) == 0 ) ? false : true );
-	}
-	else
-	{
-		ConMsg( "Player id \"%d\" not found.\n", iIndex );
-	}
-}
 
 #if defined( STAGING_ONLY ) || defined( _DEBUG )
 CON_COMMAND( fs_find, "Run virtual filesystem find" )

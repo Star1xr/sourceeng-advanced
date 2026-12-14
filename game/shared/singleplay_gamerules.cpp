@@ -16,11 +16,82 @@
 	#include "gamerules.h"
 	#include "game.h"
 	#include "items.h"
+	#include "achievementmgr.h"
+	#include "SourceAppInfo.h"
+	#include "tier0/icommandline.h"
+	#include "steam/steam_api.h"
 
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+extern ConVar sk_allow_autoaim;
+NOV2024_ONLY( extern ConVar sc_autoaim_scale; )
+NOV2024_ONLY( extern ConVar joy_autoaim_scale; )
+NOV2024_ONLY( extern ConVar m_autoaim_scale; )
+
+#if !defined( CLIENT_DLL ) && defined( HL2_ANNIVERSARY_NOV2024 )
+//-----------------------------------------------------------------------------
+// Purpose: Steam app and mod directory of the Half-Life 2 games hl2_complete includes
+//-----------------------------------------------------------------------------
+uint32 GetHL2AppSteamAppId( ESourceApp eSourceApp )
+{
+	switch ( eSourceApp )
+	{
+	case k_App_HL2:			return 220;
+	case k_App_HL2MP:		return 320;
+	case k_App_LOST_COAST:	return 340;
+	case k_App_HL2_EP1:		return 380;
+	case k_App_HL2_EP2:		return 420;
+	default:				return 0;
+	}
+}
+
+const char *GetHL2AppModName( ESourceApp eSourceApp )
+{
+	switch ( eSourceApp )
+	{
+	case k_App_HL2:			return "hl2";
+	case k_App_HL2MP:		return "hl2mp";
+	case k_App_LOST_COAST:	return "lostcoast";
+	case k_App_HL2_EP1:		return "episodic";
+	case k_App_HL2_EP2:		return "ep2";
+	default:				return NULL;
+	}
+}
+
+bool IsHL2AppInstalled( ESourceApp eSourceApp )
+{
+	char szInstallDir[512];
+	return SteamApps()->GetAppInstallDir( GetHL2AppSteamAppId( eSourceApp ), szInstallDir, sizeof( szInstallDir ) ) > 0;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Is there standalone episode data hl2_complete can migrate?
+//-----------------------------------------------------------------------------
+bool HasEpisodicData()
+{
+	if ( V_stricmp( CommandLine()->ParmValue( "-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) ), "hl2_complete" ) )
+		return false;
+
+	return IsHL2AppInstalled( k_App_HL2_EP2 ) || IsHL2AppInstalled( k_App_LOST_COAST ) >= 0;
+}
+
+void MigrateEpisodicDataCmd( const CCommand &args )
+{
+	if ( HasEpisodicData() )
+	{
+		CAchievementMgr *pAchievementMgr = dynamic_cast< CAchievementMgr * >( engine->GetAchievementMgr() );
+		pAchievementMgr->SyncEpisodeAchievements();
+	}
+}
+
+// Retail Nov 2024 singleplay_gamerules.cpp has one extra dead-stripped helper before
+// CSingleplayRules::IsMultiplayer, placing CSingleplayRules::CSingleplayRules at FDE #17.
+void _SingleplayRulesRetailHelperPad() {}
+ConCommand migrate_episodic_data( "_migrate_episodic_data", MigrateEpisodicDataCmd );
+#endif
 
 
 
@@ -317,8 +388,47 @@ bool CSingleplayRules::Damage_ShouldNotBleed( int iDmgType )
 	//=========================================================
 	int	CSingleplayRules::GetAutoAimMode()
 	{
+#ifdef HL2_ANNIVERSARY_NOV2024
+		if ( !sk_allow_autoaim.GetBool() )
+			return AUTOAIM_NONE;
+
+		// The client's input mode picks the aim assist settings
+		static ConVarRef sc_controller_mode( "sc_controller_mode" );
+		static ConVarRef in_joystick( "joystick" );
+		static ConVarRef joy_found( "joy_xcontroller_found" );
+
+		if ( sc_controller_mode.IsValid() && sc_controller_mode.GetBool() )
+			return sc_autoaim_mode.GetInt();
+
+		if ( in_joystick.IsValid() && in_joystick.GetBool() && joy_found.IsValid() && joy_found.GetBool() )
+			return joy_autoaim_mode.GetInt();
+
+		return m_autoaim_mode.GetInt();
+	}
+
+	//=========================================================
+	//=========================================================
+	float CSingleplayRules::GetAutoAimScale()
+	{
+		if ( !sk_allow_autoaim.GetBool() )
+			return 1.0f;
+
+		ConVarRef sc_controller_mode( "sc_controller_mode" );
+		ConVarRef in_joystick( "joystick" );
+		ConVarRef joy_found( "joy_xcontroller_found" );
+
+		if ( sc_controller_mode.IsValid() && sc_controller_mode.GetBool() )
+			return sc_autoaim_scale.GetFloat();
+
+		if ( in_joystick.IsValid() && in_joystick.GetBool() && joy_found.IsValid() && joy_found.GetBool() )
+			return joy_autoaim_scale.GetFloat();
+
+		return m_autoaim_scale.GetFloat();
+	}
+#else
 		return sk_autoaim_mode.GetInt();
 	}
+#endif
 
 	//=========================================================
 	//=========================================================

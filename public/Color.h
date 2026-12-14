@@ -24,7 +24,7 @@ public:
 	// constructors
 	Color()
 	{
-		Q_memset( _color, 0, sizeof _color );
+		*((int *)this) = 0;
 	}
 	Color(int _r,int _g,int _b)
 	{
@@ -58,14 +58,12 @@ public:
 
 	void SetRawColor( int color32 )
 	{
-		Q_memcpy( _color, &color32, sizeof _color );
+		*((int *)this) = color32;
 	}
 
 	int GetRawColor() const
 	{
-		int color;
-		Q_memcpy( &color, _color, sizeof _color );
-		return color;
+		return *((int *)this);
 	}
 
 	inline int r() const	{ return _color[0]; }
@@ -85,7 +83,7 @@ public:
 
 	bool operator == (const Color &rhs) const
 	{
-		return Q_memcmp( this, &rhs, sizeof(Color) ) == 0;
+		return ( *((int *)this) == *((int *)&rhs) );
 	}
 
 	bool operator != (const Color &rhs) const

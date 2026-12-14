@@ -35,9 +35,16 @@
 #include "../common/xbox/xboxstubs.h"
 #endif
 
+#include "steam/steam_api.h"
+#include "tier2/tier2.h"
+
 #ifdef HL2_CLIENT_DLL
 // FIXME: Autoaim support needs to be moved from HL2_DLL to the client dll, so this include should be c_baseplayer.h
 #include "c_basehlplayer.h"
+
+extern ConVar sk_allow_autoaim;
+extern ConVar joy_autoaim_mode;
+extern ConVar joy_autoaim_scale;
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -67,6 +74,7 @@ static ConVar joy_forwardsensitivity( "joy_forwardsensitivity", "-1", FCVAR_ARCH
 static ConVar joy_sidesensitivity( "joy_sidesensitivity", "1", FCVAR_ARCHIVE );
 static ConVar joy_pitchsensitivity( "joy_pitchsensitivity", "1", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX );
 static ConVar joy_yawsensitivity( "joy_yawsensitivity", "-1", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX );
+static ConVar joy_legacy( "joy_legacy", "0", FCVAR_ARCHIVE, "Turn on/off 'Legacy' mapping for control sticks." );
 
 // Advanced sensitivity and response
 static ConVar joy_response_move( "joy_response_move", "1", FCVAR_ARCHIVE, "'Movement' stick response mode: 0=Linear, 1=quadratic, 2=cubic, 3=quadratic extreme, 4=power function(i.e., pow(x,1/sensitivity)), 5=two-stage" );
@@ -89,7 +97,11 @@ static ConVar joy_display_input("joy_display_input", "0", FCVAR_ARCHIVE);
 static ConVar joy_wwhack2( "joy_wingmanwarrior_turnhack", "0", FCVAR_ARCHIVE, "Wingman warrior hack related to turn axes." );
 ConVar joy_autosprint("joy_autosprint", "0", 0, "Automatically sprint when moving with an analog joystick" );
 
+static ConVar joy_invertx("joy_invertx", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX, "Whether to invert the Y axis of the joystick for looking." );
 static ConVar joy_inverty("joy_inverty", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX, "Whether to invert the Y axis of the joystick for looking." );
+static ConVar joy_vibration( "joy_vibration", "1", FCVAR_ARCHIVE, "Controller vibration." );
+static ConVar sc_joystick_inner_deadzone_scale( "sc_joystick_inner_deadzone_scale", "1", FCVAR_ARCHIVE, "Scale of the default inner deadzone" );
+static ConVar sc_joystick_outer_deadzone_scale( "sc_joystick_outer_deadzone_scale", "0.75", FCVAR_ARCHIVE, "Scale of the default outer pegged amount" );
 
 // XBox Defaults
 static ConVar joy_yawsensitivity_default( "joy_yawsensitivity_default", "-1.25", FCVAR_NONE );
@@ -98,6 +110,7 @@ static ConVar option_duck_method_default( "option_duck_method_default", "1.0", F
 static ConVar joy_inverty_default( "joy_inverty_default", "0", FCVAR_ARCHIVE_XBOX );				// Extracted & saved from profile
 static ConVar joy_movement_stick_default( "joy_movement_stick_default", "0", FCVAR_ARCHIVE_XBOX );	// Extracted & saved from profile
 static ConVar sv_stickysprint_default( "sv_stickysprint_default", "0", FCVAR_NONE );
+static ConVar joy_lookspin_default( "joy_lookspin_default", NOV2024_ONLY( "0.75", FCVAR_NONE, "Aggressiveness of +resetcamera and +lookspin curves. Smaller = quicker. Larger = more gradual." ) OCT2024_ONLY( "0.35", FCVAR_NONE ) );
 
 void joy_movement_stick_Callback( IConVar *var, const char *pOldString, float flOldValue )
 {
@@ -106,6 +119,9 @@ void joy_movement_stick_Callback( IConVar *var, const char *pOldString, float fl
 static ConVar joy_movement_stick("joy_movement_stick", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX, "Which stick controls movement (0 is left stick)", joy_movement_stick_Callback );
 
 static ConVar joy_xcontroller_cfg_loaded( "joy_xcontroller_cfg_loaded", "0", FCVAR_ARCHIVE, "If 0, the 360controller.cfg file will be executed on startup & option changes." );
+static ConVar joy_steamcontroller_cfg_loaded( "joy_steamcontroller_cfg_loaded", "0", FCVAR_NONE, "If 0, the steam controller .cfg file will be executed on startup & option changes." );
+NOV2024_ONLY( ConVar joy_autoaim_magnetism( "joy_autoaim_magnetism", "0.03", FCVAR_ARCHIVE, "Magnetism Factor for Aim Assist" ); )
+static ConVar joy_variable_frametime( "joy_variable_frametime", "1", FCVAR_NONE );
 
 extern ConVar lookspring;
 extern ConVar cl_forwardspeed;
@@ -232,12 +248,43 @@ static float ResponseCurve( int curve, float x, int axis, float sensitivity )
 //
 // This assists the player staying on target.
 //-----------------------------------------------
+#ifdef HL2_ANNIVERSARY_NOV2024
+float GetJoyAutoAimScale()
+{
+#ifdef HL2_CLIENT_DLL
+	if ( sk_allow_autoaim.GetBool() && joy_autoaim_mode.GetBool() )
+	{
+		return joy_autoaim_scale.GetFloat();
+	}
+#endif
+	return 1.0f;
+}
+#endif
 float AutoAimDampening( float x, int axis, float dist )
 {
 	// FIXME: Autoaim support needs to be moved from HL2_DLL to the client dll, so all games can use it.
 #ifdef HL2_CLIENT_DLL
 	// Help the user stay on target if the feature is enabled and the user
 	// is not making a gross stick movement.
+#ifdef HL2_ANNIVERSARY_NOV2024
+	if( joy_autoaim_mode.GetBool() && joy_autoaimdampen.GetFloat() > 0.0f )
+	{
+		// Get the HL2 player
+		C_BaseHLPlayer *pLocalPlayer = (C_BaseHLPlayer *)C_BasePlayer::GetLocalPlayer();
+
+		if( pLocalPlayer )
+		{
+			float flRange = joy_autoaimdampenrange.GetFloat();
+			float flScale = GetJoyAutoAimScale();
+
+			// Get the autoaim target
+			if( pLocalPlayer->m_HL2Local.m_bAutoAimTarget && fabsf( x ) < flRange * flScale )
+			{
+				return MIN( 1.0, pow( joy_autoaimdampen.GetFloat(), flScale ) );
+			}
+		}
+	}
+#else
 	if( joy_autoaimdampen.GetFloat() > 0.0f && fabs(x) < joy_autoaimdampenrange.GetFloat() )
 	{
 		// Get the HL2 player
@@ -252,6 +299,7 @@ float AutoAimDampening( float x, int axis, float dist )
 			}
 		}
 	}
+#endif
 #endif
 	return 1.0f;// No dampening.
 }
@@ -367,6 +415,14 @@ static float ResponseCurveLookDefault( float x, int axis, float otherAxis, float
 }
 
 ConVar joy_accel_filter("joy_accel_filter", "0.2");// If the non-accelerated axis is pushed farther than this, then accelerate it, too.
+
+// Names of the controller types (GetControllerTypeForSlot)
+const char *g_inputTypeToNameTable[] =
+{
+	"joystick",
+	"Xbox360 controller",
+	"Steam Controller",
+};
 static float ResponseCurveLookAccelerated( float x, int axis, float otherAxis, float dist, float frametime )
 {
 	float input = x;
@@ -436,7 +492,7 @@ static float ResponseCurveLookAccelerated( float x, int axis, float otherAxis, f
 
 //-----------------------------------------------
 //-----------------------------------------------
-static float ResponseCurveLook( int curve, float x, int axis, float otherAxis, float dist, float frametime )
+float ResponseCurveLook( int curve, float x, int axis, float otherAxis, float dist, float frametime )
 {
 	switch( curve )
 	{
@@ -465,72 +521,106 @@ void CInput::Joystick_Advanced(void)
 		in_joystick.SetValue( 1 );
 	}
 
-	// Initialize all the maps
-	for ( i = 0; i < MAX_JOYSTICK_AXES; i++ )
+	// Steam Input does its own axis mapping
+	if ( V_stricmp( g_inputTypeToNameTable[ inputsystem->GetControllerTypeForSlot( 0 ) ], g_inputTypeToNameTable[ INPUT_TYPE_STEAMCONTROLLER ] ) &&
+		 V_stricmp( g_inputTypeToNameTable[ INPUT_TYPE_STEAMCONTROLLER ], joy_name.GetString() ) )
 	{
-		m_rgAxes[i].AxisMap = GAME_AXIS_NONE;
-		m_rgAxes[i].ControlMap = JOY_ABSOLUTE_AXIS;
-	}
-
-	if ( !joy_advanced.GetBool() )
-	{
-		// default joystick initialization
-		// 2 axes only with joystick control
-		m_rgAxes[JOY_AXIS_X].AxisMap = GAME_AXIS_YAW;
-		m_rgAxes[JOY_AXIS_Y].AxisMap = GAME_AXIS_FORWARD;
-	}
-	else
-	{
-		if ( Q_stricmp( joy_name.GetString(), "joystick") != 0 )
+		// Initialize all the maps
+		for ( i = 0; i < MAX_JOYSTICK_AXES; i++ )
 		{
-			// notify user of advanced controller
-			Msg( "Using joystick '%s' configuration\n", joy_name.GetString() );
+			m_rgAxes[i].AxisMap = GAME_AXIS_NONE;
+			m_rgAxes[i].ControlMap = JOY_ABSOLUTE_AXIS;
 		}
 
-		// advanced initialization here
-		// data supplied by user via joy_axisn cvars
-		dwTemp = ( joy_movement_stick.GetBool() ) ? (DWORD)joy_advaxisu.GetInt() : (DWORD)joy_advaxisx.GetInt();
-		m_rgAxes[JOY_AXIS_X].AxisMap = dwTemp & 0x0000000f;
-		m_rgAxes[JOY_AXIS_X].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
+		if ( !joy_advanced.GetBool() )
+		{
+			// default joystick initialization
+			// 2 axes only with joystick control
+			m_rgAxes[JOY_AXIS_X].AxisMap = GAME_AXIS_YAW;
+			m_rgAxes[JOY_AXIS_Y].AxisMap = GAME_AXIS_FORWARD;
+		}
+		else
+		{
+			if ( Q_stricmp( joy_name.GetString(), "joystick") != 0 )
+			{
+				// notify user of advanced controller
+				Msg( "Using joystick '%s' configuration\n", joy_name.GetString() );
+			}
 
-		DescribeJoystickAxis( "JOY_AXIS_X", &m_rgAxes[JOY_AXIS_X] );
+			// advanced initialization here
+			// data supplied by user via joy_axisn cvars
+			dwTemp = ( joy_movement_stick.GetBool() ) ? (DWORD)joy_advaxisu.GetInt() : (DWORD)joy_advaxisx.GetInt();
+			m_rgAxes[JOY_AXIS_X].AxisMap = dwTemp & 0x0000000f;
+			m_rgAxes[JOY_AXIS_X].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
 
-		dwTemp = ( joy_movement_stick.GetBool() ) ? (DWORD)joy_advaxisr.GetInt() : (DWORD)joy_advaxisy.GetInt();
-		m_rgAxes[JOY_AXIS_Y].AxisMap = dwTemp & 0x0000000f;
-		m_rgAxes[JOY_AXIS_Y].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
+			DescribeJoystickAxis( "JOY_AXIS_X", &m_rgAxes[JOY_AXIS_X] );
 
-		DescribeJoystickAxis( "JOY_AXIS_Y", &m_rgAxes[JOY_AXIS_Y] );
+			dwTemp = ( joy_movement_stick.GetBool() ) ? (DWORD)joy_advaxisr.GetInt() : (DWORD)joy_advaxisy.GetInt();
+			m_rgAxes[JOY_AXIS_Y].AxisMap = dwTemp & 0x0000000f;
+			m_rgAxes[JOY_AXIS_Y].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
 
-		dwTemp = (DWORD)joy_advaxisz.GetInt();
-		m_rgAxes[JOY_AXIS_Z].AxisMap = dwTemp & 0x0000000f;
-		m_rgAxes[JOY_AXIS_Z].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
+			DescribeJoystickAxis( "JOY_AXIS_Y", &m_rgAxes[JOY_AXIS_Y] );
 
-		DescribeJoystickAxis( "JOY_AXIS_Z", &m_rgAxes[JOY_AXIS_Z] );
+			dwTemp = (DWORD)joy_advaxisz.GetInt();
+			m_rgAxes[JOY_AXIS_Z].AxisMap = dwTemp & 0x0000000f;
+			m_rgAxes[JOY_AXIS_Z].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
 
-		dwTemp = ( joy_movement_stick.GetBool() ) ? (DWORD)joy_advaxisy.GetInt() : (DWORD)joy_advaxisr.GetInt();
-		m_rgAxes[JOY_AXIS_R].AxisMap = dwTemp & 0x0000000f;
-		m_rgAxes[JOY_AXIS_R].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
+			DescribeJoystickAxis( "JOY_AXIS_Z", &m_rgAxes[JOY_AXIS_Z] );
 
-		DescribeJoystickAxis( "JOY_AXIS_R", &m_rgAxes[JOY_AXIS_R] );
+			dwTemp = ( joy_movement_stick.GetBool() ) ? (DWORD)joy_advaxisy.GetInt() : (DWORD)joy_advaxisr.GetInt();
+			m_rgAxes[JOY_AXIS_R].AxisMap = dwTemp & 0x0000000f;
+			m_rgAxes[JOY_AXIS_R].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
 
-		dwTemp = ( joy_movement_stick.GetBool() ) ? (DWORD)joy_advaxisx.GetInt() : (DWORD)joy_advaxisu.GetInt();
-		m_rgAxes[JOY_AXIS_U].AxisMap = dwTemp & 0x0000000f;
-		m_rgAxes[JOY_AXIS_U].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
+			DescribeJoystickAxis( "JOY_AXIS_R", &m_rgAxes[JOY_AXIS_R] );
 
-		DescribeJoystickAxis( "JOY_AXIS_U", &m_rgAxes[JOY_AXIS_U] );
+			dwTemp = ( joy_movement_stick.GetBool() ) ? (DWORD)joy_advaxisx.GetInt() : (DWORD)joy_advaxisu.GetInt();
+			m_rgAxes[JOY_AXIS_U].AxisMap = dwTemp & 0x0000000f;
+			m_rgAxes[JOY_AXIS_U].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
 
-		dwTemp = (DWORD)joy_advaxisv.GetInt();
-		m_rgAxes[JOY_AXIS_V].AxisMap = dwTemp & 0x0000000f;
-		m_rgAxes[JOY_AXIS_V].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
+			DescribeJoystickAxis( "JOY_AXIS_U", &m_rgAxes[JOY_AXIS_U] );
 
-		DescribeJoystickAxis( "JOY_AXIS_V", &m_rgAxes[JOY_AXIS_V] );
+			dwTemp = (DWORD)joy_advaxisv.GetInt();
+			m_rgAxes[JOY_AXIS_V].AxisMap = dwTemp & 0x0000000f;
+			m_rgAxes[JOY_AXIS_V].ControlMap = dwTemp & JOY_RELATIVE_AXIS;
 
-		Msg( "Advanced Joystick settings initialized\n" );
+			DescribeJoystickAxis( "JOY_AXIS_V", &m_rgAxes[JOY_AXIS_V] );
+
+			Msg( "Advanced Joystick settings initialized\n" );
+		}
 	}
 
 	// If we have an xcontroller, load the cfg file if it hasn't been loaded.
 	static ConVarRef var( "joy_xcontroller_found" );
-	if ( var.IsValid() && var.GetBool() && in_joystick.GetBool() )
+	if ( g_pInputSystem->IsSteamControllerActive() )
+	{
+#ifdef HL2_ANNIVERSARY_NOV2024
+		InputHandle_t handles[ STEAM_INPUT_MAX_COUNT ];
+		int nControllers = SteamInput()->GetConnectedControllers( handles );
+		if ( !joy_steamcontroller_cfg_loaded.GetBool() && nControllers )
+#else
+		if ( !joy_steamcontroller_cfg_loaded.GetBool() )
+#endif
+		{
+			engine->ClientCmd( "exec joy_configuration_sc.cfg" );
+
+			static ConVarRef s_joy_legacy( "joy_legacy" );
+			if ( s_joy_legacy.IsValid() )
+			{
+				if ( s_joy_legacy.GetInt() > 0 )
+					engine->ExecuteClientCmd( "exec joy_configuration_sc_analog.cfg" );
+				else
+					engine->ExecuteClientCmd( "exec joy_configuration_sc_absolute.cfg" );
+			}
+			joy_steamcontroller_cfg_loaded.SetValue( 1 );
+		}
+#ifdef HL2_ANNIVERSARY_NOV2024
+		else
+		{
+			joy_steamcontroller_cfg_loaded.SetValue( 0 );
+		}
+#endif
+	}
+	else if ( var.IsValid() && var.GetBool() && in_joystick.GetBool() )
 	{
 		if ( joy_xcontroller_cfg_loaded.GetInt() < 2 )
 		{
@@ -540,6 +630,7 @@ void CInput::Joystick_Advanced(void)
 				engine->ClientCmd_Unrestricted( "exec 360controller-linux.cfg" );
 			}
 			joy_xcontroller_cfg_loaded.SetValue( 2 );
+			NOV2024_ONLY( joy_steamcontroller_cfg_loaded.SetValue( 0 ); )
 		}
 	}
 	else if ( joy_xcontroller_cfg_loaded.GetInt() > 0 )
@@ -615,7 +706,7 @@ float CInput::ScaleAxisValue( const float axisValue, const float axisThreshold )
 	// has a (potentially) unique threshold value.  If all axes were restricted to a single threshold
 	// as they are on the Xbox, this function could move to inputsystem and be slightly more optimal.
 	float result = 0.f;
-	if ( IsPC() )
+	if ( IsPC() && !inputsystem->IsSteamControllerActive() )
 	{
 		if ( axisValue < -axisThreshold )
 		{
@@ -625,6 +716,11 @@ float CInput::ScaleAxisValue( const float axisValue, const float axisThreshold )
 		{
 			result = ( axisValue - axisThreshold ) / ( MAX_BUTTONSAMPLE - axisThreshold );
 		}
+	}
+	else if ( inputsystem->IsSteamControllerActive() && ( sc_joystick_inner_deadzone_scale.GetFloat() != 1.0f || sc_joystick_outer_deadzone_scale.GetFloat() != 1.0f ) )
+	{
+		// Steam Input: rescale the deadzone and the pegged range
+		result = RemapValClamped( axisValue, axisThreshold * ( axisValue < 0.0f ? -1.0f : 1.0f ) * sc_joystick_inner_deadzone_scale.GetFloat(), MAX_BUTTONSAMPLE * ( axisValue < 0.0f ? -1.0f : 1.0f ) * sc_joystick_outer_deadzone_scale.GetFloat(), 0.0f, ( axisValue < 0.0f ? -1.0f : 1.0f ) );
 	}
 	else
 	{
@@ -653,13 +749,144 @@ float CInput::Joystick_GetSide( void )
 
 float CInput::Joystick_GetPitch( void )
 {
+	if ( !ControllerModeActive() )
+		return 0.0f;
+
 	return m_flPreviousJoystickPitch;
 }
 
 float CInput::Joystick_GetYaw( void )
 {
+	if ( !ControllerModeActive() )
+		return 0.0f;
+
 	return m_flPreviousJoystickYaw;
 }
+
+//-----------------------------------------------------------------------------
+// Purpose: Steam Input controller mode needs the joystick enabled too
+//-----------------------------------------------------------------------------
+bool CInput::ControllerModeActive( void )
+{
+	return in_joystick.GetBool() && sc_controller_mode.GetBool();
+}
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+//-----------------------------------------------------------------------------
+// Purpose: +lookspin turns the view around, +resetcamera levels the pitch;
+//			both ease in over joy_lookspin_default.
+//-----------------------------------------------------------------------------
+void CInput::UpdateQuickTurnAndCameraReset( QAngle &viewangles, float frametime )
+{
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	bool bResetCamera = ( in_resetcamera.state & 2 ) != 0;
+	bool bLookSpin = ( in_lookspin.state & 2 ) != 0;
+
+	if ( pPlayer && pPlayer->GetObserverMode() == OBS_MODE_NONE )
+	{
+		if ( bResetCamera && !m_bCameraResetWasDown )
+		{
+			QAngle angles;
+			engine->GetViewAngles( angles );
+			m_vecQuickTurn.y = angles[PITCH];
+		}
+
+		if ( bLookSpin && !m_bQuickTurnWasDown )
+		{
+			m_vecQuickTurn.x += m_bQuickTurnFlip ? 180.0f : -180.0f;
+			m_bQuickTurnFlip = !m_bQuickTurnFlip;
+		}
+	}
+
+	m_bCameraResetWasDown = bResetCamera;
+	m_bQuickTurnWasDown = bLookSpin;
+
+	if ( m_vecQuickTurn.LengthSqr() > FLT_EPSILON )
+	{
+		float flRate = clamp< float >( joy_lookspin_default.GetFloat(), 0.0f, 1.0f ) * 0.1f;
+		float flDecay = expf( logf( 0.25f ) / flRate * frametime );
+
+		Vector2D vecPrev = m_vecQuickTurn;
+		m_vecQuickTurn *= flDecay;
+		Vector2D vecDelta = m_vecQuickTurn - vecPrev;
+		viewangles[YAW] += vecDelta.x;
+		viewangles[PITCH] += vecDelta.y;
+	}
+}
+#else
+//-----------------------------------------------------------------------------
+// Purpose: +lookspin turns 180 degrees towards the last yaw input over
+//			joy_lookspin_default seconds; returns this frame's yaw
+//-----------------------------------------------------------------------------
+float CInput::UpdateAndGetQuickTurnYaw( float frametime, float flYaw )
+{
+	float flResult;
+	if ( m_flQuickTurnTime != 0.0f )
+	{
+		float flTimeLeft = m_flQuickTurnTime - frametime;
+		float flStep = frametime;
+		if ( flTimeLeft <= 0.0f )
+		{
+			flStep = m_flQuickTurnTime;
+			flTimeLeft = 0.0f;
+		}
+		m_flQuickTurnTime = flTimeLeft;
+		flResult = flStep * m_flQuickTurnRate;
+	}
+	else
+	{
+		flResult = flYaw;
+	}
+
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( ( in_lookspin.state & 2 ) && m_flQuickTurnTime == 0.0f && pPlayer && pPlayer->GetObserverMode() == OBS_MODE_NONE )
+	{
+		m_flQuickTurnTime = joy_lookspin_default.GetFloat();
+		m_flQuickTurnRate = ( m_flLastYawInput < 0.0f ? -180.0f : 180.0f ) / m_flQuickTurnTime;
+	}
+
+	if ( flResult != 0.0f )
+	{
+		m_flLastYawInput = flResult;
+	}
+
+	return flResult;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: +resetcamera levels the pitch over half of joy_lookspin_default;
+//			returns this frame's pitch
+//-----------------------------------------------------------------------------
+float CInput::UpdateAndGetCameraReset( QAngle viewangles, float frametime, float flPitch )
+{
+	float flResult;
+	if ( m_flCameraResetTime != 0.0f )
+	{
+		float flTimeLeft = m_flCameraResetTime - frametime;
+		float flStep = frametime;
+		if ( flTimeLeft <= 0.0f )
+		{
+			flStep = m_flCameraResetTime;
+			flTimeLeft = 0.0f;
+		}
+		m_flCameraResetTime = flTimeLeft;
+		flResult = flStep * m_flCameraResetRate;
+	}
+	else
+	{
+		flResult = flPitch;
+	}
+
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( m_flQuickTurnTime == 0.0f && ( in_resetcamera.state & 1 ) && pPlayer && pPlayer->GetObserverMode() == OBS_MODE_NONE )
+	{
+		m_flCameraResetTime = joy_lookspin_default.GetFloat() * 0.5f;
+		m_flCameraResetRate = -viewangles[PITCH] / m_flCameraResetTime;
+	}
+
+	return flResult;
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Apply joystick to CUserCmd creation
@@ -770,6 +997,10 @@ void CInput::JoyStickMove( float frametime, CUserCmd *cmd )
 	if ( joy_inverty.GetBool() )
 	{
 		m_flPreviousJoystickPitch *= -1.0f;
+	}
+	if ( joy_invertx.GetBool() )
+	{
+		m_flPreviousJoystickYaw *= -1.0f;
 	}
 
 	// drive yaw, pitch and move like a screen relative platformer game
@@ -906,6 +1137,13 @@ void CInput::JoyStickMove( float frametime, CUserCmd *cmd )
 			KeyUp( &in_joyspeed, NULL );
 		}
 	}
+
+#if defined( HL2_CLIENT_DLL ) && defined( HL2_ANNIVERSARY_NOV2024 )
+	if ( sk_allow_autoaim.GetBool() && g_pInputSystem->IsXinputControllerActive() )
+	{
+		viewangles = DoAutoAimMagnetism( viewangles, joy_autoaim_mode.GetInt(), joy_autoaim_magnetism.GetFloat(), joy_autoaim_scale.GetFloat() );
+	}
+#endif
 
 	// Bound pitch
 	viewangles[PITCH] = clamp( viewangles[ PITCH ], -cl_pitchup.GetFloat(), cl_pitchdown.GetFloat() );

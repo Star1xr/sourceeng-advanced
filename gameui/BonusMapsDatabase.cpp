@@ -22,6 +22,7 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+#define V_strcpy_safe( pDest, pSrc ) Q_strcpy( pDest, pSrc )
 
 
 #define MOD_DIR ( IsXbox() ? "DEFAULT_WRITE_PATH" : "MOD" )

@@ -21,7 +21,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 ConVar sv_dumpstringtables( "sv_dumpstringtables", "0", FCVAR_CHEAT );
-ConVar sv_compressstringtablebaselines_threshhold( "sv_compressstringtablebaselines_threshold", "2048", 0, "Minimum size (in bytes) for stringtablebaseline buffer to be compressed." );
+ConVar sv_compressstringtablebaselines( "sv_compressstringtablebaselines", "0", 0, "Enable to compression for string table baselines.  (Spend more CPU time to maybe save a little bandwidth.)" );
 
 #define SUBSTRING_BITS	5
 struct StringHistoryEntry
@@ -643,14 +643,9 @@ void CNetworkStringTable::ParseUpdate( bf_read &buf, int entries )
 
 			if ( substringcheck )
 			{
-				unsigned int index = buf.ReadUBitLong( 5 );
-				unsigned int bytestocopy = buf.ReadUBitLong( SUBSTRING_BITS );
-				if ( index >= (unsigned int)history.Count() )
-				{
-					Host_Error( "Server sent bogus substring index %i for table %s\n",
-					            entryIndex, GetTableName() );
-				}
-				Q_strncpy( entry, history[ index ].string, Min( sizeof( entry ), (size_t)bytestocopy + 1 ) );
+				int index = buf.ReadUBitLong( 5 );
+				int bytestocopy = buf.ReadUBitLong( SUBSTRING_BITS );
+				Q_strncpy( entry, history[ index ].string, bytestocopy + 1 );
 				buf.ReadString( substr, sizeof(substr) );
 				Q_strncat( entry, substr, sizeof(entry), COPY_ALL_CHARACTERS );
 			}
@@ -1403,7 +1398,7 @@ void CNetworkStringTableContainer::WriteBaselines( bf_write &buf )
 	char *msg_buffer = new char[ msg_buffer_size ];
 	if ( !msg_buffer )
 	{
-		Host_Error( "Failed to allocate %llu bytes of memory in CNetworkStringTableContainer::WriteBaselines\n", (uint64)msg_buffer_size );
+		Host_Error( "Failed to allocate %d bytes of memory in CNetworkStringTableContainer::WriteBaselines\n", msg_buffer_size );
 	}
 
 	for ( int i = 0 ; i < m_Tables.Count() ; i++ )
@@ -1413,6 +1408,7 @@ void CNetworkStringTableContainer::WriteBaselines( bf_write &buf )
 		int before = buf.GetNumBytesWritten();
 		if ( !table->WriteBaselines( msg, msg_buffer, msg_buffer_size ) )
 		{
+			delete[] msg_buffer;
 			Host_Error( "Index error writing string table baseline %s\n", table->GetTableName() );
 		}
 
@@ -1421,39 +1417,28 @@ void CNetworkStringTableContainer::WriteBaselines( bf_write &buf )
 			Warning( "Warning:  Overflowed writing uncompressed string table data for %s\n", table->GetTableName() );
 		}
 
-		msg.m_bDataCompressed = false;
-		if ( msg.m_DataOut.GetNumBytesWritten() >= sv_compressstringtablebaselines_threshhold.GetInt() )
+		int numBytes = msg.m_DataOut.GetNumBytesWritten();
+		unsigned int compressedSize = (unsigned int)numBytes;
+		char *compressedData = new char[numBytes];
+
+		if ( sv_compressstringtablebaselines.GetBool() && COM_BufferToBufferCompress_LZSS( compressedData, &compressedSize, (char *)msg.m_DataOut.GetData(), numBytes ) )
 		{
-			CFastTimer compressTimer;
-			compressTimer.Start();
-
-			// TERROR: bzip-compress the stringtable before adding it to the packet.  Yes, the whole packet will be bzip'd,
-			// but the uncompressed data also has to be under the NET_MAX_PAYLOAD limit.
-			unsigned int numBytes = msg.m_DataOut.GetNumBytesWritten();
-			unsigned int compressedSize = (unsigned int)numBytes;
-			char *compressedData = new char[numBytes];
-
-			if ( COM_BufferToBufferCompress_Snappy( compressedData, &compressedSize, (char *)msg.m_DataOut.GetData(), numBytes ) )
-			{
-				msg.m_bDataCompressed = true;
-				msg.m_DataOut.Reset();
-				msg.m_DataOut.WriteLong( numBytes );	// uncompressed size
-				msg.m_DataOut.WriteLong( compressedSize );	// compressed size
-				msg.m_DataOut.WriteBits( compressedData, compressedSize * 8 );	// compressed data
-
-				// if ( compressstringtablbaselines > 1 )
-				{
-					compressTimer.End(); 
-					DevMsg( "Stringtable %s compression: %d -> %d bytes: %.2fms\n",
-							table->GetTableName(), numBytes, compressedSize, compressTimer.GetDuration().GetMillisecondsF() );
-				}
-			}
-
-			delete [] compressedData;
+			msg.m_bDataCompressed = true;
+			msg.m_DataOut.Reset();
+			msg.m_DataOut.WriteLong( numBytes );	// uncompressed size
+			msg.m_DataOut.WriteLong( compressedSize );	// compressed size
+			msg.m_DataOut.WriteBits( compressedData, compressedSize * 8 );	// compressed data
 		}
+		else
+		{
+			msg.m_bDataCompressed = false;
+		}
+
+		delete [] compressedData;
 
 		if ( !msg.WriteToBuffer( buf ) )
 		{
+			delete[] msg_buffer;
 			Host_Error( "Overflow error writing string table baseline %s\n", table->GetTableName() );
 		}
 

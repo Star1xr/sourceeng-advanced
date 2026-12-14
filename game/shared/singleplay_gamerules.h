@@ -84,6 +84,7 @@ public:
 
 	virtual bool AllowAutoTargetCrosshair( void );
 	virtual	int	GetAutoAimMode();
+	NOV2024_ONLY( virtual float GetAutoAimScale(); )
 
 // Client kills/scoring
 	virtual int IPointsForKill( CBasePlayer *pAttacker, CBasePlayer *pKilled );

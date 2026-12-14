@@ -186,6 +186,7 @@ CAudioMixer *CAudioSourceVoice::CreateMixer( int initialStreamPosition )
 		return NULL;
 	}
 
+	ReferenceAdd( pMixer );
 	return pMixer;
 }
 
@@ -211,7 +212,7 @@ int CAudioSourceVoice::GetOutputData( void **pData, int samplePosition, int samp
 
 int CAudioSourceVoice::SampleRate()
 {
-	return Voice_SamplesPerSec();
+	return VOICE_OUTPUT_SAMPLE_RATE;
 }
 
 int CAudioSourceVoice::SampleSize()
@@ -221,7 +222,7 @@ int CAudioSourceVoice::SampleSize()
 
 int CAudioSourceVoice::SampleCount()
 {
-	return Voice_SamplesPerSec();
+	return VOICE_OUTPUT_SAMPLE_RATE;
 }
 
 void CAudioSourceVoice::ReferenceAdd(CAudioMixer *pMixer)

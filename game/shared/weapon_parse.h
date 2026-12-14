@@ -87,6 +87,8 @@ public:
 	char					szAnimationPrefix[MAX_WEAPON_PREFIX];	// Prefix of the animations that should be used by the player carrying this weapon
 	int						iSlot;									// inventory slot.
 	int						iPosition;								// position in the inventory slot.
+	int						iSlotConsole;							// inventory slot with a controller (bucket_360).
+	int						iPositionConsole;						// position in that slot (bucket_position_360).
 	int						iMaxClip1;								// max primary clip size (-1 if no clip)
 	int						iMaxClip2;								// max secondary clip size (-1 if no clip)
 	int						iDefaultClip1;							// amount of primary ammo in the gun when it's created
@@ -142,6 +144,9 @@ WEAPON_FILE_INFO_HANDLE LookupWeaponInfoSlot( const char *name );
 FileWeaponInfo_t *GetFileWeaponInfoFromHandle( WEAPON_FILE_INFO_HANDLE handle );
 WEAPON_FILE_INFO_HANDLE GetInvalidWeaponInfoHandle( void );
 void PrecacheFileWeaponInfoDatabase( IFileSystem *filesystem, const unsigned char *pICEKey );
+#ifdef HL2_ANNIVERSARY_NOV2024
+void ResetFileWeaponInfoDatabase( void );
+#endif
 
 
 // 

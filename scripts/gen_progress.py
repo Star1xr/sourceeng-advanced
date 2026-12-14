@@ -6,11 +6,8 @@ Edit CATEGORIES (name, boxes done, boxes total) to change the picture.
 """
 import math
 
-# (name, done, total). Box counts are the old counts scaled by 2.5 (20th Anniversary: 20 -> 50).
+# (name, done, total).
 CATEGORIES = [
-    ("20th Anniversary", 48, 50),
-    ("Merged Episodes",  20, 20),
-    ("GamepadUI",        13, 13),
     ("MangoHud",         10, 10),
     ("Video",            10, 10),
     ("Android / CI",      8, 10),

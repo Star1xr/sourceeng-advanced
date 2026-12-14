@@ -22,6 +22,7 @@ namespace vgui
 {
     class Label;
     class Panel;
+    class ComboBox;
 }
 
 //-----------------------------------------------------------------------------
@@ -51,6 +52,7 @@ protected:
 	void UpdateSensitivityLabel();
 	void UpdateAccelerationLabel();
 	void UpdateJoystickPanels();
+	void UpdateAutoaimPanels();
 
 private:
 	CCvarNegateCheckButton		*m_pReverseMouseCheckBox;
@@ -73,6 +75,13 @@ private:
 	vgui::Label					*m_pJoyYawSensitivityPreLabel;
 	CCvarSlider					*m_pJoyPitchSensitivitySlider;
 	vgui::Label					*m_pJoyPitchSensitivityPreLabel;
+
+	vgui::ComboBox				*m_pAutoaimCombo;
+	vgui::Label					*m_pAutoaimScaleLabel;
+	CCvarSlider					*m_pAutoaimScaleSlider;
+
+	bool						m_bJoystickVisible;
+	bool						m_bAutoaimVisible;
 };
 
 

@@ -296,10 +296,7 @@ public:
 		SetPos( videomode->GetModeStereoWidth() - GetWide() - 10 , 10 );
 		SetVisible( true );
 
-		if ( g_pFullFileSystem->FileExists( "resource/DebugOptionsPanel.res" ) )
-		{
-			LoadControlSettings( "resource/DebugOptionsPanel.res" );
-		}
+		LoadControlSettings( "resource\\DebugOptionsPanel.res" );
 	}
 
 	void	Init( KeyValues *kv );

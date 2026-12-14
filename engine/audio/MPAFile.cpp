@@ -16,6 +16,11 @@
 
 extern IFileSystem *g_pFullFileSystem;
 
+// retail measures durations with minimp3's frame iterator; CMPAFile stays in the TU (dead-stripped on macOS)
+#define MINIMP3_NO_STDIO
+#define MINIMP3_ONLY_SIMD
+#define MINIMP3_IMPLEMENTATION
+#include "../voice_codecs/minimp3/minimp3_ex.h"
 
 // exception class
 CMPAException::CMPAException(ErrorIDs ErrorID, const char *szFile, const char *szFunction, bool bGetLastError ) :
@@ -316,7 +321,7 @@ uint32 CMPAFile::ExtractBytes( uint32& dwOffset, uint32 dwNumBytes, bool bMoveOf
 
     for( uint32 n=dwOffset; n < dwOffset+dwNumBytes; n++ )
     {
-        dwResult |= ((byte)m_pBuffer[n]) << (8*dwNumByteShifts); // the bit shift will do the correct byte order for you                                                           
+        dwResult |= m_pBuffer[n] << (8*dwNumByteShifts); // the bit shift will do the correct byte order for you
 		dwNumByteShifts--;
     }
     
@@ -376,6 +381,25 @@ struct MP3Duration_t
 
 CUtlRBTree< MP3Duration_t, int >    g_MP3Durations( 0, 0, MP3Duration_t::LessFunc );
 
+struct MP3FrameScan_t
+{
+	FileHandle_t	hFile;
+	int				nChannels;
+	int				nRate;
+	int				nLayer;
+	int				nSamples;
+};
+
+int FrameIterFunc( void *user_data, const uint8_t *frame, int frame_size, int free_format_bytes, size_t buf_size, uint64_t offset, mp3dec_frame_info_t *info )
+{
+	MP3FrameScan_t *pScan = (MP3FrameScan_t *)user_data;
+	pScan->nChannels = info->channels;
+	pScan->nRate = info->hz;
+	pScan->nLayer = info->layer;
+	pScan->nSamples += hdr_frame_samples( frame );
+	return 0;
+}
+
 float GetMP3Duration_Helper( char const *filename )
 {
 	float duration = 60.0f;
@@ -395,17 +419,27 @@ float GetMP3Duration_Helper( char const *filename )
 		return g_MP3Durations[ idx ].duration;
 	}
 
-	try
+	MP3FrameScan_t scan = {};
+	scan.hFile = g_pFullFileSystem->Open( fn, "rb" );
+
+	mp3dec_io_t io;
+	io.read = []( void *buf, size_t size, void *user_data ) -> size_t
 	{
-		CMPAFile MPAFile( fn, 0 );
-		if ( MPAFile.m_dwBytesPerSec != 0 )
-		{
-			duration = (float)(MPAFile.m_dwEnd - MPAFile.m_dwBegin) / (float)MPAFile.m_dwBytesPerSec;
-		}
-	}
-	catch ( ... )
+		return g_pFullFileSystem->Read( buf, size, (FileHandle_t)user_data );
+	};
+	io.read_data = scan.hFile;
+	io.seek = []( uint64_t position, void *user_data ) -> int
 	{
-	}
+		g_pFullFileSystem->Seek( (FileHandle_t)user_data, position, FILESYSTEM_SEEK_HEAD );
+		return 0;
+	};
+	io.seek_data = scan.hFile;
+
+	uint8_t buf[ MINIMP3_BUF_SIZE ];
+	mp3dec_iterate_cb( &io, buf, sizeof( buf ), FrameIterFunc, &scan );
+	g_pFullFileSystem->Close( scan.hFile );
+
+	duration = (double)scan.nSamples / ( MAX( scan.nChannels, 1 ) * MAX( scan.nRate, 1 ) );
 
 	search.duration = duration;
 	g_MP3Durations.Insert( search );

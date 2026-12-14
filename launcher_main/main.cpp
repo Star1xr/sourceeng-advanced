@@ -39,15 +39,6 @@ typedef int (*LauncherMain_t)( int argc, char **argv );
 #error
 #endif
 
-#ifdef WIN32
-// hinting the nvidia driver to use the dedicated graphics card in an optimus configuration
-// for more info, see: http://developer.download.nvidia.com/devzone/devcenter/gamegraphics/files/OptimusRenderingPolicies.pdf
-extern "C" { _declspec( dllexport ) DWORD NvOptimusEnablement = 0x00000001; }
-
-// same thing for AMD GPUs using v13.35 or newer drivers
-extern "C" { __declspec( dllexport ) int AmdPowerXpressRequestHighPerformance = 1; }
-
-#endif
 
 
 //-----------------------------------------------------------------------------
@@ -143,7 +134,7 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 
 #elif defined (POSIX)
 
-#if defined( LINUX )
+#if defined( LINUX ) && defined( _DEBUG )
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -216,6 +207,14 @@ static void WaitForDebuggerConnect( int argc, char *argv[], int time )
 
 int main( int argc, char *argv[] )
 {
+#if !defined( PLATFORM_64BITS )
+	void *launcher = dlopen( "bin/launcher" DLL_EXT_STRING, RTLD_NOW );
+	if ( !launcher )
+	{
+		fprintf( stderr, "Failed to load the launcher\n" );
+		return 0;
+	}
+#else
 	char ld_path[4196];
 	char *path = "bin/";
 	char *ld_env;
@@ -247,6 +246,7 @@ int main( int argc, char *argv[] )
 		fprintf( stderr, "%s\nFailed to load the launcher\n", dlerror() );
 		return 0;
 	}
+#endif
 
 	LauncherMain_t main = (LauncherMain_t)dlsym( launcher, "LauncherMain" );
 	if ( !main )

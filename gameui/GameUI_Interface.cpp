@@ -55,7 +55,7 @@
 #include "BonusMapsDatabase.h"
 #include "BonusMapsDialog.h"
 #include "sourcevr/isourcevirtualreality.h"
-
+#include "iworkshop.h"
 // vgui2 interface
 // note that GameUI project uses ..\vgui2\include, not ..\utils\vgui\include
 #include "BasePanel.h"
@@ -96,8 +96,7 @@ IAchievementMgr *achievementmgr = NULL;
 IEngineClientReplay *g_pEngineClientReplay = NULL;
 ISourceVirtualReality *g_pSourceVR = NULL;
 
-static CSteamAPIContext g_SteamAPIContext;
-CSteamAPIContext *steamapicontext = &g_SteamAPIContext;
+
 
 static CBasePanel *staticPanel = NULL;
 
@@ -107,6 +106,7 @@ CGameUI *g_pGameUI = NULL;
 class CLoadingDialog;
 vgui::DHANDLE<CLoadingDialog> g_hLoadingDialog;
 vgui::VPANEL g_hLoadingBackgroundDialog = NULL;
+IWorkshop *workshop = NULL;
 
 static CGameUI g_GameUI;
 static WHANDLE g_hMutex = NULL;
@@ -154,7 +154,26 @@ CGameUI::~CGameUI()
 	g_pGameUI = NULL;
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: creates the base panel and parents it to the engine's GameUI panel
+//-----------------------------------------------------------------------------
+void MakeBasePanel()
+{
+	staticPanel = new CBasePanel();
+	staticPanel->SetBounds(0, 0, 400, 300 );
+	staticPanel->SetPaintBorderEnabled( false );
+	staticPanel->SetPaintBackgroundEnabled( true );
+	staticPanel->SetPaintEnabled( false );
+	staticPanel->SetVisible( true );
+	staticPanel->SetMouseInputEnabled( false );
+	staticPanel->SetKeyBoardInputEnabled( false );
+	vgui::VPANEL rootpanel = enginevguifuncs->GetPanel( PANEL_GAMEUIDLL );
+	staticPanel->SetParent(rootpanel);
+}
 
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+class IWorkshop; IWorkshop *g_pWorkshop = NULL;
+#endif
 //-----------------------------------------------------------------------------
 // Purpose: Initialization
 //-----------------------------------------------------------------------------
@@ -167,8 +186,10 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 
 	enginesound = (IEngineSound *)factory(IENGINESOUND_CLIENT_INTERFACE_VERSION, NULL);
 	engine = (IVEngineClient *)factory( VENGINE_CLIENT_INTERFACE_VERSION, NULL );
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+	workshop = g_pWorkshop = (IWorkshop *)factory( "VWorkshop001", NULL );
+#endif
 
-	steamapicontext->Init();
 
 	ConVarRef var( "gameui_xbox" );
 	m_bIsConsoleUI = var.IsValid() && var.GetBool();
@@ -185,6 +206,9 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 	// load localization file for kb_act.lst
 	g_pVGuiLocalize->AddFile( "Resource/valve_%language%.txt", "GAME", true );
 
+	// load localization file for the Steam Deck UI
+	g_pVGuiLocalize->AddFile( "Resource/deck_%language%.txt", "GAME", true );
+
 	enginevguifuncs = (IEngineVGui *)factory( VENGINE_VGUI_VERSION, NULL );
 	enginesurfacefuncs = (vgui::ISurface *)factory(VGUI_SURFACE_INTERFACE_VERSION, NULL);
 	gameuifuncs = (IGameUIFuncs *)factory( VENGINE_GAMEUIFUNCS_VERSION, NULL );
@@ -192,7 +216,7 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 	xboxsystem = (IXboxSystem *)factory( XBOXSYSTEM_INTERFACE_VERSION, NULL );
 	g_pEngineClientReplay = (IEngineClientReplay *)factory( ENGINE_REPLAY_CLIENT_INTERFACE_VERSION, NULL );
 
-	if ( ModInfo().SupportsVR() && CommandLine()->CheckParm( "-vr" ) )
+	if ( ModInfo().SupportsVR() )
 	{
 		g_pSourceVR = (ISourceVirtualReality *)factory( SOURCE_VIRTUAL_REALITY_INTERFACE_VERSION, NULL );
 	}
@@ -203,18 +227,7 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 		Error( "CGameUI::Initialize() failed to get necessary interfaces\n" );
 	}
 
-	vgui::VPANEL rootpanel = enginevguifuncs->GetPanel( PANEL_GAMEUIDLL );
-
-	// setup base panel
-	staticPanel = new CBasePanel();
-	staticPanel->SetBounds(0, 0, 400, 300 );
-	staticPanel->SetPaintBorderEnabled( false );
-	staticPanel->SetPaintBackgroundEnabled( true );
-	staticPanel->SetPaintEnabled( false );
-	staticPanel->SetVisible( true );
-	staticPanel->SetMouseInputEnabled( false );
-	staticPanel->SetKeyBoardInputEnabled( false );
-	staticPanel->SetParent(rootpanel);
+	MakeBasePanel();
 }
 
 void CGameUI::PostInit()
@@ -411,7 +424,7 @@ void CGameUI::PlayGameStartupSound()
 			pszHoliday = GameClientExports()->GetHolidayString();
 			if ( pszHoliday && pszHoliday[0] )
 			{
-				Q_snprintf( path, sizeof( path ), "sound/ui/holiday/gamestartup_%s*.mp3", pszHoliday );
+				Q_snprintf( path, sizeof( path ), "sound/ui/holiday/gamestartup_%s.mp3", pszHoliday );
 				Q_FixSlashes( path );
 
 				char const *fn = g_pFullFileSystem->FindFirstEx( path, "MOD", &fh );
@@ -681,20 +694,22 @@ void CGameUI::Shutdown()
 
 	ModInfo().FreeModInfo();
 	
-	// release platform mutex
-	// close the mutex
-	if (g_hMutex)
-	{
-		Sys_ReleaseMutex(g_hMutex);
-	}
-	if (g_hWaitMutex)
-	{
-		Sys_ReleaseMutex(g_hWaitMutex);
+	if ( !IsPosix() ) {
+		// release platform mutex
+		// close the mutex
+		if (g_hMutex)
+		{
+			Sys_ReleaseMutex(g_hMutex);
+		}
+		if (g_hWaitMutex)
+		{
+			Sys_ReleaseMutex(g_hWaitMutex);
+		}
 	}
 	
 	BonusMapsDatabase()->WriteSaveData();
 
-	steamapicontext->Clear();
+
 	
 
 	ConVar_Unregister();
@@ -796,7 +811,7 @@ void CGameUI::OnGameUIHidden()
 //-----------------------------------------------------------------------------
 void CGameUI::RunFrame()
 {
-	if ( IsX360() && m_bOpenProgressOnStart )
+	if ( IsSteamDeck() && m_bOpenProgressOnStart )
 	{
 		StartProgressBar();
 		m_bOpenProgressOnStart = false;
@@ -805,6 +820,10 @@ void CGameUI::RunFrame()
 	// resize the background panel to the screen size
 	int wide, tall;
 	vgui::surface()->GetScreenSize(wide, tall);
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	// The surface reports the current viewport, which is not always the full window here.
+	engine->GetScreenSize( wide, tall );
+#endif
 	staticPanel->SetSize(wide,tall);
 
 	// Run frames
@@ -908,6 +927,7 @@ void CGameUI::OnDisconnectFromServer( uint8 eSteamLoginFailure )
 	m_iGameConnectionPort = 0;
 	m_iGameQueryPort = 0;
 
+	BasePanel()->OnDisconnectFromServer( eSteamLoginFailure );
 	g_VModuleLoader.PostMessageToAllModules(new KeyValues("DisconnectedFromGame"));
 
 	if ( eSteamLoginFailure == STEAMLOGINFAILURE_NOSTEAMLOGIN )
@@ -1168,10 +1188,11 @@ void CGameUI::SetSavedThisMenuSession( bool bState )
 //-----------------------------------------------------------------------------
 void CGameUI::ShowNewGameDialog( int chapter )
 {
-	char val[32];
-	Q_snprintf( val, sizeof(val), "%d", chapter);
-	staticPanel->OnOpenNewGameDialog(val);
+	staticPanel->OnOpenNewGameDialog( chapter, NULL );
 }
+
+
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Makes the loading background dialog visible, if one has been set
@@ -1282,4 +1303,9 @@ void CGameUI::SendMainMenuCommand( const char *pszCommand )
 	{
 		pBasePanel->RunMenuCommand( pszCommand );
 	}
+}
+
+CBonusMapsDatabase *CGameUI::GetBonusMapsDatabase( void )
+{
+	return BonusMapsDatabase();
 }

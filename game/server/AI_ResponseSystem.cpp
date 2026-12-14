@@ -44,6 +44,7 @@ inline static char *CopyString( const char *in )
 	return out;
 }
 
+#pragma pack(1)
 class Matcher
 {
 public:
@@ -541,6 +542,7 @@ struct Rule
 	bool				m_bMatchOnce : 1;
 	bool				m_bEnabled : 1;
 };
+#pragma pack()
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -811,10 +813,17 @@ void CResponseSystem::PopScript(void)
 //-----------------------------------------------------------------------------
 void CResponseSystem::Clear()
 {
+#ifdef HL2_ANNIVERSARY_NOV2024
+	m_Responses.Purge();
+	m_Criteria.Purge();
+	m_Rules.Purge();
+	m_Enumerations.Purge();
+#else
 	m_Responses.RemoveAll();
 	m_Criteria.RemoveAll();
 	m_Rules.RemoveAll();
 	m_Enumerations.RemoveAll();
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1298,8 +1307,12 @@ void CResponseSystem::DebugPrint( int depth, const char *fmt, ... )
 void CResponseSystem::ResetResponseGroups()
 {
 	int i;
+#ifdef HL2_ANNIVERSARY_NOV2024
+	for ( i = m_Responses.First(); i != m_Responses.InvalidIndex(); i = m_Responses.Next( i ) )
+#else
 	int c = m_Responses.Count();
 	for ( i = 0; i < c; i++ )
+#endif
 	{
 		m_Responses[ i ].Reset();
 	}
@@ -1685,9 +1698,14 @@ int CResponseSystem::FindBestMatchingRule( const AI_CriteriaSet& set, bool verbo
 	CUtlVector< int >	bestrules;
 	float bestscore = 0.001f;
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+	int i;
+	for ( i = m_Rules.First(); i != m_Rules.InvalidIndex(); i = m_Rules.Next( i ) )
+#else
 	int c = m_Rules.Count();
 	int i;
 	for ( i = 0; i < c; i++ )
+#endif
 	{
 		float score = ScoreCriteriaAgainstRule( set, i, verbose );
 		// Check equals so that we keep track of all matching rules
@@ -1801,7 +1819,11 @@ bool CResponseSystem::FindBestResponse( const AI_CriteriaSet& set, AI_Response& 
 //-----------------------------------------------------------------------------
 void CResponseSystem::GetAllResponses( CUtlVector<AI_Response *> *pResponses )
 {
+#ifdef HL2_ANNIVERSARY_NOV2024
+	for ( int i = m_Responses.First(); i != m_Responses.InvalidIndex(); i = m_Responses.Next( i ) )
+#else
 	for ( int i = 0; i < (int)m_Responses.Count(); i++ )
+#endif
 	{
 		ResponseGroup &group = m_Responses[i];
 
@@ -1831,7 +1853,11 @@ void CResponseSystem::Precache()
 	bool bTouchFiles = CommandLine()->FindParm( "-makereslists" ) != 0;
 
 	// enumerate and mark all the scripts so we know they're referenced
+#ifdef HL2_ANNIVERSARY_NOV2024
+	for ( int i = m_Responses.First(); i != m_Responses.InvalidIndex(); i = m_Responses.Next( i ) )
+#else
 	for ( int i = 0; i < (int)m_Responses.Count(); i++ )
+#endif
 	{
 		ResponseGroup &group = m_Responses[i];
 
@@ -2759,8 +2785,12 @@ void CResponseSystem::CopyResponsesFrom( Rule *pSrcRule, Rule *pDstRule, CRespon
 //-----------------------------------------------------------------------------
 void CResponseSystem::CopyEnumerationsFrom( CResponseSystem *pCustomSystem )
 {
+#ifdef HL2_ANNIVERSARY_NOV2024
+	for ( int iEnumeration = m_Enumerations.First(); iEnumeration != m_Enumerations.InvalidIndex(); iEnumeration = m_Enumerations.Next( iEnumeration ) )
+#else
 	int nEnumerationCount = m_Enumerations.Count();
 	for ( int iEnumeration = 0; iEnumeration < nEnumerationCount; ++iEnumeration )
+#endif
 	{
 		Enumeration *pSrcEnumeration = &m_Enumerations[iEnumeration];
 		if ( pSrcEnumeration )
@@ -2945,8 +2975,12 @@ public:
 		Clear();
 		Init();
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+		for ( int i = m_InstancedSystems.First(); i != m_InstancedSystems.InvalidIndex(); i = m_InstancedSystems.Next( i ) )
+#else
 		int c = m_InstancedSystems.Count();
 		for ( int i = c - 1 ; i >= 0; i-- )
+#endif
 		{
 			CInstancedResponseSystem *sys = m_InstancedSystems[ i ];
 			if ( !IsCustomManagable() )
@@ -2967,8 +3001,12 @@ private:
 
 	void ClearInstanced()
 	{
+#ifdef HL2_ANNIVERSARY_NOV2024
+		for ( int i = m_InstancedSystems.First(); i != m_InstancedSystems.InvalidIndex(); i = m_InstancedSystems.Next( i ) )
+#else
 		int c = m_InstancedSystems.Count();
 		for ( int i = c - 1 ; i >= 0; i-- )
+#endif
 		{
 			CInstancedResponseSystem *sys = m_InstancedSystems[ i ];
 			sys->Release();
@@ -3048,6 +3086,7 @@ CON_COMMAND( rr_reloadresponsesystems, "Reload all response system scripts." )
 	}
 #endif
 }
+NOV2024_ONLY( void ForceReloadResponseRules() { defaultresponsesytem.ReloadAllResponseSystems(); } )
 
 static short RESPONSESYSTEM_SAVE_RESTORE_VERSION = 1;
 
@@ -3080,7 +3119,11 @@ public:
 
 		int count = rs.m_Responses.Count();
 		pSave->WriteInt( &count );
+#ifdef HL2_ANNIVERSARY_NOV2024
+		for ( int i = rs.m_Responses.First(); i != rs.m_Responses.InvalidIndex(); i = rs.m_Responses.Next( i ) )
+#else
 		for ( int i = 0; i < count; ++i )
+#endif
 		{
 			pSave->StartBlock( "ResponseGroup" );
 
@@ -3198,7 +3241,11 @@ public:
 		
 		int count = pRS->m_Responses.Count();
 		pSave->WriteInt( &count );
+#ifdef HL2_ANNIVERSARY_NOV2024
+		for ( int i = pRS->m_Responses.First(); i != pRS->m_Responses.InvalidIndex(); i = pRS->m_Responses.Next( i ) )
+#else
 		for ( int i = 0; i < count; ++i )
+#endif
 		{
 			pSave->StartBlock( "ResponseGroup" );
 
@@ -3353,10 +3400,16 @@ void DestroyCustomResponseSystems()
 //-----------------------------------------------------------------------------
 void CResponseSystem::DumpRules()
 {
+#ifdef HL2_ANNIVERSARY_NOV2024
+	int i;
+
+	for ( i = m_Rules.First(); i != m_Rules.InvalidIndex(); i = m_Rules.Next( i ) )
+#else
 	int c = m_Rules.Count();
 	int i;
 
 	for ( i = 0; i < c; i++ )
+#endif
 	{
 		Msg("%s\n", m_Rules.GetElementName( i ) );
 	}

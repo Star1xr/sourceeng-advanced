@@ -1098,7 +1098,7 @@ static int NumTextureCoordinates( VertexFormat_t vertexFormat )
 //-----------------------------------------------------------------------------
 static void ResetMeshRenderState()
 {
-	SafeRelease( &g_pLastIndex );
+	g_pLastIndex = 0;
 	g_pLastIndexBuffer = 0;
 	g_pLastVertex = 0;
 	g_nLastVertOffsetInBytes = 0;
@@ -1115,7 +1115,7 @@ static void ResetMeshRenderState()
 //-----------------------------------------------------------------------------
 static void ResetIndexBufferRenderState()
 {
-	SafeRelease( &g_pLastIndex );
+	g_pLastIndex = 0;
 	g_pLastIndexBuffer = 0;
 	g_LastVertexIdx = -1;
 }
@@ -1567,12 +1567,12 @@ CVertexBufferDx8::CVertexBufferDx8( ShaderBufferType_t type, VertexFormat_t fmt,
 	if ( !m_bIsDynamic )
 	{
 		char name[256];
-		V_strcpy_safe( name, "TexGroup_global_" );
-		V_strcat_safe( name, pBudgetGroupName, sizeof(name) );
+		Q_strcpy( name, "TexGroup_global_" );
+		Q_strncat( name, pBudgetGroupName, sizeof(name), COPY_ALL_CHARACTERS );
 		m_pGlobalCounter = g_VProfCurrentProfile.FindOrCreateCounter( name, COUNTER_GROUP_TEXTURE_GLOBAL );
 
-		V_strcpy_safe( name, "TexGroup_frame_" );
-		V_strcat_safe( name, pBudgetGroupName, sizeof(name) );
+		Q_strcpy( name, "TexGroup_frame_" );
+		Q_strncat( name, pBudgetGroupName, sizeof(name), COPY_ALL_CHARACTERS );
 		m_pFrameCounter = g_VProfCurrentProfile.FindOrCreateCounter( name, COUNTER_GROUP_TEXTURE_PER_FRAME );
 	}
 	else
@@ -2477,7 +2477,7 @@ CMeshDX8::~CMeshDX8()
 		}
 		if (m_pIndexBuffer)
 		{
-			SafeRelease( &m_pIndexBuffer );
+			delete m_pIndexBuffer;
 		}
 	}
 }
@@ -2682,7 +2682,7 @@ int CMeshDX8::Lock( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_
 	// Static vertex buffer case
 	if (!m_pIndexBuffer)
 	{
-		SafeAssign( &m_pIndexBuffer, new CIndexBuffer( Dx9Device(), nIndexCount, ShaderAPI()->UsingSoftwareVertexProcessing() ) );
+		m_pIndexBuffer = new CIndexBuffer( Dx9Device(), nIndexCount, ShaderAPI()->UsingSoftwareVertexProcessing() );
 	}
 
 	int startIndex;
@@ -2862,7 +2862,7 @@ int CMeshDX8::IndexCount( ) const
 //-----------------------------------------------------------------------------
 void CMeshDX8::UseIndexBuffer( CIndexBuffer* pBuffer )
 {
-	SafeAssign( &m_pIndexBuffer, pBuffer );
+	m_pIndexBuffer = pBuffer;
 }
 
 void CMeshDX8::UseVertexBuffer( CVertexBuffer* pBuffer )
@@ -3123,6 +3123,33 @@ void CMeshDX8::SetColorStreamState()
 {
 	if ( ( m_pColorMesh != g_pLastColorMesh ) || ( m_nColorMeshVertOffsetInBytes != g_nLastColorMeshVertOffsetInBytes ) )
 	{
+#if defined( PLATFORM_64BITS )
+		CVertexBuffer *pColorVB = m_pColorMesh ? m_pColorMesh->GetVertexBuffer() : NULL;
+		if ( pColorVB )
+		{
+			RECORD_COMMAND( DX8_SET_STREAM_SOURCE, 4 );
+			RECORD_INT( pColorVB->UID() );
+			RECORD_INT( 1 );
+			RECORD_INT( m_nColorMeshVertOffsetInBytes );
+			RECORD_INT( pColorVB->VertexSize() );
+
+			D3DSetStreamSource( 1, pColorVB->GetInterface(), 
+								m_nColorMeshVertOffsetInBytes, pColorVB->VertexSize() );
+			pColorVB->HandlePerFrameTextureStats( ShaderAPI()->GetCurrentFrameCounter() );
+		}
+		else
+		{
+			RECORD_COMMAND( DX8_SET_STREAM_SOURCE, 4 );
+			RECORD_INT( -1 );	// vertex buffer id
+			RECORD_INT( 1 );	// stream
+			RECORD_INT( 0 );	// vertex offset
+			RECORD_INT( 0 );	// vertex size
+
+			D3DSetStreamSource( 1, 0, 0, 0 );
+		}
+		g_pLastColorMesh = pColorVB ? m_pColorMesh : NULL;
+		g_nLastColorMeshVertOffsetInBytes = pColorVB ? m_nColorMeshVertOffsetInBytes : 0;
+#else
 		if ( m_pColorMesh )
 		{
 			RECORD_COMMAND( DX8_SET_STREAM_SOURCE, 4 );
@@ -3147,6 +3174,7 @@ void CMeshDX8::SetColorStreamState()
 		}
 		g_pLastColorMesh = m_pColorMesh;
 		g_nLastColorMeshVertOffsetInBytes = m_nColorMeshVertOffsetInBytes;
+#endif
 	}
 }
 
@@ -3245,7 +3273,7 @@ void CMeshDX8::SetIndexStreamState( int firstVertexIdx )
 		m_pIndexBuffer->HandlePerFrameTextureStats( ShaderAPI()->GetCurrentFrameCounter() );
 		m_FirstIndex = firstVertexIdx;
 
-		SafeAssign( &g_pLastIndex, m_pIndexBuffer );
+		g_pLastIndex = m_pIndexBuffer;
 		g_pLastIndexBuffer = NULL;
 		g_LastVertexIdx = firstVertexIdx;
 	}
@@ -3543,7 +3571,7 @@ void CDynamicMeshDX8::Reset()
 {
 	m_VertexFormat = 0;
 	m_pVertexBuffer = 0;
-	SafeRelease( &m_pIndexBuffer );
+	m_pIndexBuffer = 0;
 	ResetVertexAndIndexCounts();
 
 	// Force the render state to be updated next time
@@ -4960,12 +4988,16 @@ void CMeshMgr::FillVertexIDBuffer( CVertexBuffer *pVertexIDBuffer, int nCount )
 void CMeshMgr::CreateDynamicIndexBuffer()
 {
 	DestroyDynamicIndexBuffer();
-	SafeAssign( &m_pDynamicIndexBuffer, new CIndexBuffer( Dx9Device(), INDEX_BUFFER_SIZE, ShaderAPI()->UsingSoftwareVertexProcessing(), true ) );
+	m_pDynamicIndexBuffer = new CIndexBuffer( Dx9Device(), INDEX_BUFFER_SIZE, ShaderAPI()->UsingSoftwareVertexProcessing(), true );
 }
 
 void CMeshMgr::DestroyDynamicIndexBuffer()
 {
-	SafeRelease( &m_pDynamicIndexBuffer );
+	if ( m_pDynamicIndexBuffer )
+	{
+		delete m_pDynamicIndexBuffer;
+		m_pDynamicIndexBuffer = 0;
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -5501,8 +5533,6 @@ int CMeshMgr::GetMaxVerticesToRender( IMaterial *pMaterial )
 	int nVertexSize = VertexFormatSize( fmt );
 	if ( nVertexSize == 0 )
 	{
-		// unable to determine vertex format information, possibly due to device loss.
-		Warning( "bad vertex size for material %s\n", pMaterial->GetName() );
 		return 0;
 	}
 
@@ -5972,7 +6002,7 @@ void CMeshMgr::SetIndexStreamState( int firstVertexIdx )
 		pIndexBuffer->HandlePerFrameTextureStats( ShaderAPI()->GetCurrentFrameCounter() );
 
 		g_pLastIndexBuffer = pDx9Buffer;
-		SafeRelease( &g_pLastIndex );
+		g_pLastIndex = NULL;
 		g_LastVertexIdx = -1;
 	}
 }

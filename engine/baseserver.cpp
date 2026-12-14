@@ -289,7 +289,6 @@ CBaseServer::CBaseServer()
 	m_flLastRandomNumberGenerationTime = -3.0f; // force it to calc first frame
 
 	m_bReportNewFakeClients = true;
-	m_flPausedTimeEnd = -1.f;
 }
 
 CBaseServer::~CBaseServer()
@@ -510,7 +509,7 @@ IClient *CBaseServer::ConnectClient ( netadr_t &adr, int protocol, int challenge
 		// Need to make sure the master server is updated with the rejected connection because
 		// we called Steam3Server().NotifyClientConnect() in CheckChallengeType() above.
 		if ( pSteamGameServer && authProtocol == PROTOCOL_STEAM )
-			pSteamGameServer->SendUserDisconnect( client->m_SteamID ); 
+			pSteamGameServer->SendUserDisconnect_DEPRECATED( client->m_SteamID ); 
 
 		RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectBanned" );
 		return NULL;
@@ -522,7 +521,7 @@ IClient *CBaseServer::ConnectClient ( netadr_t &adr, int protocol, int challenge
 		// Need to make sure the master server is updated with the rejected connection because
 		// we called Steam3Server().NotifyClientConnect() in CheckChallengeType() above.
 		if ( pSteamGameServer && authProtocol == PROTOCOL_STEAM )
-			pSteamGameServer->SendUserDisconnect( client->m_SteamID ); 
+			pSteamGameServer->SendUserDisconnect_DEPRECATED( client->m_SteamID ); 
 
 		return NULL;
 	}
@@ -538,7 +537,7 @@ IClient *CBaseServer::ConnectClient ( netadr_t &adr, int protocol, int challenge
 		// Need to make sure the master server is updated with the rejected connection because
 		// we called Steam3Server().NotifyClientConnect() in CheckChallengeType() above.
 		if ( pSteamGameServer && authProtocol == PROTOCOL_STEAM )
-			pSteamGameServer->SendUserDisconnect( client->m_SteamID ); 
+			pSteamGameServer->SendUserDisconnect_DEPRECATED( client->m_SteamID ); 
 
 		RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectFailedChannel" );
 		return NULL;
@@ -664,7 +663,6 @@ bool CBaseServer::ValidInfoChallenge( netadr_t & adr, const char *nugget )
 
 bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 {
-	master->ProcessConnectionlessPacket( packet );
 
 	bf_read msg = packet->message;	// handy shortcut 
 
@@ -722,7 +720,7 @@ bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 				// We can use this to detect if they are running out of P4, and if so, don't do any version
 				// checking.
 				const char *pszVersionInP4 = "2000";
-				const char *pszVersionString = GetSteamInfIDVersionInfo().szVersionString;
+				const char *pszVersionString = gpszVersionString;
 				if ( V_strcmp( pszVersionString, pszVersionInP4 ) && V_strcmp( productVersion, pszVersionInP4 ) )
 				{
 					int nVersionCheck = Q_strncmp( pszVersionString, productVersion, V_strlen( pszVersionString ) );
@@ -744,7 +742,7 @@ bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 //					break;
 // 				}
 
-/*				if ( authProtocol == PROTOCOL_STEAM )
+				if ( authProtocol == PROTOCOL_STEAM )
 				{
 					int keyLen = msg.ReadShort();
 					if ( keyLen < 0 || keyLen > sizeof(cdkey) )
@@ -756,7 +754,7 @@ bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 
 					ConnectClient( packet->from, protocol, challengeNr, clientChallenge, authProtocol, name, password, cdkey, keyLen );	// cd key is actually a raw encrypted key	
 				}
-				else*/
+				else
 				{
 					msg.ReadString( cdkey, sizeof(cdkey) );
 					ConnectClient( packet->from, protocol, challengeNr, clientChallenge, authProtocol, name, password, cdkey, strlen(cdkey) );
@@ -885,7 +883,7 @@ bool CBaseServer::GetPlayerInfo( int nClientIndex, player_info_t *pinfo )
 	if ( !pinfo )
 		return false;
 
-	if ( nClientIndex < 0 || !GetUserInfoTable() || nClientIndex >= GetUserInfoTable()->GetNumStrings() )
+	if ( nClientIndex < 0 || nClientIndex >= GetUserInfoTable()->GetNumStrings() )
 	{
 		Q_memset( pinfo, 0, sizeof( player_info_t ) );
 		return false;
@@ -1052,7 +1050,7 @@ int CBaseServer::GetChallengeType(netadr_t &adr)
 
 #ifndef SWDS	
 	// don't auth SP games or local mp games if steam isn't running
-	if ( Host_IsSinglePlayerGame() || ( !Steam3Client().SteamUser() && !IsDedicated() ))
+	if ( Host_IsSinglePlayerGame() || ( !SteamUser() && !IsDedicated() ))
 	{
 		return PROTOCOL_HASHEDCDKEY;
 	}
@@ -1102,17 +1100,14 @@ void CBaseServer::CalculateCPUUsage( void )
 		return;
 	}
 
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
-
-	float curtime = Sys_FloatTime();
 
 	if ( m_fStartTime == 0 )
 	// record when we started
 	{
-		m_fStartTime = curtime;
+		m_fStartTime = Sys_FloatTime();
 	}
 
-	if( curtime > m_fLastCPUCheckTime + 1 )
+	if( Sys_FloatTime() > m_fLastCPUCheckTime + 1 )
 	// only do this every 1 second
 	{
 #if defined ( _WIN32 ) 
@@ -1144,7 +1139,7 @@ void CBaseServer::CalculateCPUUsage( void )
 		m_fCPUPercent = (double)(totalTime-lastTotalTime)/(double)(now-lastNow);
 		
 		// now save this away for next time
-		if ( curtime > lastAvg+5 ) 
+		if ( Sys_FloatTime() > lastAvg+5 ) 
 		// only do it every 5 seconds, so we keep a moving average
 		{
 			memcpy(&lastNow,&nowTime,sizeof(__int64));
@@ -1153,20 +1148,20 @@ void CBaseServer::CalculateCPUUsage( void )
 		}
 #elif defined ( POSIX )
 		static struct rusage s_lastUsage;
-		static float s_lastAvg = 0;
+		static float lastAvg = 0;
 		struct rusage currentUsage;
 
 		if ( getrusage( RUSAGE_SELF, &currentUsage ) == 0 )
 		{
 			double flTimeDiff = (double)( currentUsage.ru_utime.tv_sec - s_lastUsage.ru_utime.tv_sec ) +
 				(double)(( currentUsage.ru_utime.tv_usec - s_lastUsage.ru_utime.tv_usec ) / 1000000); 
-			m_fCPUPercent = flTimeDiff / ( m_fLastCPUCheckTime - s_lastAvg );
+			m_fCPUPercent = flTimeDiff / ( m_fLastCPUCheckTime - lastAvg );
 
 			// now save this away for next time
-			if( m_fLastCPUCheckTime > s_lastAvg + 5) 
+			if( m_fLastCPUCheckTime > lastAvg + 5) 
 			{
 				s_lastUsage = currentUsage;
-				s_lastAvg = m_fLastCPUCheckTime;
+				lastAvg = m_fLastCPUCheckTime;
 			}
 		}
 
@@ -1178,7 +1173,7 @@ void CBaseServer::CalculateCPUUsage( void )
 #else
 #error
 #endif
-		m_fLastCPUCheckTime = curtime; 
+		m_fLastCPUCheckTime = Sys_FloatTime();
 	}
 }
 
@@ -1404,12 +1399,12 @@ bool CBaseServer::CheckProtocol( netadr_t &adr, int nProtocol, int clientChallen
 		// Client is newer than server
 		if ( nProtocol > PROTOCOL_VERSION )
 		{
-			RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectOldVersion" );
+			RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectOldProtocol" );
 		}
 		else
 		// Server is newer than client
 		{
-			RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectNewVersion" );
+			RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectNewProtocol" );
 		}
 		return false;
 	}
@@ -1437,13 +1432,11 @@ bool CBaseServer::CheckChallengeType( CBaseClient * client, int nNewUserID, neta
 		return false;
 	}
 
-#if 0
 	if ( ( nAuthProtocol == PROTOCOL_HASHEDCDKEY ) && (Q_strlen( pchLogonCookie ) <= 0 ||  Q_strlen(pchLogonCookie) != 32 ) )
 	{
 		RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectInvalidCertLen" );
 		return false;
 	}
-#endif
 
 	Assert( !IsReplay() );
 
@@ -1475,24 +1468,22 @@ bool CBaseServer::CheckChallengeType( CBaseClient * client, int nNewUserID, neta
 		client->SetSteamID( CSteamID() ); // set an invalid SteamID
 
 		// Convert raw certificate back into data
-/*		if ( cbCookie <= 0 || cbCookie >= STEAM_KEYSIZE )
+		if ( cbCookie <= 0 || cbCookie >= STEAM_KEYSIZE )
 		{
 			RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectInvalidSteamCertLen" );
 			return false;
-		}*/
+		}
 		netadr_t checkAdr = adr;
 		if ( adr.GetType() == NA_LOOPBACK || adr.IsLocalhost() )
 		{
 			checkAdr.SetIP( net_local_adr.GetIPHostByteOrder() );
 		}
-#if 0
 		if ( !Steam3Server().NotifyClientConnect( client, nNewUserID, checkAdr, pchLogonCookie, cbCookie ) 
 			&& !Steam3Server().BLanOnly() ) // the userID isn't alloc'd yet so we need to fill it in manually
 		{
 			RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectSteam" );
 			return false;
 		}
-#endif
 
 		//
 		// Any rejections below this must call SendUserDisconnect
@@ -1506,7 +1497,7 @@ bool CBaseServer::CheckChallengeType( CBaseClient * client, int nNewUserID, neta
 			{
 				ISteamGameServer *pSteamGameServer = Steam3Server().SteamGameServer();
 				if ( pSteamGameServer )
-					pSteamGameServer->SendUserDisconnect( client->m_SteamID);
+					pSteamGameServer->SendUserDisconnect_DEPRECATED( client->m_SteamID);
 
 				RejectConnection( adr, clientChallenge, "#GameUI_ServerRejectMustUseMatchmaking" );
 				return false;
@@ -1641,7 +1632,6 @@ void CBaseServer::Clear( void )
 	serverclassbits = 0;
 
 	m_LastRandomNonce = m_CurrentRandomNonce = 0;
-	m_flPausedTimeEnd = -1.f;
 }
 
 /*
@@ -1844,7 +1834,7 @@ void CBaseServer::UpdateMasterServer()
 	if ( serverGameDLL && serverGameDLL->ShouldHideServer() )
 		bActive = false;
 	
-	Steam3Server().SteamGameServer()->EnableHeartbeats( bActive );
+	Steam3Server().SteamGameServer()->SetAdvertiseServerActive( bActive );
 
 	if ( !bActive )
 		return;
@@ -1931,11 +1921,6 @@ void CBaseServer::RunFrame( void )
 
 	NET_ProcessSocket( m_Socket, this );	
 
-#ifdef LINUX
-	// Process the linux sv lan port if it's open.
-	if ( NET_GetUDPPort( NS_SVLAN ) )
-		NET_ProcessSocket( NS_SVLAN, this );
-#endif
 
 	CheckTimeouts();	// drop clients that timeed out
 
@@ -1955,12 +1940,6 @@ void CBaseServer::RunFrame( void )
 		// RandomInt will always return the minimum value if the difference in min and max is greater than or equal to INT_MAX.
 		m_CurrentRandomNonce = ( ( (uint32)RandomInt( 0, 0xFFFF ) ) << 16 ) | RandomInt( 0, 0xFFFF );
 		m_flLastRandomNumberGenerationTime = g_ServerGlobalVariables.realtime;
-	}
-
-	// Timed pause - resume game when time expires
-	if ( m_flPausedTimeEnd >= 0.f && m_State == ss_paused && Sys_FloatTime() >= m_flPausedTimeEnd )
-	{
-		SetPausedForced( false );
 	}
 }
 
@@ -2542,17 +2521,3 @@ void CBaseServer::RemoveTag( const char *pszTag )
 	sv_tags.SetValue( tmptags );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Server-only override (ignores sv_pausable).  Can be on a timer.
-//-----------------------------------------------------------------------------
-void CBaseServer::SetPausedForced( bool bPaused, float flDuration /*= -1.f*/ )
-{
-	if ( !IsActive() )
-		return;
-
-	m_State = ( bPaused ) ? ss_paused : ss_active;
-	m_flPausedTimeEnd = ( bPaused && flDuration > 0.f ) ? Sys_FloatTime() + flDuration : -1.f;
-
-	SVC_SetPauseTimed setpause( bPaused, m_flPausedTimeEnd );
-	BroadcastMessage( setpause );
-}

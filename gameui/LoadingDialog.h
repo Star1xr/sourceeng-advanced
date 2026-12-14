@@ -36,6 +36,9 @@ public:
 	void DisplayNoSteamConnectionError();
 	void DisplayLoggedInElsewhereError();
 
+	// time the first loading dialog was opened, -1 until then
+	static float flOpenTime;
+
 protected:
 	virtual void OnCommand(const char *command);
 	virtual void PerformLayout();
@@ -65,6 +68,10 @@ private:
 	bool	m_bCenter;
 	bool	m_bConsoleStyle;
 	float	m_flProgressFraction;	
+
+	int				m_iSpinnerTextureID;
+	int				m_iLoadingBarTextureID;
+	unsigned int	m_nSpinnerFrameCache;
 
 	CPanelAnimationVar( int, m_iAdditionalIndentX, "AdditionalIndentX", "0" );
 	CPanelAnimationVar( int, m_iAdditionalIndentY, "AdditionalIndentY", "0" );

@@ -43,14 +43,12 @@ bool CMaterialDict::MissingMaterialLessFunc( const MissingMaterial_t& src1,
 
 void CMaterialDict::Shutdown( )
 {
-	Assert( ThreadInMainThread() );
 	// Clean up all materials..
 	RemoveAllMaterials();
 
 	// FIXME: Could dump list here...
-	if ( m_MissingList.Count() )
-		DevMsg( "%s m_MissingList count: %d\n", __FUNCTION__, m_MissingList.Count() );
 	m_MissingList.RemoveAll();
+
 }
 
 //-----------------------------------------------------------------------------
@@ -110,9 +108,9 @@ IMaterialInternal* CMaterialDict::AddMaterial( char const* pName, const char *pT
 
 void CMaterialDict::RemoveMaterial( IMaterialInternal* pMaterial )
 {
-	Assert( ThreadInMainThread() );
 	Assert( (pMaterial == NULL) || pMaterial->IsRealTimeVersion() );
 	RemoveMaterialFromMaterialList( pMaterial );
+	IMaterialInternal::DestroyMaterial( pMaterial );
 }
 
 IMaterialInternal *CMaterialDict::AddMaterialSubRect( const char *pName, const char *pTextureGroupName, KeyValues *pKeyValues, KeyValues *pPatchKeyValues )

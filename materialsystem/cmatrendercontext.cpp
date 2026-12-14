@@ -859,8 +859,6 @@ void CMatRenderContextBase::PopRenderTargetAndViewport( void )
 		return;
 	}
 
-	// Changelist #266217 added this to main/src/materialsystem.
-	Flush();
 
 	// Remove the top of stack
 	m_RenderTargetStack.Pop( );
@@ -1008,49 +1006,10 @@ Vector CMatRenderContextBase::GetToneMappingScaleLinear( void )
 		return m_LastSetToneMapScale;
 }
 
-void CMatRenderContextBase::OnAsyncCreateTextureFromRenderTarget( ITexture* pSrcRt, const char** ppDstName, IAsyncTextureOperationReceiver* pRecipient )
-{
-	Assert( pSrcRt != NULL );
-	Assert( pRecipient != NULL );
-	Assert( ppDstName != NULL && *ppDstName != NULL);
-	
-	// Bump the ref count on the recipient before handing it off. This ensures the receiver won't go away before we have completed our work. 
-	pSrcRt->AddRef();
-	pRecipient->AddRef();
-
-	// Also, need to allocate a copy of the string and use that one s.t. the caller doesn't have to worry about it.
-	char* pDstNameCopy = new char[ V_strlen( *ppDstName ) + 1 ];
-	V_strcpy( pDstNameCopy, *ppDstName );
-	( *ppDstName ) = pDstNameCopy;
-}
 
 // Map and unmap a texture. The pRecipient->OnAsyncMapComplete is called when complete. 
-void CMatRenderContextBase::OnAsyncMap( ITextureInternal* pTexToMap, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs )
-{
-	Assert( pTexToMap != NULL );
-	Assert( pRecipient != NULL );
 
-	pTexToMap->AddRef();
-	pRecipient->AddRef();
-}
 
-void CMatRenderContextBase::OnAsyncUnmap( ITextureInternal* pTexToUnmap ) 
-{
-	Assert( pTexToUnmap != NULL );
-
-	pTexToUnmap->AddRef();
-}
-
-void CMatRenderContextBase::OnAsyncCopyRenderTargetToStagingTexture( ITexture* pDst, ITexture* pSrc, IAsyncTextureOperationReceiver* pRecipient )
-{
-	Assert( pDst != NULL );
-	Assert( pSrc != NULL );
-	Assert( pRecipient != NULL );
-
-	pDst->AddRef();
-	pSrc->AddRef();
-	pRecipient->AddRef();
-}
 
 #undef g_pShaderAPI 
 
@@ -1114,10 +1073,6 @@ void CMatRenderContext::DoStartupShaderPreloading( void )
 }
 #endif
 
-void CMatRenderContext::TextureManagerUpdate()
-{
-	TextureManager()->Update();
-}
 
 
 inline IMaterialInternal *CMatRenderContext::GetMaterialInternal( MaterialHandle_t h ) const
@@ -1690,19 +1645,12 @@ void CMatRenderContext::BindMorph( IMorph *pMorph )
 	{
 		g_pShaderAPI->FlushBufferedPrimitives();
 
+		g_pShaderAPI->EnableHWMorphing( pMorphInternal != NULL );
 		m_pBoundMorph = pMorphInternal;
-
-		bool bEnableHWMorph = false;
-		if ( pMorphInternal == MATERIAL_MORPH_DECAL )
+		if ( pMorph != NULL && pMorph != MATERIAL_MORPH_DECAL )
 		{
-			bEnableHWMorph = true;
-		}
-		else if ( pMorphInternal )
-		{
-			bEnableHWMorph = true;
 			pMorphInternal->Bind( m_pMorphRenderContext );
 		}
-		g_pShaderAPI->EnableHWMorphing( bEnableHWMorph );
 	}
 }
 
@@ -2047,41 +1995,45 @@ void CMatRenderContext::GetLightmapDimensions( int *w, int *h )
 
 void CMatRenderContext::DrawScreenSpaceQuad( IMaterial* pMaterial )
 {
-	// Despite saying we render a full screen quad, this actually renders a single triangle
-	// that covers the whole screen.
+	// This is required because the texture coordinates for NVidia reading
+	// out of non-power-of-two textures is borked
 	int w, h;
 
 	GetRenderTargetDimensions( w, h );
 	if ( ( w == 0 ) || ( h == 0 ) )
 		return;
 
-	// DX9 disagrees about (0, 0) in a render target and (0, 0) in the texture. 
-	// Fix that here by doing a half-pixel offset for the pixel. 
-	// Because we are working in clip space which is 2 units across, the adjustment factor is 1.
-	float flOffsetW = 1.0f / w;
-	float flOffsetH = 1.0f / h;
+	// This is the size of the back-buffer we're reading from.
+	int bw, bh;
+	bw = w; bh = h;
 
+	/* FIXME: Get this to work in hammer/engine integration
+	if ( m_pRenderTargetTexture )
+	{
+	}
+	else
+	{
+		MaterialVideoMode_t mode;
+		GetDisplayMode( mode );
+		if ( ( mode.m_Width == 0 ) || ( mode.m_Height == 0 ) )
+			return;
+		bw = mode.m_Width;
+		bh = mode.m_Height;
+	}
+	*/
+
+	float s0, t0;
+	float s1, t1;
+		 	  
+	float flOffsetS = (bw != 0.0f) ? 1.0f / bw : 0.0f;
+	float flOffsetT = (bh != 0.0f) ? 1.0f / bh : 0.0f;
+	s0 = 0.5f * flOffsetS;
+	t0 = 0.5f * flOffsetT;
+	s1 = (w-0.5f) * flOffsetS;
+	t1 = (h-0.5f) * flOffsetT;
+	
 	Bind( pMaterial );
 	IMesh* pMesh = GetDynamicMesh( true );
-
-	CMeshBuilder meshBuilder;;
-	meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, 1 );
-
-	enum { TL, BL, TR, COORDS_COUNT };
-
-	struct CoordSSQ_t
-	{
-		float x, y;
-		float u, v;
-	};
-
-	CoordSSQ_t coords[] = { 
-		{ -1.0f - 1.0f * flOffsetW,  1.0f + 1.0f * flOffsetH,  0.0f,  0.0f }, // TL
-		{ -1.0f - 1.0f * flOffsetW, -3.0f + 1.0f * flOffsetH,  0.0f,  2.0f }, // BL
-		{  3.0f - 1.0f * flOffsetW,  1.0f + 1.0f * flOffsetH,  2.0f,  0.0f }, // TR
-	};
-
-	static_assert( ARRAYSIZE( coords ) == COORDS_COUNT, "Unexpected number of coords in triangle, should match enum." );
 
 	MatrixMode( MATERIAL_VIEW );
 	PushMatrix();
@@ -2091,17 +2043,37 @@ void CMatRenderContext::DrawScreenSpaceQuad( IMaterial* pMaterial )
 	PushMatrix();
 	LoadIdentity();
 
-	for ( int i = 0; i < COORDS_COUNT; ++i )
-	{
-		meshBuilder.Position3f(    coords[ i ].x, coords[ i ].y,          0.0f );
-		meshBuilder.Normal3f(               0.0f,          0.0f,          1.0f );
-		meshBuilder.TangentS3f(             0.0f,          1.0f,          0.0f );
-		meshBuilder.TangentT3f(             1.0f,          0.0f,          0.0f );
-		meshBuilder.TexCoord2f( 0, coords[ i ].u, coords[ i ].v                );
+	CMeshBuilder meshBuilder;
+	meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
 
-		meshBuilder.AdvanceVertex();
-	}
-									   
+	meshBuilder.Position3f( -1.0f, -1.0f, 0.0f );
+	meshBuilder.TangentS3f( 0.0f, 1.0f, 0.0f );
+	meshBuilder.TangentT3f( 1.0f, 0.0f, 0.0f );
+	meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );
+	meshBuilder.TexCoord2f( 0, s0, t1 );
+	meshBuilder.AdvanceVertex();
+
+	meshBuilder.Position3f( -1.0f, 1, 0.0f );
+	meshBuilder.TangentS3f( 0.0f, 1.0f, 0.0f );
+	meshBuilder.TangentT3f( 1.0f, 0.0f, 0.0f );
+	meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );
+	meshBuilder.TexCoord2f( 0, s0, t0 );
+	meshBuilder.AdvanceVertex();
+
+	meshBuilder.Position3f( 1, 1, 0.0f );
+	meshBuilder.TangentS3f( 0.0f, 1.0f, 0.0f );
+	meshBuilder.TangentT3f( 1.0f, 0.0f, 0.0f );
+	meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );
+	meshBuilder.TexCoord2f( 0, s1, t0 );
+	meshBuilder.AdvanceVertex();
+
+	meshBuilder.Position3f( 1, -1.0f, 0.0f );
+	meshBuilder.TangentS3f( 0.0f, 1.0f, 0.0f );
+	meshBuilder.TangentT3f( 1.0f, 0.0f, 0.0f );
+	meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );
+	meshBuilder.TexCoord2f( 0, s1, t1 );
+	meshBuilder.AdvanceVertex();
+
 	meshBuilder.End();
 	pMesh->Draw();
 
@@ -2791,9 +2763,6 @@ void CMatRenderContext::BindStandardTexture( Sampler_t sampler, StandardTextureI
 			g_pShaderAPI->BindTexture( sampler, GetMaxDepthTextureHandle() );
 		return;
 
-	case TEXTURE_DEBUG_LUXELS:
-		TextureManager()->DebugLuxels2D()->Bind( sampler );
-		return;
 
 	default:
 		Assert(0);
@@ -2880,9 +2849,6 @@ void CMatRenderContext::GetStandardTextureDimensions( int *pWidth, int *pHeight,
 		pTexture = g_pMorphMgr->MorphWeights();
 		break;
 
-	case TEXTURE_DEBUG_LUXELS:
-		pTexture = TextureManager()->DebugLuxels2D();
-		break;
 	}
 
 	if ( pTexture )
@@ -3021,60 +2987,9 @@ bool CMatRenderContext::OnDrawMesh( IMesh *pMesh, CPrimList *pLists, int nLists 
 	return true;
 }
 
-void CMatRenderContext::AsyncCreateTextureFromRenderTarget( ITexture* pSrcRt, const char* pDstName, ImageFormat dstFmt, bool bGenMips, int nAdditionalCreationFlags, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs )
-{
-	if ( g_pMaterialSystem->GetThreadMode() == MATERIAL_SINGLE_THREADED ) 
-	{
-		OnAsyncCreateTextureFromRenderTarget( pSrcRt, &pDstName, pRecipient );
-	}
 
-	TextureManager()->AsyncCreateTextureFromRenderTarget( pSrcRt, pDstName, dstFmt, bGenMips, nAdditionalCreationFlags, pRecipient, pExtraArgs );
-}
 
-void CMatRenderContext::AsyncMap( ITextureInternal* pTexToMap, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs )
-{
-	if ( g_pMaterialSystem->GetThreadMode() == MATERIAL_SINGLE_THREADED )
-	{
-		OnAsyncMap( pTexToMap, pRecipient, pExtraArgs );
-	}
 
-	void* pMemory = NULL;
-	int nPitch = NULL;
-
-	pTexToMap->Map( &pMemory, &nPitch );
-
-	pRecipient->OnAsyncMapComplete( pTexToMap, pExtraArgs, pMemory, nPitch );
-
-	// Release references held earlier in OnAsyncMap
-	SafeRelease( &pRecipient );
-	SafeRelease( &pTexToMap );
-}
-
-void CMatRenderContext::AsyncUnmap( ITextureInternal* pTexToUnmap )
-{
-	if ( g_pMaterialSystem->GetThreadMode() == MATERIAL_SINGLE_THREADED )
-	{
-		OnAsyncUnmap( pTexToUnmap );
-	}
-
-	pTexToUnmap->Unmap();
-	SafeRelease( &pTexToUnmap ); // Matches AddRef from OnAsyncUnmap
-}
-
-void CMatRenderContext::AsyncCopyRenderTargetToStagingTexture( ITexture* pDst, ITexture* pSrc, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs )
-{
-	if ( g_pMaterialSystem->GetThreadMode() == MATERIAL_SINGLE_THREADED )
-	{
-		OnAsyncCopyRenderTargetToStagingTexture( pDst, pSrc, pRecipient );
-	}
-
-	pSrc->CopyToStagingTexture( pDst );
-	pRecipient->OnAsyncReadbackBegin( pDst, pSrc, pExtraArgs );
-
-	SafeRelease( &pDst );
-	SafeRelease( &pSrc );
-	SafeRelease( &pRecipient );
-}
 
 
 //-----------------------------------------------------------------------------

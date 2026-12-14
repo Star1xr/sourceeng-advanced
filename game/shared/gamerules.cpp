@@ -35,7 +35,9 @@
 
 
 ConVar g_Language( "g_Language", "0", FCVAR_REPLICATED );
-ConVar sk_autoaim_mode( "sk_autoaim_mode", "1", FCVAR_ARCHIVE | FCVAR_REPLICATED );
+NOV2024_ONLY( ConVar sc_autoaim_mode( "sc_autoaim_mode", "2", FCVAR_ARCHIVE | FCVAR_REPLICATED, "Steam Input Aim Assist Type - 0 - None / 1 - Basic / 2 - Enhanced" ); ) OCT2024_ONLY( ConVar sk_autoaim_mode( "sk_autoaim_mode", "1", FCVAR_ARCHIVE | FCVAR_REPLICATED ); )
+NOV2024_ONLY( ConVar joy_autoaim_mode( "joy_autoaim_mode", "2", FCVAR_ARCHIVE | FCVAR_REPLICATED, "Basic Joystick Aim Assist Type - 0 - None / 1 - Basic / 2 - Enhanced" ); )
+NOV2024_ONLY( ConVar m_autoaim_mode( "m_autoaim_mode", "0", FCVAR_ARCHIVE | FCVAR_REPLICATED, "Mouse Aim Assist Type - 0 - None / 1 - Basic / 2 - Enhanced" ); )
 
 #ifndef CLIENT_DLL
 ConVar log_verbose_enable( "log_verbose_enable", "0", FCVAR_GAMEDLL, "Set to 1 to enable verbose server log on the server." );
@@ -859,7 +861,7 @@ void CGameRules::ClientSettingsChanged( CBasePlayer *pPlayer )
 	if ( pszFov )
 	{
 		int iFov = atoi(pszFov);
-		iFov = clamp( iFov, 75, 110 );
+		iFov = clamp( iFov, 75, MAX_FOV );
 		pPlayer->SetDefaultFOV( iFov );
 	}
 
@@ -869,6 +871,12 @@ void CGameRules::ClientSettingsChanged( CBasePlayer *pPlayer )
 	{
 		int iHH = atoi( pszHH );
 		pPlayer->SetHaptics( iHH != 0 );
+	}
+
+	const char *pszFastSwitch = engine->GetClientConVarValue( pPlayer->entindex(), "hud_fastswitch_net" );
+	if ( pszFastSwitch )
+	{
+		pPlayer->m_iHudFastSwitch = atoi( pszFastSwitch );
 	}
 }
 

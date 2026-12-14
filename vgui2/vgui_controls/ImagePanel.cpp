@@ -91,20 +91,6 @@ void ImagePanel::SetImage(const char *imageName)
 	Q_strncpy(m_pszImageName, imageName, len );
 	InvalidateLayout(false, true); // force applyschemesettings to run
 
-	if (IsProportional() && m_pImage && !m_bScaleImage)
-	{
-		float scale = 1;
-		int screenW, screenH;
-		surface()->GetScreenSize(screenW, screenH);
-
-		int proW, proH;
-		surface()->GetProportionalBase(proW, proH);
-
-		scale = ((float)(screenH) / (float)(proH));
-
-		m_fScaleAmount = scale;
-		m_bScaleImage = true;
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -154,7 +140,6 @@ void ImagePanel::PaintBackground()
 		
 		// surface()->DrawSetColor( 255, 255, 255, GetAlpha() );
 		m_pImage->SetColor( GetDrawColor() );
-		m_pImage->SetRotation( m_iRotation );
 		
 		//=============================================================================
 		// HPE_END
@@ -289,6 +274,7 @@ void ImagePanel::GetSettings(KeyValues *outResourceData)
 	outResourceData->SetInt("tileImage", m_bTileImage);
 	outResourceData->SetInt("tileHorizontally", m_bTileHorizontally);
 	outResourceData->SetInt("tileVertically", m_bTileVertically);
+	VGUI_NOV2024_ONLY( outResourceData->SetInt("scaleProportional", m_nScaleProportional); )
 }
 
 //-----------------------------------------------------------------------------
@@ -305,11 +291,23 @@ void ImagePanel::ApplySettings(KeyValues *inResourceData)
 
 	m_bPositionImage = inResourceData->GetInt("positionImage", 1);
 	m_bScaleImage = inResourceData->GetInt("scaleImage", 0);
+	VGUI_NOV2024_ONLY( m_nScaleProportional = inResourceData->GetInt("scaleProportional", 0); )
+
 	m_fScaleAmount = inResourceData->GetFloat("scaleAmount", 0.0f);
+
+#if !defined( VGUI_CONTROLS_OCT2024 )
+	if ( m_nScaleProportional == 1 && m_bScaleImage && IsProportional() )
+	{
+		m_fScaleAmount *= .001f * ( float )QuickPropScale( 1000 );
+	}
+	else if ( m_nScaleProportional == 0 && m_bScaleImage && IsProportional() && m_fScaleAmount <= 0.0f )
+	{
+		m_fScaleAmount = .001f * ( float )QuickPropScale( 1000 );
+	}
+#endif
 	m_bTileImage = inResourceData->GetInt("tileImage", 0);
 	m_bTileHorizontally = inResourceData->GetInt("tileHorizontally", m_bTileImage);
 	m_bTileVertically = inResourceData->GetInt("tileVertically", m_bTileImage);
-	m_iRotation = inResourceData->GetInt( "rotation", ROTATED_UNROTATED );
 	const char *imageName = inResourceData->GetString("image", "");
 	if ( *imageName )
 	{

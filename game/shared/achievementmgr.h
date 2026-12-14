@@ -65,6 +65,12 @@ public:
 
 	void UploadUserData();
 	void DownloadUserData();
+	NOV2024_VIRTUAL bool CanEarnForCurrentExpansion( int iAchievementID );
+	NOV2024_VIRTUAL bool CanEarnForExpansion( int iAchievementID, const char *pszModName );
+#if defined( GAME_DLL ) || defined( HL2_LOSTCOAST )
+	void MigrateEpisodeData( uint32 nAppID, const char *pszModName );
+	void SyncEpisodeAchievements();
+#endif
 	void SaveGlobalState( bool bAsync = false );
 	void LoadGlobalState();
 	void SaveGlobalStateIfDirty( bool bAsync = false );
@@ -101,7 +107,7 @@ public:
 	bool LoggedIntoSteam() 
 	{ 
 #if !defined(NO_STEAM)
-		return ( steamapicontext->SteamUser() && steamapicontext->SteamUserStats() && steamapicontext->SteamUser()->BLoggedOn() ); 
+		return ( SteamUser() && SteamUserStats() && SteamUser()->BLoggedOn() ); 
 #else
 		return false;
 #endif
@@ -161,6 +167,8 @@ private:
     //=============================================================================
 
     CUtlVector<int> m_AchievementsAwarded;
+
+	NOV2024_ONLY( bool m_bIsHL2Complete; )				// running as hl2_complete (Half-Life 2 with the episodes in one game)
 };
 
 // helper functions

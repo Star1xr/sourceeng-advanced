@@ -35,15 +35,7 @@ CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog(vgui::Panel *parent) 
 	m_bBotsEnabled = false;
 	SetDeleteSelfOnClose(true);
 
-	int w = 348;
-	int h = 460;
-	if (IsProportional())
-	{
-		w = scheme()->GetProportionalScaledValueEx(GetScheme(), w);
-		h = scheme()->GetProportionalScaledValueEx(GetScheme(), h);
-	}
-
-	SetSize(w, h);
+	SetSize( QuickPropScale( 348 ), QuickPropScale( 460 ) );
 	
 	SetTitle("#GameUI_CreateServer", true);
 	SetOKButtonText("#GameUI_Start");
@@ -158,11 +150,11 @@ void CCreateMultiplayerGameDialog::OnKeyCodePressed( vgui::KeyCode code )
 	// Handle close here, CBasePanel parent doesn't support "DialogClosing" command
 	ButtonCode_t nButtonCode = GetBaseButtonCode( code );
 
-	if ( nButtonCode == KEY_XBUTTON_B || nButtonCode == STEAMCONTROLLER_B )
+	if ( nButtonCode == KEY_XBUTTON_B )
 	{
 		OnCommand( "Close" );
 	}
-	else if ( nButtonCode == KEY_XBUTTON_A || nButtonCode == STEAMCONTROLLER_A )
+	else if ( nButtonCode == KEY_XBUTTON_A )
 	{
 		OnOK( false );
 	}
@@ -170,6 +162,7 @@ void CCreateMultiplayerGameDialog::OnKeyCodePressed( vgui::KeyCode code )
 			  nButtonCode == KEY_XSTICK1_UP ||
 			  nButtonCode == KEY_XSTICK2_UP ||
 			  nButtonCode == STEAMCONTROLLER_DPAD_UP ||
+			  nButtonCode == STEAMCONTROLLER_LEFT_PAD_UP ||
 			  nButtonCode == KEY_UP )
 	{
 		int nItem = m_pServerPage->GetMapList()->GetActiveItem() - 1;
@@ -182,7 +175,6 @@ void CCreateMultiplayerGameDialog::OnKeyCodePressed( vgui::KeyCode code )
 	else if ( nButtonCode == KEY_XBUTTON_DOWN || 
 			  nButtonCode == KEY_XSTICK1_DOWN ||
 			  nButtonCode == KEY_XSTICK2_DOWN || 
-			  nButtonCode == STEAMCONTROLLER_DPAD_DOWN ||
 			  nButtonCode == KEY_DOWN )
 	{
 		int nItem = m_pServerPage->GetMapList()->GetActiveItem() + 1;

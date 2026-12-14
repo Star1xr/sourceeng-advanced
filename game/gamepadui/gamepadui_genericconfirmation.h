@@ -1,42 +1,74 @@
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: Generic confirmation modal frame for HL2 Anniversary GamepadUI
+//          (Quit confirmation, Return to Main Menu, Overwrite Save, etc.).
+//
+//===========================================================================//
+
 #ifndef GAMEPADUI_GENERICCONFIRMATION_H
 #define GAMEPADUI_GENERICCONFIRMATION_H
+
 #ifdef _WIN32
 #pragma once
 #endif
 
-#include "gamepadui_frame.h"
-#include "tier0/valve_minmax_off.h"
+#pragma push_macro( "min" )
+#pragma push_macro( "max" )
+#undef min
+#undef max
 #include <functional>
-#include "tier0/valve_minmax_on.h"
+#pragma pop_macro( "max" )
+#pragma pop_macro( "min" )
 
+#include "gamepadui_frame.h"
+
+//-----------------------------------------------------------------------------
+// Purpose: Modal confirmation dialog with localized title, body, and callback
+//-----------------------------------------------------------------------------
 class GamepadUIGenericConfirmationPanel : public GamepadUIFrame
 {
-    DECLARE_CLASS_SIMPLE( GamepadUIGenericConfirmationPanel, GamepadUIFrame );
+	DECLARE_CLASS_SIMPLE( GamepadUIGenericConfirmationPanel, GamepadUIFrame );
 
 public:
-    GamepadUIGenericConfirmationPanel( vgui::Panel *pParent, const char* pPanelName, const char *pTitle, const char *pText, std::function<void()> pCommand, bool bSmallFont = false, bool bShowCancel = true );
-    GamepadUIGenericConfirmationPanel( vgui::Panel *pParent, const char* pPanelName, const wchar_t *pTitle, const wchar_t *pText, std::function<void()> pCommand, bool bSmallFont = false, bool bShowCancel = true );
+	GamepadUIGenericConfirmationPanel(
+		vgui::Panel *pParent,
+		const char *pszPanelName,
+		const char *pszTitle,
+		const char *pszText,
+		std::function<void()> fnCallback,
+		bool bUseGenericFont = false,
+		bool bShowCancel = true );
 
-    void Paint() OVERRIDE;
-    void OnCommand( const char *pCommand ) OVERRIDE;
-    void ApplySchemeSettings( vgui::IScheme* pScheme ) OVERRIDE;
-    void UpdateGradients() OVERRIDE;
+	GamepadUIGenericConfirmationPanel(
+		vgui::Panel *pParent,
+		const char *pszPanelName,
+		const wchar_t *pwszTitle,
+		const wchar_t *pwszText,
+		std::function<void()> fnCallback,
+		bool bUseGenericFont = false,
+		bool bShowCancel = true );
 
+	virtual ~GamepadUIGenericConfirmationPanel();
 
-private:
-    void PaintText();
+	// GamepadUIFrame overrides (matching retail vtable)
+	virtual void ApplySchemeSettings( vgui::IScheme *pScheme ) OVERRIDE;
+	virtual void OnCommand( const char *pszCommand ) OVERRIDE;
+	virtual void Paint() OVERRIDE;
+	virtual void UpdateGradients() OVERRIDE;
 
-    GamepadUIString m_strText;
+	void PaintText();
 
-    std::function<void()> m_pCommand;
+protected:
+	void InitCommon( bool bUseGenericFont, bool bShowCancel );
 
-    GAMEPADUI_PANEL_PROPERTY( Color, m_colGenericConfirmationColor, "GenericConfirmation", "255 255 255 255", SchemeValueTypes::Color );
+	GamepadUIString			m_strText;
+	std::function<void()>	m_fnCallback;
 
-    GAMEPADUI_PANEL_PROPERTY( float, m_flGenericConfirmationOffsetX, "GenericConfirmation.OffsetX", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flGenericConfirmationOffsetY, "GenericConfirmation.OffsetY", "0", SchemeValueTypes::ProportionalFloat );
-
-    vgui::HFont m_hGenericConfirmationFont;
-    const char *m_pszGenericConfirmationFontName;
+	GAMEPADUI_PANEL_PROPERTY_COLOR( m_colGenericConfirmationColor, "GenericConfirmation", "255 255 255 255" );
+	GAMEPADUI_PANEL_PROPERTY_PROPORTIONAL( m_flGenericConfirmationOffsetX, "GenericConfirmation.OffsetX", "0" );
+	GAMEPADUI_PANEL_PROPERTY_PROPORTIONAL( m_flGenericConfirmationOffsetY, "GenericConfirmation.OffsetY", "0" );
+	vgui::HFont				m_hConfirmationFont;
+	const char				*m_pszFontName;
 };
 
-#endif
+#endif // GAMEPADUI_GENERICCONFIRMATION_H

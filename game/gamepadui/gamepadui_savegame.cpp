@@ -1,738 +1,756 @@
-#include "tier1/convar.h"
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: GamepadUI Save / Load Game Panel & Save Button.
+//          Decompiled from retail HL2 20th Anniversary gamepadui.so.
+//
+//===========================================================================//
+
+#include "gamepadui_savegame.h"
 #include "gamepadui_interface.h"
-#include "gamepadui_image.h"
-#include "gamepadui_util.h"
+#include "gamepadui_basepanel.h"
 #include "gamepadui_genericconfirmation.h"
-#include "gamepadui_scroll.h"
 
-#include "ienginevgui.h"
-#include "vgui/ILocalize.h"
-#include "vgui/ISurface.h"
-#include "vgui/IVGui.h"
-#include "GameUI/IGameUI.h"
-
-#include "vgui_controls/ComboBox.h"
-#include "vgui_controls/ImagePanel.h"
-#include "vgui_controls/ScrollBar.h"
-#include "savegame_version.h"
-
-#include "KeyValues.h"
+#include "bitmap/tgaloader.h"
+#include "cdll_int.h"
 #include "filesystem.h"
+#include "GameUI/IGameUI.h"
+#include "savegame_version.h"
+#include "tier1/convar.h"
+#include "vgui/IPanel.h"
+#include "vgui/IScheme.h"
+#include "vgui/ISurface.h"
+#include "VGuiMatSurface/IMatSystemSurface.h"
 
+#include <stdlib.h>
+#include <string.h>
+
+// memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-// merged episodes: the selected game's save directory ("save/" otherwise)
-static const char *GetMenuSaveDir()
+#define MAKEID( d, c, b, a ) ( ((int)(a) << 24) | ((int)(b) << 16) | ((int)(c) << 8) | ((int)(d)) )
+
+//-----------------------------------------------------------------------------
+// Purpose: Timestamp sort function for save games (newest first; 0xFFFFFFFF top)
+//-----------------------------------------------------------------------------
+static int __cdecl SaveGameSortFunc( const void *lhs, const void *rhs )
 {
-	static char szDir[64];
-	ConVarRef merged_savedir( "merged_savedir", true );
-	Q_strncpy( szDir, merged_savedir.IsValid() ? merged_savedir.GetString() : "save/", sizeof( szDir ) );
-	return szDir;
+	const SaveGameDescription_t *s1 = (const SaveGameDescription_t *)lhs;
+	const SaveGameDescription_t *s2 = (const SaveGameDescription_t *)rhs;
+
+	if ( s1->iTimestamp < s2->iTimestamp )
+		return 1;
+	else if ( s1->iTimestamp > s2->iTimestamp )
+		return -1;
+
+	return strcmp( s1->szFileName, s2->szFileName );
 }
 
-class GamepadUISaveButton;
-struct SaveGameDescription_t;
-
-class GamepadUISaveGamePanel : public GamepadUIFrame
-{
-    DECLARE_CLASS_SIMPLE( GamepadUISaveGamePanel, GamepadUIFrame );
-
-public:
-    GamepadUISaveGamePanel( vgui::Panel *pParent, const char* pPanelName, bool bIsSave );
-
-    void UpdateGradients();
-
-	void OnThink() OVERRIDE;
-    void Paint() OVERRIDE;
-    void OnCommand( char const* pCommand ) OVERRIDE;
-    void OnMouseWheeled( int nDelta ) OVERRIDE;
-
-    MESSAGE_FUNC_HANDLE( OnGamepadUIButtonNavigatedTo, "OnGamepadUIButtonNavigatedTo", button );
-
-private:
-    void ScanSavedGames();
-    void LayoutSaveButtons();
-    bool ParseSaveData( char const* pFileName, char const* pShortName, SaveGameDescription_t& save );
-    static int SaveReadNameAndComment( FileHandle_t f, OUT_Z_CAP( nameSize ) char* name, int nameSize, OUT_Z_CAP( commentSize ) char* comment, int commentSize );
-    void FindSaveSlot( OUT_Z_CAP( bufsize ) char* buffer, int bufsize );
-    void DeleteSaveGame( const char* pFileName );
-
-    void LoadGame( const SaveGameDescription_t* pSave );
-    void SaveGame( const SaveGameDescription_t *pSave );
-
-	GamepadUIString m_strNoSaveString;
-
-    CUtlVector<GamepadUISaveButton*> m_pSavePanels;
-    CUtlVector<SaveGameDescription_t> m_Saves;
-
-    GamepadUIScrollState m_ScrollState;
-
-    bool m_bIsSave;
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flSavesFade, "Saves.Fade", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flSavesOffsetX, "Saves.OffsetX", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flSavesOffsetY, "Saves.OffsetY", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flSavesSpacing, "Saves.Spacing", "0", SchemeValueTypes::ProportionalFloat );
-};
-
-/* From GameUI */
-struct SaveGameDescription_t;
-#define SAVEGAME_MAPNAME_LEN 32
-#define SAVEGAME_COMMENT_LEN 80
-#define SAVEGAME_ELAPSED_LEN 32
-
-#define TGA_IMAGE_PANEL_WIDTH 180
-#define TGA_IMAGE_PANEL_HEIGHT 100
-#define MAX_LISTED_SAVE_GAMES	128
-#define NEW_SAVE_GAME_TIMESTAMP	0xFFFFFFFF
-
-struct SaveGameDescription_t
-{
-	char szShortName[64];
-	char szFileName[128];
-	char szMapName[SAVEGAME_MAPNAME_LEN];
-	char szComment[SAVEGAME_COMMENT_LEN];
-	char szType[64];
-	char szElapsedTime[SAVEGAME_ELAPSED_LEN];
-	char szFileTime[32];
-	unsigned int iTimestamp;
-	unsigned int iSize;
-};
-/* End from GameUI */
-
-class GamepadUISaveButton : public GamepadUIButton
-{
-public:
-    DECLARE_CLASS_SIMPLE( GamepadUISaveButton, GamepadUIButton );
-
-    GamepadUISaveButton( vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char *pSchemeFile, const char* pCommand, const SaveGameDescription_t *pSaveGame )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pSaveGame->szComment, pSaveGame->szFileTime )
-        , m_Image()
-		, m_pSaveGame( pSaveGame )
-    {
-		char tga[_MAX_PATH];
-		Q_strncpy( tga, pSaveGame->szFileName, sizeof( tga ) );
-		char *ext = strstr( tga, ".sav" );
-		if ( ext )
-			strcpy( ext, ".tga" );
-
-		char tga2[_MAX_PATH];
-		Q_snprintf( tga2, sizeof( tga2 ), "//MOD/%s", tga );
-
-		if ( g_pFullFileSystem->FileExists( tga2 ) )
-		{
-			m_Image.SetTGAImage( tga2 );
-			m_bUseTGAImage = true;
-		}
-		else
-		{
-			m_Image.SetImage( "gamepadui/save_game.vmt" );
-		}
-    }
-
-    void Paint() OVERRIDE
-    {
-        int x, y, w, t;
-        GetBounds( x, y, w, t );
-
-        PaintButton();
-
-		if ( m_Image.IsValid() )
-		{
-			vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
-			vgui::surface()->DrawSetTexture( m_Image );
-			// Save game icons are 180x100
-			int imgW = ( t * 180 ) / 100;
-			int imgH = t;
-			// Half pixel offset to avoid leaking into pink + black
-			if ( m_bUseTGAImage )
-			{
-				const float flHalfPixelX = ( 0.5f / 180.0f );
-				const float flHalfPixelY = ( 0.5f / 100.0f );
-				vgui::surface()->DrawTexturedSubRect( 0, 0, imgW, imgH, 0.0f, 0.0f, 1.0f - flHalfPixelX, 1.0f - flHalfPixelY );
-			}
-			else
-			{
-				vgui::surface()->DrawTexturedRect( 0, 0, imgW, imgH );
-			}
-			vgui::surface()->DrawSetTexture( 0 );
-		}
-		else
-		{
-			vgui::surface()->DrawSetColor( Color( 0, 0, 0, 255 ) );
-			int imgW = ( t * 180 ) / 100;
-			int imgH = t;
-			vgui::surface()->DrawFilledRect( 0, 0, imgW, imgH );
-		}
-
-        PaintText();
-    }
-
-	const SaveGameDescription_t* GetSaveGame() const
-	{
-		return m_pSaveGame;
-	}
-
-private:
-	bool m_bUseTGAImage = false;
-    GamepadUIImage m_Image;
-	const SaveGameDescription_t *m_pSaveGame;
-};
-
-GamepadUISaveGamePanel::GamepadUISaveGamePanel( vgui::Panel* pParent, const char* pPanelName, bool bIsSave )
-	: BaseClass( pParent, pPanelName )
-	, m_bIsSave( bIsSave )
-{
-    vgui::HScheme Scheme = vgui::scheme()->LoadSchemeFromFile( GAMEPADUI_DEFAULT_PANEL_SCHEME, "SchemePanel" );
-    SetScheme( Scheme );
-
-    GetFrameTitle() = GamepadUIString(m_bIsSave ? "#GameUI_SaveGame" : "#GameUI_LoadGame");
-
-    Activate();
-
-	if ( m_bIsSave )
-		m_Saves.AddToTail( SaveGameDescription_t{ "NewSavedGame", "", "", "#GameUI_NewSaveGame", "", "", "Current", NEW_SAVE_GAME_TIMESTAMP } );
-
-    ScanSavedGames();
-
-    if ( m_pSavePanels.Count() )
-        m_pSavePanels[0]->NavigateTo();
-
-    for ( int i = 1; i < m_pSavePanels.Count(); i++ )
-    {
-        m_pSavePanels[i]->SetNavUp( m_pSavePanels[i - 1] );
-        m_pSavePanels[i - 1]->SetNavDown( m_pSavePanels[i] );
-    }
-
-	UpdateGradients();
-}
-
-void GamepadUISaveGamePanel::UpdateGradients()
-{
-	const float flTime = GamepadUI::GetInstance().GetTime();
-	GamepadUI::GetInstance().GetGradientHelper()->ResetTargets( flTime );
-	GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Up, { 1.0f, 1.0f }, flTime );
-	GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Down, { 1.0f, 1.0f }, flTime );
-}
-
-void GamepadUISaveGamePanel::OnThink()
-{
-	BaseClass::OnThink();
-
-	LayoutSaveButtons();
-}
-
-void GamepadUISaveGamePanel::Paint()
-{
-    BaseClass::Paint();
-
-	if ( !m_strNoSaveString.IsEmpty() )
-	{
-		int nParentW, nParentH;
-		GetParent()->GetSize( nParentW, nParentH );
-
-		vgui::surface()->DrawSetTextFont( m_hGenericFont );
-		vgui::surface()->DrawSetTextColor( Color( 255, 255, 255, 255 ) );
-		int nTextW, nTextH;
-		vgui::surface()->GetTextSize( m_hGenericFont, m_strNoSaveString.String(), nTextW, nTextH );
-		vgui::surface()->DrawSetTextPos( nParentW / 2 - nTextW / 2, m_flSavesOffsetY + nTextH );
-		vgui::surface()->DrawPrintText( m_strNoSaveString.String(), m_strNoSaveString.Length() );
-	}
-}
-
-/* Mostly from GameUI */
-void GamepadUISaveGamePanel::ScanSavedGames()
-{
-	// populate list box with all saved games on record:
-	char	szDirectory[_MAX_PATH];
-	Q_snprintf( szDirectory, sizeof( szDirectory ), "%s*.sav", GetMenuSaveDir() );
-
-	// iterate the saved files
-	FileFindHandle_t handle;
-	const char* pFileName = g_pFullFileSystem->FindFirst( szDirectory, &handle );
-	while ( pFileName )
-	{
-		if ( !Q_strnicmp( pFileName, "HLSave", strlen( "HLSave" ) ) )
-		{
-			pFileName = g_pFullFileSystem->FindNext( handle );
-			continue;
-		}
-
-		char szFileName[_MAX_PATH];
-		Q_snprintf( szFileName, sizeof( szFileName ), "%s%s", GetMenuSaveDir(), pFileName );
-
-		// Only load save games from the current mod's save dir
-		if ( !g_pFullFileSystem->FileExists( szFileName, "MOD" ) )
-		{
-			pFileName = g_pFullFileSystem->FindNext( handle );
-			continue;
-		}
-
-		SaveGameDescription_t save;
-		if ( ParseSaveData( szFileName, pFileName, save ) )
-		{
-			m_Saves.AddToTail( save );
-		}
-
-		pFileName = g_pFullFileSystem->FindNext( handle );
-	}
-
-	g_pFullFileSystem->FindClose( handle );
-
-	// sort the save list
-	qsort( m_Saves.Base(), m_Saves.Count(), sizeof( SaveGameDescription_t ), []( const void* lhs, const void* rhs ) {
-		const SaveGameDescription_t *s1 = ( const SaveGameDescription_t * )lhs;
-		const SaveGameDescription_t *s2 = ( const SaveGameDescription_t * )rhs;
-
-		if ( s1->iTimestamp < s2->iTimestamp )
-			return 1;
-		else if ( s1->iTimestamp > s2->iTimestamp )
-			return -1;
-
-		// timestamps are equal, so just sort by filename
-		return strcmp( s1->szFileName, s2->szFileName );
-	} );
-
-	// add to the list
-	for ( int saveIndex = 0; saveIndex < m_Saves.Count() && saveIndex < MAX_LISTED_SAVE_GAMES; saveIndex++ )
-	{
-		GamepadUISaveButton *button = new GamepadUISaveButton( this, this, GAMEPADUI_RESOURCE_FOLDER "schemesavebutton.res", "load_save", &m_Saves[saveIndex] );
-		button->SetPriority( saveIndex );
-		button->SetForwardToParent( true );
-		m_pSavePanels.AddToTail( button );
-	}
-
-	// display a message if there are no save games
-	if ( !m_Saves.Count() )
-	{
-		m_strNoSaveString = GamepadUIString( "#GameUI_NoSaveGamesToDisplay" );
-		SetFooterButtons( FooterButtons::Back );
-	}
-	else
-	{
-		SetFooterButtons( FooterButtons::Back | FooterButtons::Select, FooterButtons::Select );
-	}
-
-	SetControlEnabled( "loadsave", false );
-	SetControlEnabled( "delete", false );
-}
-
-bool GamepadUISaveGamePanel::ParseSaveData( char const* pFileName, char const* pShortName, SaveGameDescription_t& save )
-{
-	char szMapName[SAVEGAME_MAPNAME_LEN];
-	char szComment[SAVEGAME_COMMENT_LEN];
-	char szElapsedTime[SAVEGAME_ELAPSED_LEN];
-
-	if ( !pFileName || !pShortName )
-		return false;
-
-	Q_strncpy( save.szShortName, pShortName, sizeof( save.szShortName ) );
-	Q_strncpy( save.szFileName, pFileName, sizeof( save.szFileName ) );
-
-	FileHandle_t fh = g_pFullFileSystem->Open( pFileName, "rb", "MOD" );
-	if ( fh == FILESYSTEM_INVALID_HANDLE )
-		return false;
-
-	int readok = SaveReadNameAndComment( fh, szMapName, ARRAYSIZE( szMapName ), szComment, ARRAYSIZE( szComment ) );
-	g_pFullFileSystem->Close( fh );
-
-	if ( !readok )
-	{
-		return false;
-	}
-
-	Q_strncpy( save.szMapName, szMapName, sizeof( save.szMapName ) );
-
-	// Elapsed time is the last 6 characters in comment. ( mmm:ss )
-	int i;
-	i = strlen( szComment );
-	Q_strncpy( szElapsedTime, "??", sizeof( szElapsedTime ) );
-	if ( i >= 6 )
-	{
-		Q_strncpy( szElapsedTime, ( char* )&szComment[i - 6], 7 );
-		szElapsedTime[6] = '\0';
-
-		// parse out
-		int minutes = atoi( szElapsedTime );
-		int seconds = atoi( szElapsedTime + 4 );
-
-		// reformat
-		if ( minutes )
-		{
-			Q_snprintf( szElapsedTime, sizeof( szElapsedTime ), "%d %s %d seconds", minutes, minutes > 1 ? "minutes" : "minute", seconds );
-		}
-		else
-		{
-			Q_snprintf( szElapsedTime, sizeof( szElapsedTime ), "%d seconds", seconds );
-		}
-
-		// Chop elapsed out of comment.
-		int n;
-
-		n = i - 6;
-		szComment[n] = '\0';
-
-		n--;
-
-		// Strip back the spaces at the end.
-		while ( ( n >= 1 ) &&
-			szComment[n] &&
-			szComment[n] == ' ' )
-		{
-			szComment[n--] = '\0';
-		}
-	}
-
-	// calculate the file name to print
-	const char* pszType = "";
-	if ( strstr( pFileName, "quick" ) )
-	{
-		pszType = "#GameUI_QuickSave";
-	}
-	else if ( strstr( pFileName, "autosave" ) )
-	{
-		pszType = "#GameUI_AutoSave";
-	}
-
-	Q_strncpy( save.szType, pszType, sizeof( save.szType ) );
-	Q_strncpy( save.szComment, szComment, sizeof( save.szComment ) );
-	Q_strncpy( save.szElapsedTime, szElapsedTime, sizeof( save.szElapsedTime ) );
-
-	// Now get file time stamp.
-	long fileTime = g_pFullFileSystem->GetFileTime( pFileName );
-	char szFileTime[32];
-	g_pFullFileSystem->FileTimeToString( szFileTime, sizeof( szFileTime ), fileTime );
-	char* newline = strstr( szFileTime, "\n" );
-	if ( newline )
-	{
-		*newline = 0;
-	}
-	Q_strncpy( save.szFileTime, szFileTime, sizeof( save.szFileTime ) );
-	save.iTimestamp = fileTime;
-	return true;
-}
-
-int GamepadUISaveGamePanel::SaveReadNameAndComment( FileHandle_t f, OUT_Z_CAP( nameSize ) char* name, int nameSize, OUT_Z_CAP( commentSize ) char* comment, int commentSize )
+//-----------------------------------------------------------------------------
+// Purpose: Parses mapName and comment out of a .sav file's GameHeader
+//-----------------------------------------------------------------------------
+static int SaveReadNameAndComment( FileHandle_t f, OUT_Z_CAP( nameSize ) char *name, int nameSize, OUT_Z_CAP( commentSize ) char *comment, int commentSize )
 {
 	int i, tag, size, tokenSize, tokenCount;
-	char* pSaveData, * pFieldName, ** pTokenList;
+	char *pSaveData, *pFieldName, **pTokenList;
 
 	name[0] = '\0';
 	comment[0] = '\0';
 
 	g_pFullFileSystem->Read( &tag, sizeof( int ), f );
 	if ( tag != MAKEID( 'J', 'S', 'A', 'V' ) )
-	{
 		return 0;
-	}
 
 	g_pFullFileSystem->Read( &tag, sizeof( int ), f );
-	if ( tag != SAVEGAME_VERSION )				// Enforce version for now
-	{
+	if ( tag != SAVEGAME_VERSION )
 		return 0;
-	}
 
 	g_pFullFileSystem->Read( &size, sizeof( int ), f );
-
-	g_pFullFileSystem->Read( &tokenCount, sizeof( int ), f );	// These two ints are the token list
+	g_pFullFileSystem->Read( &tokenCount, sizeof( int ), f );
 	g_pFullFileSystem->Read( &tokenSize, sizeof( int ), f );
 	size += tokenSize;
 
-	// Sanity Check.
 	if ( tokenCount < 0 || tokenCount > 1024 * 1024 * 32 )
-	{
 		return 0;
-	}
 
 	if ( tokenSize < 0 || tokenSize > 1024 * 1024 * 32 )
-	{
 		return 0;
-	}
 
-	pSaveData = ( char* )new char[size];
-	g_pFullFileSystem->Read( pSaveData, size, f );
+	if ( size <= 0 )
+		return 0;
 
-	int nNumberOfFields;
-
-	char* pData;
-	int nFieldSize;
-
-	pData = pSaveData;
-
-	// Allocate a table for the strings, and parse the table
-	if ( tokenSize > 0 )
-	{
-		pTokenList = new char* [tokenCount];
-
-		// Make sure the token strings pointed to by the pToken hashtable.
-		for ( i = 0; i < tokenCount; i++ )
-		{
-			pTokenList[i] = *pData ? pData : NULL;	// Point to each string in the pToken table
-			while ( *pData++ );				// Find next token ( after next null )
-		}
-	}
-	else
-		pTokenList = NULL;
-
-	// short, short ( size, index of field name )
-	nFieldSize = *( short* )pData;
-	pData += sizeof( short );
-	pFieldName = pTokenList[*( short* )pData];
-
-	if ( stricmp( pFieldName, "GameHeader" ) )
+	pSaveData = new char[size];
+	int nBytesRead = g_pFullFileSystem->Read( pSaveData, size, f );
+	if ( nBytesRead < size )
 	{
 		delete[] pSaveData;
 		return 0;
-	};
+	}
 
-	// int ( fieldcount )
+	char *pData = pSaveData;
+	const char *pEnd = pSaveData + size;
+
+	if ( tokenSize > 0 )
+	{
+		pTokenList = new char *[tokenCount];
+		for ( i = 0; i < tokenCount; i++ )
+		{
+			if ( pData >= pEnd )
+			{
+				delete[] pTokenList;
+				delete[] pSaveData;
+				return 0;
+			}
+			pTokenList[i] = *pData ? pData : NULL;
+			while ( pData < pEnd && *pData++ )
+			{
+			}
+		}
+	}
+	else
+	{
+		pTokenList = NULL;
+	}
+
+	if ( pData + sizeof( short ) * 2 + sizeof( int ) > pEnd )
+	{
+		delete[] pTokenList;
+		delete[] pSaveData;
+		return 0;
+	}
+
+	short nFieldSize = 0;
+	short nTokenIndex = 0;
+	memcpy( &nFieldSize, pData, sizeof( short ) );
 	pData += sizeof( short );
-	nNumberOfFields = *( int* )pData;
+	memcpy( &nTokenIndex, pData, sizeof( short ) );
+	pFieldName = ( pTokenList && nTokenIndex >= 0 && nTokenIndex < tokenCount ) ? pTokenList[nTokenIndex] : NULL;
+
+	if ( !pFieldName || V_stricmp( pFieldName, "GameHeader" ) != 0 )
+	{
+		delete[] pTokenList;
+		delete[] pSaveData;
+		return 0;
+	}
+
+	pData += sizeof( short );
+	int nNumberOfFields = 0;
+	memcpy( &nNumberOfFields, pData, sizeof( int ) );
+	if ( nFieldSize < 0 || pData + nFieldSize > pEnd )
+	{
+		delete[] pTokenList;
+		delete[] pSaveData;
+		return 0;
+	}
 	pData += nFieldSize;
 
-	// Each field is a short ( size ), short ( index of name ), binary string of "size" bytes ( data )
 	for ( i = 0; i < nNumberOfFields; i++ )
 	{
-		// Data order is:
-		// Size
-		// szName
-		// Actual Data
+		if ( pData + sizeof( short ) * 2 > pEnd )
+			break;
 
-		nFieldSize = *( short* )pData;
+		memcpy( &nFieldSize, pData, sizeof( short ) );
+		pData += sizeof( short );
+		memcpy( &nTokenIndex, pData, sizeof( short ) );
+		pFieldName = ( pTokenList && nTokenIndex >= 0 && nTokenIndex < tokenCount ) ? pTokenList[nTokenIndex] : NULL;
 		pData += sizeof( short );
 
-		pFieldName = pTokenList[*( short* )pData];
-		pData += sizeof( short );
+		if ( nFieldSize < 0 || pData + nFieldSize > pEnd )
+			break;
 
-		if ( !stricmp( pFieldName, "comment" ) )
+		if ( pFieldName && !V_stricmp( pFieldName, "comment" ) )
 		{
-			int copySize = MAX( commentSize, nFieldSize );
-			Q_strncpy( comment, pData, copySize );
+			int copySize = MIN( commentSize, (int)nFieldSize + 1 );
+			V_strncpy( comment, pData, copySize );
 		}
-		else if ( !stricmp( pFieldName, "mapName" ) )
+		else if ( pFieldName && !V_stricmp( pFieldName, "mapName" ) )
 		{
-			int copySize = MAX( nameSize, nFieldSize );
-			Q_strncpy( name, pData, copySize );
-		};
+			int copySize = MIN( nameSize, (int)nFieldSize + 1 );
+			V_strncpy( name, pData, copySize );
+		}
 
-		// Move to Start of next field.
 		pData += nFieldSize;
-	};
+	}
 
-	// Delete the string table we allocated
 	delete[] pTokenList;
 	delete[] pSaveData;
 
-	if ( strlen( name ) > 0 && strlen( comment ) > 0 )
+	if ( name[0] != '\0' && comment[0] != '\0' )
 		return 1;
 
 	return 0;
 }
 
-void GamepadUISaveGamePanel::FindSaveSlot( OUT_Z_CAP( bufsize ) char* buffer, int bufsize )
-{
-	buffer[0] = 0;
-	char szFileName[_MAX_PATH];
-	for ( int i = 0; i < 1000; i++ )
-	{
-		Q_snprintf( szFileName, sizeof( szFileName ), "%shalf-life-%03i.sav", GetMenuSaveDir(), i );
+//=============================================================================
+// GamepadUISaveButton
+//=============================================================================
 
-		FileHandle_t fp = g_pFullFileSystem->Open( szFileName, "rb" );
-		if ( !fp )
+GamepadUISaveButton::GamepadUISaveButton(
+	vgui::Panel *pParent,
+	vgui::Panel *pActionSignalTarget,
+	const char *pSchemeFile,
+	const char *pCommand,
+	const char *pText,
+	const char *pDescription,
+	SaveGameDescription_t *pSaveGame )
+	: BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
+	, m_bCustomImage( false )
+	, m_pSaveGame( pSaveGame )
+{
+	char szTga[4096];
+	szTga[0] = '\0';
+	if ( pSaveGame )
+	{
+		V_strncpy( szTga, pSaveGame->szFileName, sizeof( szTga ) );
+		char *pExt = strstr( szTga, ".sav" );
+		if ( pExt )
 		{
-			// clean up name
-			Q_strncpy( buffer, szFileName + V_strlen( GetMenuSaveDir() ), bufsize );
-			char* ext = strstr( buffer, ".sav" );
-			if ( ext )
-			{
-				*ext = 0;
-			}
-			return;
+			memcpy( pExt, ".tga", 5 );
 		}
-		g_pFullFileSystem->Close( fp );
 	}
 
-	AssertMsg( false, "Could not generate new save game file" );
-}
-
-void GamepadUISaveGamePanel::DeleteSaveGame( const char* pFileName )
-{
-	if ( !pFileName || !pFileName[0] )
-		return;
-
-	// delete the save game file
-	g_pFullFileSystem->RemoveFile( pFileName, "MOD" );
-
-	// delete the associated tga
-	char tga[_MAX_PATH];
-	Q_strncpy( tga, pFileName, sizeof( tga ) );
-	char* ext = strstr( tga, ".sav" );
-	if ( ext )
+	if ( szTga[0] && g_pFullFileSystem && g_pFullFileSystem->FileExists( szTga ) )
 	{
-		strcpy( ext, ".tga" );
+		CUtlMemory<unsigned char> rgbaBuf;
+		int nWidth = 0, nHeight = 0;
+		if ( TGALoader::LoadRGBA8888( szTga, rgbaBuf, nWidth, nHeight ) )
+		{
+			IMatSystemSurface *pMatSurface = GamepadUI::GetInstance().GetMatSystemSurface();
+			if ( pMatSurface && vgui::surface() )
+			{
+				int nTextureId = vgui::surface()->CreateNewTextureID( true );
+				pMatSurface->DrawSetTextureRGBAEx2( nTextureId, rgbaBuf.Base(), nWidth, nHeight, IMAGE_FORMAT_RGBA8888, true, false );
+				m_SaveImage.SetProceduralTextureId( nTextureId );
+			}
+		}
+		m_bCustomImage = true;
 	}
-	g_pFullFileSystem->RemoveFile( tga, "MOD" );
+	else
+	{
+		m_SaveImage.SetImage( "gamepadui/save_game.vmt" );
+	}
 }
-/* End Mostly from GameUI */
 
-void GamepadUISaveGamePanel::OnGamepadUIButtonNavigatedTo( vgui::VPANEL button )
+GamepadUISaveButton::~GamepadUISaveButton()
 {
-    GamepadUIButton *pButton = dynamic_cast< GamepadUIButton * >( vgui::ipanel()->GetPanel( button, GetModuleName() ) );
-    if ( pButton )
-    {
-        if ( pButton->GetAlpha() != 255 )
-        {
-            int nParentW, nParentH;
-			GetParent()->GetSize( nParentW, nParentH );
+}
 
-            int nX, nY;
-            pButton->GetPos( nX, nY );
+void GamepadUISaveButton::Paint()
+{
+	int x, y, w, h;
+	GetBounds( x, y, w, h );
 
-            int nTargetY = pButton->GetPriority() * ( pButton->m_flHeightAnimationValue[ButtonStates::Out] + m_flSavesSpacing );
+	PaintButton();
 
-            if ( nY < nParentH / 2 )
-            {
-                nTargetY += nParentH - m_flSavesOffsetY;
-                // Add a bit of spacing to make this more visually appealing :)
-                nTargetY -= m_flSavesSpacing;
-            }
-            else
-            {
-                nTargetY += pButton->m_flHeightAnimationValue[ButtonStates::Over];
-                // Add a bit of spacing to make this more visually appealing :)
-                nTargetY += (pButton->m_flHeightAnimationValue[ButtonStates::Over] / 2) + m_flSavesSpacing;
-            }
+	int nImgWidth = ( h * 180 ) / 100;
+	int nTextureId = m_SaveImage.GetTextureId();
 
+	if ( nTextureId > 0 )
+	{
+		vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
+		vgui::surface()->DrawSetTexture( nTextureId );
+		if ( m_bCustomImage )
+		{
+			// Half-texel UV clamp for 180x100 TGA savegame thumbnails
+			vgui::surface()->DrawTexturedSubRect( 0, 0, nImgWidth, h, 0.0f, 0.0f, 1.0f - ( 0.5f / 180.0f ), 1.0f - ( 0.5f / 100.0f ) );
+		}
+		else
+		{
+			vgui::surface()->DrawTexturedRect( 0, 0, nImgWidth, h );
+		}
+		vgui::surface()->DrawSetTexture( 0 );
+	}
+	else
+	{
+		vgui::surface()->DrawSetColor( Color( 0, 0, 0, 255 ) );
+		vgui::surface()->DrawFilledRect( 0, 0, nImgWidth, h );
+	}
 
-            m_ScrollState.SetScrollTarget( nTargetY - ( nParentH - m_flSavesOffsetY), GamepadUI::GetInstance().GetTime() );
-        }
-    }
+	PaintText();
+}
+
+//=============================================================================
+// GamepadUISaveGamePanel
+//=============================================================================
+
+GamepadUISaveGamePanel::GamepadUISaveGamePanel( vgui::Panel *pParent, const char *pPanelName, bool bSaveGame, const char *pOverrideMod )
+	: BaseClass( pParent, pPanelName, true, true )
+	, m_bSaveGame( bSaveGame )
+	, m_flSavesFade( 0.0f )
+	, m_flSavesOffsetX( 0.0f )
+	, m_flSavesOffsetY( 0.0f )
+	, m_flSavesSpacing( 0.0f )
+{
+	vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( "gamepadui/schemepanel.res", "SchemePanel" );
+	SetScheme( hScheme );
+
+	m_strOverrideMod = pOverrideMod;
+	m_strTitle = GamepadUIString( m_bSaveGame ? "#GameUI_SaveGame" : "#GameUI_LoadGame" );
+
+	Activate();
+
+	if ( m_bSaveGame )
+	{
+		SaveGameDescription_t newSave;
+		memset( &newSave, 0, sizeof( newSave ) );
+		V_strncpy( newSave.szShortName, "NewSavedGame", sizeof( newSave.szShortName ) );
+		V_strncpy( newSave.szComment, "#GameUI_NewSaveGame", sizeof( newSave.szComment ) );
+		V_strncpy( newSave.szFileTime, "Current", sizeof( newSave.szFileTime ) );
+		newSave.iTimestamp = 0xFFFFFFFFu;
+		m_SaveGames.AddToTail( newSave );
+	}
+
+	ScanSavedGames();
+
+	if ( m_pSaveButtons.Count() > 0 )
+	{
+		m_pSaveButtons[0]->NavigateTo();
+		for ( int i = 1; i < m_pSaveButtons.Count(); ++i )
+		{
+			m_pSaveButtons[i]->SetNavUp( m_pSaveButtons[i - 1] );
+			m_pSaveButtons[i - 1]->SetNavDown( m_pSaveButtons[i] );
+		}
+	}
+
+	UpdateGradients();
+}
+
+GamepadUISaveGamePanel::~GamepadUISaveGamePanel()
+{
+}
+
+void GamepadUISaveGamePanel::UpdateGradients()
+{
+	float flTime = GamepadUI::GetInstance().GetTime();
+	GamepadUI::GetInstance().GetGradientHelper().ResetTargets( flTime );
+	GamepadUI::GetInstance().GetGradientHelper().SetTargetGradient( GamepadUIGradientSides::Up, { 1.0f, 1.0f }, flTime );
+	GamepadUI::GetInstance().GetGradientHelper().SetTargetGradient( GamepadUIGradientSides::Down, { 1.0f, 1.0f }, flTime );
+}
+
+void GamepadUISaveGamePanel::Paint()
+{
+	BaseClass::Paint();
+
+	if ( !m_strNoSaves.IsEmpty() )
+	{
+		vgui::Panel *pParent = GetParent();
+		if ( !pParent )
+			return;
+
+		int nParentW, nParentH;
+		pParent->GetSize( nParentW, nParentH );
+
+		vgui::surface()->DrawSetTextFont( m_hGenericFont );
+		vgui::surface()->DrawSetTextColor( Color( 255, 255, 255, 255 ) );
+
+		int nTextW = 0, nTextH = 0;
+		vgui::surface()->GetTextSize( m_hGenericFont, m_strNoSaves.String(), nTextW, nTextH );
+
+		vgui::surface()->DrawSetTextPos( ( nParentW / 2 ) - ( nTextW / 2 ), (int)( m_flSavesOffsetY + (float)nTextH ) );
+		vgui::surface()->DrawPrintText( m_strNoSaves.String(), m_strNoSaves.Length() );
+	}
+}
+
+void GamepadUISaveGamePanel::OnThink()
+{
+	BaseClass::OnThink();
+	LayoutSaveButtons();
 }
 
 void GamepadUISaveGamePanel::LayoutSaveButtons()
 {
-    int nParentW, nParentH;
-	GetParent()->GetSize( nParentW, nParentH );
+	vgui::Panel *pParent = GetParent();
+	if ( !pParent )
+		return;
 
-    float scrollClamp = 0.0f;
-    for ( int i = 0; i < ( int )m_pSavePanels.Count(); i++ )
-    {
-        int size = ( m_pSavePanels[i]->GetTall() + m_flSavesSpacing );
+	int nParentW, nParentH;
+	pParent->GetSize( nParentW, nParentH );
 
-        if ( i < ( ( int )m_pSavePanels.Count() ) - 3 )
-            scrollClamp += size;
-    }
+	float flMaxScroll = 0.0f;
+	for ( int i = 0; i < m_pSaveButtons.Count(); ++i )
+	{
+		int nTall = m_pSaveButtons[i]->GetTall();
+		if ( i < m_pSaveButtons.Count() - 3 )
+		{
+			flMaxScroll += (float)(int)( (float)nTall + m_flSavesSpacing );
+		}
+	}
 
-    m_ScrollState.UpdateScrollBounds( 0.0f, scrollClamp );
+	m_ScrollState.UpdateScrollBounds( 0.0f, flMaxScroll );
 
-    int previousSizes = 0;
-    for ( int i = 0; i < ( int )m_pSavePanels.Count(); i++ )
-    {
-        int tall = m_pSavePanels[i]->GetTall();
-        int size = ( tall + m_flSavesSpacing );
+	int nOffsetY = 0;
+	for ( int i = 0; i < m_pSaveButtons.Count(); ++i )
+	{
+		int nTall = m_pSaveButtons[i]->GetTall();
+		int nStep = (int)( (float)nTall + m_flSavesSpacing );
+		int nY = (int)( m_flSavesOffsetY - m_ScrollState.GetScrollProgress() + (float)nOffsetY );
 
-        int y = m_flSavesOffsetY + previousSizes - m_ScrollState.GetScrollProgress();
-        int fade = 255;
-        if ( y < m_flSavesOffsetY )
-            fade = ( 1.0f - clamp( -( y - m_flSavesOffsetY ) / m_flSavesFade, 0.0f, 1.0f ) ) * 255.0f;
-        if ( y > nParentH - m_flSavesFade )
-            fade = ( 1.0f - clamp( ( y - ( nParentH - m_flSavesFade - size ) ) / m_flSavesFade, 0.0f, 1.0f ) ) * 255.0f;
-        if ( m_pSavePanels[i]->HasFocus() && fade != 0 )
-            fade = 255;
-        m_pSavePanels[i]->SetAlpha( fade );
-        m_pSavePanels[i]->SetPos( m_flSavesOffsetX, y );
-        m_pSavePanels[i]->SetVisible( true );
-        previousSizes += size;
-    }
+		int nAlpha = 255;
+		if ( m_flSavesFade > 0.0f )
+		{
+			if ( (float)nY < m_flSavesOffsetY )
+			{
+				float flFade = clamp( ( m_flSavesOffsetY - (float)nY ) / m_flSavesFade, 0.0f, 1.0f );
+				nAlpha = (int)( ( 1.0f - flFade ) * 255.0f );
+			}
+			if ( (float)nY > (float)nParentH - m_flSavesFade )
+			{
+				float flFade = clamp( ( (float)nY + (float)nStep - ( (float)nParentH - m_flSavesFade ) ) / m_flSavesFade, 0.0f, 1.0f );
+				nAlpha = (int)( ( 1.0f - flFade ) * 255.0f );
+			}
+		}
 
-    m_ScrollState.UpdateScrolling( 2.0f, GamepadUI::GetInstance().GetTime() );
+		if ( nAlpha != 0 && m_pSaveButtons[i]->HasFocus() )
+		{
+			nAlpha = 255;
+		}
+
+		m_pSaveButtons[i]->SetAlpha( nAlpha );
+		m_pSaveButtons[i]->SetPos( (int)m_flSavesOffsetX, nY );
+		m_pSaveButtons[i]->SetVisible( true );
+
+		nOffsetY += nStep;
+	}
+
+	m_ScrollState.UpdateScroll( GamepadUI::GetInstance().GetTime(), 0.5f );
 }
 
-void GamepadUISaveGamePanel::LoadGame( const SaveGameDescription_t* pSave )
+void GamepadUISaveGamePanel::OnMouseWheeled( int nDelta )
 {
-	const char* shortName = pSave->szShortName;
-	if ( shortName && shortName[0] )
+	m_ScrollState.OnMouseWheeled( nDelta, GamepadUI::GetInstance().GetTime(), 200.0f );
+}
+
+void GamepadUISaveGamePanel::OnGamepadUIButtonNavigatedTo( vgui::VPANEL button )
+{
+	vgui::Panel *pPanel = vgui::ipanel()->GetPanel( button, GetModuleName() );
+	if ( !pPanel )
+		return;
+
+	GamepadUISaveButton *pButton = dynamic_cast<GamepadUISaveButton *>( pPanel );
+	if ( !pButton || pButton->GetAlpha() == 255 )
+		return;
+
+	vgui::Panel *pParent = GetParent();
+	if ( !pParent )
+		return;
+
+	int nParentW, nParentH;
+	pParent->GetSize( nParentW, nParentH );
+
+	int nX, nY;
+	pButton->GetPos( nX, nY );
+
+	int nBaseY = (int)( (float)pButton->GetPriority() * ( pButton->GetHeightOut() + m_flSavesSpacing ) );
+	int nTargetScroll;
+	if ( nY < nParentH / 2 )
 	{
-		// Load the game, return to top and switch to engine
-		char sz[256];
-		Q_snprintf( sz, sizeof( sz ), "progress_enable\nload %s\n", shortName );
+		nTargetScroll = (int)( (float)(int)( (float)nBaseY + ( (float)nParentH - m_flSavesOffsetY ) ) - m_flSavesSpacing );
+	}
+	else
+	{
+		float flOverH = pButton->GetHeightOver();
+		nTargetScroll = (int)( (float)(int)( (float)nBaseY + flOverH ) + ( flOverH * 0.5f + m_flSavesSpacing ) );
+	}
 
-		GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( sz );
+	m_ScrollState.SetScrollTarget( (float)nTargetScroll - ( (float)nParentH - m_flSavesOffsetY ), GamepadUI::GetInstance().GetTime() );
+}
 
-		// Close this dialog
-		Close();
+void GamepadUISaveGamePanel::ScanSavedGames()
+{
+	if ( !g_pFullFileSystem )
+		return;
+
+	char szDirectory[4096];
+	const char *pszPathID;
+	if ( m_strOverrideMod.IsEmpty() )
+	{
+		V_snprintf( szDirectory, sizeof( szDirectory ), "save/*.sav" );
+		pszPathID = "MOD";
+	}
+	else
+	{
+		V_snprintf( szDirectory, sizeof( szDirectory ), "%s/save/*.sav", m_strOverrideMod.Get() );
+		pszPathID = "BASE_PATH";
+	}
+
+	FileFindHandle_t handle = FILESYSTEM_INVALID_FIND_HANDLE;
+	const char *pFileName = g_pFullFileSystem->FindFirst( szDirectory, &handle );
+	while ( pFileName )
+	{
+		if ( !V_strnicmp( pFileName, "HLSave", 6 ) )
+		{
+			pFileName = g_pFullFileSystem->FindNext( handle );
+			continue;
+		}
+
+		char szFileName[4096];
+		if ( m_strOverrideMod.IsEmpty() )
+			V_snprintf( szFileName, sizeof( szFileName ), "save/%s", pFileName );
+		else
+			V_snprintf( szFileName, sizeof( szFileName ), "%s/save/%s", m_strOverrideMod.Get(), pFileName );
+
+		if ( g_pFullFileSystem->FileExists( szFileName, pszPathID ) )
+		{
+			SaveGameDescription_t save;
+			memset( &save, 0, sizeof( save ) );
+			if ( ParseSaveData( szFileName, pFileName, save ) )
+			{
+				m_SaveGames.AddToTail( save );
+			}
+		}
+
+		pFileName = g_pFullFileSystem->FindNext( handle );
+	}
+
+	if ( handle != FILESYSTEM_INVALID_FIND_HANDLE )
+	{
+		g_pFullFileSystem->FindClose( handle );
+	}
+
+	qsort( m_SaveGames.Base(), m_SaveGames.Count(), sizeof( SaveGameDescription_t ), &SaveGameSortFunc );
+
+	for ( int i = 0; i < m_SaveGames.Count() && i < MAX_LISTED_SAVE_GAMES; ++i )
+	{
+		SaveGameDescription_t &save = m_SaveGames[i];
+		GamepadUISaveButton *pButton = new GamepadUISaveButton(
+			this,
+			this,
+			"gamepadui/schemesavebutton.res",
+			"load_save",
+			save.szComment,
+			save.szFileTime,
+			&save );
+
+		pButton->SetPriority( i );
+		pButton->SetForwardToParent( true );
+		m_pSaveButtons.AddToTail( pButton );
+	}
+
+	if ( m_SaveGames.Count() == 0 )
+	{
+		m_strNoSaves = GamepadUIString( "#GameUI_NoSaveGamesToDisplay" );
+		SetFooterButtons( FooterButtons::Back, FooterButtons::None );
+	}
+	else
+	{
+		SetFooterButtons( FooterButtons::Back | FooterButtons::SelectRight, FooterButtons::SelectRight );
+	}
+
+	SetControlEnabled( "loadsave", false );
+	SetControlEnabled( "delete", false );
+}
+
+bool GamepadUISaveGamePanel::ParseSaveData( const char *pszFileName, const char *pszShortName, SaveGameDescription_t &save )
+{
+	char szMapName[SAVEGAME_MAPNAME_LEN];
+	char szComment[SAVEGAME_COMMENT_LEN];
+	char szElapsedTime[SAVEGAME_ELAPSED_LEN];
+
+	const char *pszPathID = m_strOverrideMod.IsEmpty() ? "MOD" : "BASE_PATH";
+
+	V_strncpy( save.szShortName, pszShortName, sizeof( save.szShortName ) );
+	V_strncpy( save.szFileName, pszFileName, sizeof( save.szFileName ) );
+
+	FileHandle_t fh = g_pFullFileSystem->Open( pszFileName, "rb", pszPathID );
+	if ( fh == FILESYSTEM_INVALID_HANDLE )
+		return false;
+
+	int nReadOk = SaveReadNameAndComment( fh, szMapName, ARRAYSIZE( szMapName ), szComment, ARRAYSIZE( szComment ) );
+	g_pFullFileSystem->Close( fh );
+
+	if ( !nReadOk )
+		return false;
+
+	V_strncpy( save.szMapName, szMapName, sizeof( save.szMapName ) );
+
+	// Elapsed time is the last 6 characters in comment (mmm:ss)
+	size_t nLen = strlen( szComment );
+	V_strncpy( szElapsedTime, "??", sizeof( szElapsedTime ) );
+	if ( nLen >= 6 )
+	{
+		V_strncpy( szElapsedTime, &szComment[nLen - 6], 7 );
+		szElapsedTime[6] = '\0';
+
+		int nMinutes = atoi( szElapsedTime );
+		int nSeconds = atoi( szElapsedTime + 4 );
+
+		if ( nMinutes )
+			V_snprintf( szElapsedTime, sizeof( szElapsedTime ), "%d %s %d seconds", nMinutes, nMinutes > 1 ? "minutes" : "minute", nSeconds );
+		else
+			V_snprintf( szElapsedTime, sizeof( szElapsedTime ), "%d seconds", nSeconds );
+
+		int n = (int)nLen - 6;
+		szComment[n] = '\0';
+		n--;
+		while ( n >= 1 && szComment[n] == ' ' )
+		{
+			szComment[n--] = '\0';
+		}
+	}
+
+	const char *pszType = "";
+	if ( strstr( pszFileName, "quick" ) )
+		pszType = "#GameUI_QuickSave";
+	else if ( strstr( pszFileName, "autosave" ) )
+		pszType = "#GameUI_AutoSave";
+
+	V_strncpy( save.szType, pszType, sizeof( save.szType ) );
+	V_strncpy( save.szComment, szComment, sizeof( save.szComment ) );
+	V_strncpy( save.szElapsedTime, szElapsedTime, sizeof( save.szElapsedTime ) );
+
+	long fileTime = g_pFullFileSystem->GetFileTime( pszFileName, NULL );
+	char szFileTime[32];
+	g_pFullFileSystem->FileTimeToString( szFileTime, sizeof( szFileTime ), fileTime );
+	char *pNewline = strchr( szFileTime, '\n' );
+	if ( pNewline )
+		*pNewline = '\0';
+
+	V_strncpy( save.szFileTime, szFileTime, sizeof( save.szFileTime ) );
+	save.iTimestamp = (unsigned int)fileTime;
+	return true;
+}
+
+void GamepadUISaveGamePanel::DeleteSaveGame( const char *pszFileName )
+{
+	const char *pszPathID = m_strOverrideMod.IsEmpty() ? "MOD" : "BASE_PATH";
+
+	g_pFullFileSystem->RemoveFile( pszFileName, pszPathID );
+
+	char szTga[4096];
+	V_strncpy( szTga, pszFileName, sizeof( szTga ) );
+	char *pExt = strstr( szTga, ".sav" );
+	if ( pExt )
+	{
+		memcpy( pExt, ".tga", 5 );
+	}
+	g_pFullFileSystem->RemoveFile( szTga, pszPathID );
+}
+
+void GamepadUISaveGamePanel::FindSaveSlot( char *buffer, int bufsize )
+{
+	buffer[0] = '\0';
+	char szFileName[4096];
+	for ( int i = 0; i < 1000; ++i )
+	{
+		V_snprintf( szFileName, sizeof( szFileName ), "save/half-life-%03i.sav", i );
+
+		FileHandle_t fp = g_pFullFileSystem->Open( szFileName, "rb", NULL );
+		if ( !fp )
+		{
+			// Strip leading "save/" and trailing ".sav"
+			V_strncpy( buffer, szFileName + 5, bufsize );
+			char *pExt = strstr( buffer, ".sav" );
+			if ( pExt )
+				*pExt = '\0';
+			return;
+		}
+		g_pFullFileSystem->Close( fp );
 	}
 }
 
-void GamepadUISaveGamePanel::SaveGame( const SaveGameDescription_t* pSave )
+void GamepadUISaveGamePanel::LoadSaveGame( const SaveGameDescription_t *pSave )
 {
-	// delete any existing save
-	DeleteSaveGame( pSave->szFileName );
+	if ( !pSave || !pSave->szShortName[0] )
+		return;
 
-	// save to a new name
-	char saveName[128];
-	FindSaveSlot( saveName, sizeof( saveName ) );
-	if ( saveName && saveName[0] )
+	char szCmd[256];
+	if ( m_strOverrideMod.Length() > 0 )
 	{
-		// Load the game, return to top and switch to engine
-		char sz[256];
-		Q_snprintf( sz, sizeof( sz ), "save %s\n", saveName );
+		V_snprintf( szCmd, sizeof( szCmd ), "disconnect\nlaunchmod %s\nprogress_enable\nload %s\n", m_strOverrideMod.Get(), pSave->szShortName );
+	}
+	else
+	{
+		V_snprintf( szCmd, sizeof( szCmd ), "progress_enable\nload %s\n", pSave->szShortName );
+	}
 
-		GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( sz );
-		Close();
-		GamepadUI::GetInstance().GetGameUI()->SendMainMenuCommand( "resumegame" );
+	if ( IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient() )
+	{
+		pEngine->ClientCmd_Unrestricted( szCmd );
+	}
+	Close();
+}
+
+void GamepadUISaveGamePanel::SaveGame( const SaveGameDescription_t *pSave )
+{
+	if ( pSave && pSave->szFileName[0] )
+	{
+		DeleteSaveGame( pSave->szFileName );
+	}
+
+	char szSaveName[128];
+	FindSaveSlot( szSaveName, sizeof( szSaveName ) );
+	if ( !szSaveName[0] )
+		return;
+
+	char szCmd[256];
+	V_snprintf( szCmd, sizeof( szCmd ), "save %s\n", szSaveName );
+
+	if ( IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient() )
+	{
+		pEngine->ClientCmd_Unrestricted( szCmd );
+	}
+	Close();
+	if ( IGameUI *pGameUI = GamepadUI::GetInstance().GetGameUI() )
+	{
+		pGameUI->SendMainMenuCommand( "resumegame" );
 	}
 }
 
-void GamepadUISaveGamePanel::OnCommand( char const* pCommand )
+void GamepadUISaveGamePanel::OnCommand( const char *pCommand )
 {
-    if ( !V_strcmp( pCommand, "action_back" ) )
-    {
-        Close();
-    }
+	if ( !V_strcmp( pCommand, "action_back" ) )
+	{
+		Close();
+	}
 	else if ( !V_strcmp( pCommand, "load_save" ) )
 	{
-		for ( auto& panel : m_pSavePanels )
+		for ( int i = 0; i < m_pSaveButtons.Count(); ++i )
 		{
-			if ( panel->HasFocus() )
+			if ( m_pSaveButtons[i]->HasFocus() )
 			{
-				auto* pSave = panel->GetSaveGame();
-				if ( m_bIsSave )
+				SaveGameDescription_t *pSave = m_pSaveButtons[i]->GetSaveGame();
+				if ( !pSave )
+					break;
+
+				if ( !m_bSaveGame )
 				{
-					if ( panel->GetSaveGame()->iTimestamp != NEW_SAVE_GAME_TIMESTAMP )
-					{
-						new GamepadUIGenericConfirmationPanel( this, "SaveOverwriteConfirmationPanel", "#GameUI_ConfirmOverwriteSaveGame_Title", "#GameUI_ConfirmOverwriteSaveGame_Info",
+					LoadSaveGame( pSave );
+				}
+				else if ( pSave->iTimestamp == 0xFFFFFFFFu )
+				{
+					SaveGame( pSave );
+				}
+				else
+				{
+					new GamepadUIGenericConfirmationPanel(
+						GamepadUI::GetInstance().GetBasePanel(),
+						"SaveOverwriteConfirmationPanel",
+						"#GameUI_ConfirmOverwriteSaveGame_Title",
+						"#GameUI_ConfirmOverwriteSaveGame_Info",
 						[this, pSave]()
 						{
 							SaveGame( pSave );
-						} );
-					}
-					else
-						SaveGame( pSave );
+						},
+						false,
+						true );
 				}
-				else
-					LoadGame( pSave );
 				break;
 			}
 		}
 	}
-    else
-    {
-        BaseClass::OnCommand( pCommand );
-    }
-}
-
-void GamepadUISaveGamePanel::OnMouseWheeled( int delta )
-{
-    m_ScrollState.OnMouseWheeled( delta * 200.0f, GamepadUI::GetInstance().GetTime() );
+	else
+	{
+		BaseClass::OnCommand( pCommand );
+	}
 }
 
 CON_COMMAND( gamepadui_opensavegamedialog, "" )
 {
-    new GamepadUISaveGamePanel( GamepadUI::GetInstance().GetBasePanel(), "", true );
+	const char *pszOverrideMod = args.ArgC() > 1 ? args.Arg( 1 ) : NULL;
+	new GamepadUISaveGamePanel( GamepadUI::GetInstance().GetBasePanel(), "", true, pszOverrideMod );
 }
 
 CON_COMMAND( gamepadui_openloadgamedialog, "" )
 {
-	new GamepadUISaveGamePanel( GamepadUI::GetInstance().GetBasePanel(), "", false );
+	const char *pszOverrideMod = args.ArgC() > 1 ? args.Arg( 1 ) : NULL;
+	new GamepadUISaveGamePanel( GamepadUI::GetInstance().GetBasePanel(), "", false, pszOverrideMod );
 }

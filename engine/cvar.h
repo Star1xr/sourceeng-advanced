@@ -32,7 +32,7 @@ public:
 
 	// Writes lines containing "set variable value" for all variables
 	// with the archive flag set to true.
-	void WriteVariables( CUtlBuffer &buff, bool bAllVars );
+	void WriteVariables( CUtlBuffer &buff );
 
 	// Returns the # of cvars with the server flag set.
 	int	CountVariablesWithFlags( int flags );

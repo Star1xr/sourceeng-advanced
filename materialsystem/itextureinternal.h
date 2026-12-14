@@ -57,14 +57,14 @@ public:
 	virtual bool SetRenderTarget( int nRenderTargetID ) = 0;
 
 	// Releases the texture's hw memory
-	virtual void ReleaseMemory() = 0;
+	virtual void Release() = 0;
 
 	// Called before Download() on restore. Gives render targets a change to change whether or
 	// not they force themselves to have a separate depth buffer due to AA.
 	virtual void OnRestore() = 0;
 
 	// Resets the texture's filtering and clamping mode
-	virtual void SetFilteringAndClampingMode( bool bOnlyLodValues = false ) = 0;
+	virtual void SetFilteringAndClampingMode() = 0;
 
 	// Used by tools.... loads up the non-fallback information about the texture 
 	virtual void Precache() = 0;
@@ -94,8 +94,7 @@ public:
 		int					h,
 		int					d,
 		ImageFormat			fmt, 
-		int					nFlags,
-		ITextureRegenerator *generator = NULL);
+		int					nFlags );
 
 	static ITextureInternal *CreateRenderTarget( 
 		const char *pRTName, // NULL for an auto-generated name.
@@ -122,7 +121,7 @@ public:
 		const char *pTextureGroupName,
 		ShaderAPITextureHandle_t hTexture );
 
-	static void Destroy( ITextureInternal *pTexture, bool bSkipTexMgrCheck = false );
+	static void Destroy( ITextureInternal *pTexture );
 
 	// Set this as the render target, return false for failure
 	virtual bool SetRenderTarget( int nRenderTargetID, ITexture* pDepthTexture ) = 0;
@@ -141,18 +140,6 @@ public:
 	// Reload any files the texture is responsible for.
 	virtual void ReloadFilesInList( IFileList *pFilesToReload ) = 0;
 
-	virtual bool AsyncReadTextureFromFile( IVTFTexture* pVTFTexture, unsigned int nAdditionalCreationFlags ) = 0;
-	virtual void AsyncCancelReadTexture() = 0;
-
-	// Map and unmap. These can fail. And can cause a very significant perf penalty. Be very careful with them.
-	virtual void Map( void** pOutDst, int* pOutPitch ) = 0;
-	virtual void Unmap() = 0;
-
-	// Texture streaming!
-	virtual ResidencyType_t GetCurrentResidence() const = 0;
-	virtual ResidencyType_t GetTargetResidence() const = 0;
-	virtual bool MakeResident( ResidencyType_t newResidence ) = 0;
-	virtual void UpdateLodBias() = 0;
 };
 
 inline bool IsTextureInternalEnvCubemap( const ITextureInternal *pTexture )

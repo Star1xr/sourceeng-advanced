@@ -153,6 +153,9 @@ public:
 
 private:
 	bool		m_bRightAligned;
+
+public:
+	CUtlString	m_strMenuCategory;
 };
 
 //-----------------------------------------------------------------------------
@@ -211,9 +214,9 @@ public:
 	void OnGameUIActivated();
 
 	// game dialogs
-	void OnOpenNewGameDialog( const char *chapter = NULL );
+	void OnOpenNewGameDialog( int iChapter = -1, const char *pszMod = NULL );
 	void OnOpenBonusMapsDialog();
-	void OnOpenLoadGameDialog();
+	void OnOpenLoadGameDialog( const char *pszMod = NULL );
 	void OnOpenLoadGameDialog_Xbox();
 	void OnOpenSaveGameDialog();
 	void OnOpenSaveGameDialog_Xbox();
@@ -223,14 +226,15 @@ public:
 	void OnOpenCreateMultiplayerGameDialog();
 	void OnOpenQuitConfirmationDialog();
 	void OnOpenDisconnectConfirmationDialog();
+	void OnOpenWorkshopDialog();
 	void OnOpenChangeGameDialog();
 	void OnOpenPlayerListDialog();
 	void OnOpenBenchmarkDialog();
 	void OnOpenOptionsDialog();
 	void OnOpenOptionsDialog_Xbox();
 	void OnOpenLoadCommentaryDialog();
-	void OpenLoadSingleplayerCommentaryDialog();
-	void OnOpenAchievementsDialog();
+	void OpenLoadSingleplayerCommentaryDialog( const char *pszMod = NULL );
+	void OnOpenAchievementsDialog( const char *pszMod = NULL );
 
     //=============================================================================
     // HPE_BEGIN:
@@ -278,7 +282,11 @@ public:
 	void OnGameUIHidden();
 
 	void CloseBaseDialogs( void );
+	void RefreshDialogs( void );
 	bool IsWaitingForConsoleUI( void ) { return m_bWaitingForStorageDeviceHandle || m_bWaitingForUserSignIn || m_bXUIVisible; }
+
+	void OnDisconnectFromServer( uint8 eSteamLoginFailure );
+	void SwitchExpansion( const char *pszExpansion );
 
 #if defined( _X360 )
 	CON_COMMAND_MEMBER_F( CBasePanel, "gameui_reload_resources", Reload_Resources, "Reload the Xbox 360 UI res files", 0 );
@@ -291,6 +299,7 @@ public:
 
 
 protected:
+	virtual void OnThink();
 	virtual void PaintBackground();
 	virtual void ApplySchemeSettings(vgui::IScheme *pScheme);
 
@@ -309,6 +318,7 @@ private:
 		BACKGROUND_LEVEL,
 		BACKGROUND_DISCONNECTED,
 		BACKGROUND_EXITING,			// Console has started an exiting state, cannot be stopped
+		BACKGROUND_SWITCHMOD,		// switching to another expansion
 	};
 	void SetBackgroundRenderState(EBackgroundState state);
 
@@ -319,6 +329,8 @@ private:
 	void IssuePostPromptCommand( void );
 
 	void UpdateBackgroundState();
+	void UpdateBackgroundImages();
+	void UpdateTitleText( bool bExpansion );
 
 	// sets the menu alpha [0..255]
 	void SetMenuAlpha(int alpha);
@@ -330,16 +342,6 @@ private:
 	void CheckBonusBlinkState();
 	void UpdateGameMenus();
 	CGameMenu *RecursiveLoadGameMenu(KeyValues *datafile);
-
-	// Merged episodes (HL2 / EP1 / EP2 in one process): page 0 is the game chooser,
-	// page 1 is the regular GameMenu.res of the game that was picked.
-	void FillGameMenu( CGameMenu *menu, KeyValues *datafile, bool bBackItem );
-	void FillMergedChooser( CGameMenu *menu );
-	void RebuildMergedPage();
-	void SetMergedPage( int page );
-	KeyValues *m_pGameMenuData = NULL;
-	bool m_bMerged = false;
-	int m_nMergedPage = 0;
 
 	void StartExitingProcess();
 
@@ -359,13 +361,19 @@ private:
 	void UpdateRichPresenceInfo();
 
 	// menu logo
-	CMainMenuGameLogo *m_pGameLogo;
+	vgui::DHANDLE< CMainMenuGameLogo > m_pGameLogo;
 	
 	// menu buttons
 	CUtlVector< CBackgroundMenuButton * >m_pGameMenuButtons;
+	vgui::HFont m_hGameTitleFont[2];
+	vgui::HFont m_hWorkshopTitleFont;
 	CGameMenu *m_pGameMenu;
 	bool m_bPlatformMenuInitialized;
 	int m_iGameMenuInset;
+
+	// expansion switching
+	int m_iSwitchModState;
+	CUtlString m_strSwitchMod;
 	
 	vgui::VPANEL	m_hMainMenuOverridePanel;
 
@@ -386,12 +394,15 @@ private:
 	vgui::DHANDLE<vgui::PropertyDialog> m_hOptionsDialog;
 	vgui::DHANDLE<vgui::Frame> m_hOptionsDialog_Xbox;
 	vgui::DHANDLE<vgui::Frame> m_hCreateMultiplayerGameDialog;
-	//vgui::DHANDLE<vgui::Frame> m_hDemoPlayerDialog;
+	vgui::DHANDLE<vgui::Frame> m_hDemoPlayerDialog;
 	vgui::DHANDLE<vgui::Frame> m_hChangeGameDialog;
 	vgui::DHANDLE<vgui::Frame> m_hPlayerListDialog;
 	vgui::DHANDLE<vgui::Frame> m_hBenchmarkDialog;
 	vgui::DHANDLE<vgui::Frame> m_hLoadCommentaryDialog;
 	vgui::DHANDLE<vgui::Frame> m_hAchievementsDialog;
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	vgui::DHANDLE<vgui::PropertyDialog> m_hWorkshopDialog;
+#endif
 
 	// Xbox 360
 	vgui::DHANDLE<vgui::Frame> m_hMatchmakingBasePanel;
@@ -414,6 +425,7 @@ private:
 	bool						m_bEverActivated;
 	bool						m_bCopyFrameBuffer;
 	bool						m_bUseRenderTargetImage;
+	bool						m_bDrawingBackgroundImage;
 	int							m_ExitingFrameCount;
 	bool						m_bXUIVisible;
 	bool						m_bUseMatchmaking;
@@ -426,6 +438,8 @@ private:
 	bool						m_bWaitingForUserSignIn;
 	bool						m_bStorageBladeShown;
 	CUtlString					m_strPostPromptCommand;
+	CUtlString					m_strStartupGame;
+	CUtlString					m_strCurrentGame;
 
 	// Storage device changing vars
 	bool			m_bWaitingForStorageDeviceHandle;
@@ -454,6 +468,7 @@ private:
 	float m_flFrameFadeInTime;
 	Color m_BackdropColor;
 	CPanelAnimationVar( float, m_flBackgroundFillAlpha, "m_flBackgroundFillAlpha", "0" );
+	CPanelAnimationVar( float, m_flSwitchModTransition, "m_flSwitchModTransition", "0" );
 
 	// fading to game
 	MESSAGE_FUNC_CHARPTR( RunEngineCommand, "RunEngineCommand", command );
@@ -467,6 +482,9 @@ public:
 // Purpose: singleton accessor
 //-----------------------------------------------------------------------------
 extern CBasePanel *BasePanel();
+
+// (re)creates the base panel; implemented in GameUI_Interface.cpp
+extern void MakeBasePanel();
 
 
 #endif // BASEPANEL_H

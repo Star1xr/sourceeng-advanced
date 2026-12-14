@@ -23,6 +23,10 @@ BEGIN_NETWORK_TABLE_NOBASE( CFogController, DT_FogController )
 	RecvPropVector( RECVINFO( m_fog.dirPrimary ) ),
 	RecvPropInt( RECVINFO( m_fog.colorPrimary ) ),
 	RecvPropInt( RECVINFO( m_fog.colorSecondary ) ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	RecvPropInt( RECVINFO( m_fog.colorPrimaryHDR ) ),
+	RecvPropInt( RECVINFO( m_fog.colorSecondaryHDR ) ),
+#endif
 	RecvPropFloat( RECVINFO( m_fog.start ) ),
 	RecvPropFloat( RECVINFO( m_fog.end ) ),
 	RecvPropFloat( RECVINFO( m_fog.farz ) ),
@@ -44,4 +48,9 @@ C_FogController::C_FogController()
 	// Make sure that old maps without fog fields don't get wacked out fog values.
 	m_fog.enable = false;
 	m_fog.maxdensity = 1.0f;
+#ifdef HL2_ANNIVERSARY_NOV2024
+	m_fog.radial = false;
+	m_fog.colorPrimaryHDR = color32();
+	m_fog.colorSecondaryHDR = color32();
+#endif
 }

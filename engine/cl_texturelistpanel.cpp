@@ -520,8 +520,7 @@ static bool ShallWarnTx( KeyValues *kv, ITexture *tx )
  		return true;
 
 	if ( stricmp( "DXT1", kv->GetString( KEYNAME_FORMAT ) )  && stricmp( "DXT5", kv->GetString( KEYNAME_FORMAT ) ) &&
-		 stricmp( "ATI1N", kv->GetString( KEYNAME_FORMAT ) ) && stricmp( "ATI2N", kv->GetString( KEYNAME_FORMAT ) ) &&
-		 stricmp( "DXT5_RUNTIME", kv->GetString( KEYNAME_FORMAT ) ) )
+		 stricmp( "ATI1N", kv->GetString( KEYNAME_FORMAT ) ) && stricmp( "ATI2N", kv->GetString( KEYNAME_FORMAT ) ) )
 		return true;
 
 	if ( kv->GetInt( KEYNAME_SIZE ) > g_warn_texkbytes )
@@ -3073,8 +3072,6 @@ void CTextureListPanel::OnTurnedOn()
 	if ( CRenderTextureEditor *pRe = m_pViewPanel->GetRenderTxEditor() )
 		pRe->Close();
 
-	MakePopup( false, false );
-	MoveToFront();
 }
 
 void CTextureListPanel::Close()

@@ -20,12 +20,18 @@ IMPLEMENT_CLIENTCLASS_DT( C_PointCamera, DT_PointCamera, CPointCamera )
 	RecvPropFloat( RECVINFO( m_Resolution ) ), 
 	RecvPropInt( RECVINFO( m_bFogEnable ) ),
 	RecvPropInt( RECVINFO( m_FogColor ) ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	RecvPropInt( RECVINFO( m_FogColor_HDR ) ),
+#endif
 	RecvPropFloat( RECVINFO( m_flFogStart ) ), 
 	RecvPropFloat( RECVINFO( m_flFogEnd ) ), 
 	RecvPropFloat( RECVINFO( m_flFogMaxDensity ) ), 
 	RecvPropInt( RECVINFO( m_bFogRadial ) ),
 	RecvPropInt( RECVINFO( m_bActive ) ),
 	RecvPropInt( RECVINFO( m_bUseScreenAspectRatio ) ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	RecvPropInt( RECVINFO( m_bUseHDCamera ) ),
+#endif
 END_RECV_TABLE()
 
 C_EntityClassList<C_PointCamera> g_PointCameraList;
@@ -41,6 +47,9 @@ C_PointCamera::C_PointCamera()
 	m_bActive = false;
 	m_bFogEnable = false;
 	m_bFogRadial = false;
+#ifdef HL2_ANNIVERSARY_NOV2024
+	m_FogColor_HDR.r = m_FogColor_HDR.g = m_FogColor_HDR.b = m_FogColor_HDR.a = 0;
+#endif
 
 	g_PointCameraList.Insert( this );
 }
@@ -70,8 +79,20 @@ bool C_PointCamera::IsFogEnabled()
 	return m_bFogEnable;
 }
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+bool Fog_HDREnabled();
+#endif
 void C_PointCamera::GetFogColor( unsigned char &r, unsigned char &g, unsigned char &b )
 {
+#ifdef HL2_ANNIVERSARY_NOV2024
+	if ( Fog_HDREnabled() && ( m_FogColor_HDR.r || m_FogColor_HDR.g || m_FogColor_HDR.b ) )
+	{
+		r = m_FogColor_HDR.r;
+		g = m_FogColor_HDR.g;
+		b = m_FogColor_HDR.b;
+		return;
+	}
+#endif
 	r = m_FogColor.r;
 	g = m_FogColor.g;
 	b = m_FogColor.b;
@@ -92,14 +113,14 @@ float C_PointCamera::GetFogMaxDensity()
 	return m_flFogMaxDensity;
 }
 
-bool C_PointCamera::GetFogRadial()
-{
-	return m_bFogRadial;
-}
-
 bool C_PointCamera::IsActive()
 {
 	return m_bActive;
+}
+
+bool C_PointCamera::GetFogRadial()
+{
+	return m_bFogRadial;
 }
 
 

@@ -24,6 +24,7 @@ using namespace vgui;
 #include "PanelListPanel.h"
 #include "scriptobject.h"
 #include <tier0/vcrmode.h>
+#include "gameui_proportional.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
@@ -49,7 +50,7 @@ public:
 //-----------------------------------------------------------------------------
 CCreateMultiplayerGameGameplayPage::CCreateMultiplayerGameGameplayPage(vgui::Panel *parent, const char *name) : PropertyPage(parent, name)
 {
-	SetSize( 10, 10 ); // Quiet "parent not sized yet" spew
+	SetSize( QuickPropScale( 10 ), QuickPropScale( 10 ) ); // Quiet "parent not sized yet" spew
 	m_pOptionsList = new CPanelListPanel(this, "GameOptions");
 
 	m_pDescription = new CServerDescription();
@@ -239,12 +240,12 @@ void CCreateMultiplayerGameGameplayPage::LoadGameOptionsList()
 		{
 			pCtrl->pPrompt = new vgui::Label( pCtrl, "DescLabel", "" );
 			pCtrl->pPrompt->SetContentAlignment( vgui::Label::a_west );
-			pCtrl->pPrompt->SetTextInset( 5, 0 );
+			pCtrl->pPrompt->SetTextInset( QuickPropScale( 5 ), 0 );
 			pCtrl->pPrompt->SetText( pObj->prompt );
 		}
 
 		pCtrl->pScrObj = pObj;
-		pCtrl->SetSize( 100, scheme()->GetProportionalScaledValue(28) );
+		pCtrl->SetSize( QuickPropScale( 100 ), QuickPropScale( 28 ) );
 		//pCtrl->SetBorder( scheme()->GetBorder(1, "DepressedButtonBorder") );
 		m_pOptionsList->AddItem( pCtrl );
 

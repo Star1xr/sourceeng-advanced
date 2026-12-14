@@ -415,34 +415,14 @@ void CDemoRecorder::RecordStringTables()
 	// !KLUDGE! It would be nice if the bit buffer could write into a stream
 	// with the power to grow itself.  But it can't.  Hence this really bad
 	// kludge
-	void *data = NULL;
-	int dataLen = 512 * 1024;
-	while ( dataLen <= DEMO_FILE_MAX_STRINGTABLE_SIZE )
-	{
-		data = realloc( data, dataLen );
-		bf_write buf( data, dataLen );
-		buf.SetDebugName("CDemoRecorder::RecordStringTables");
-		buf.SetAssertOnOverflow( false ); // Doesn't turn off all the spew / asserts, but turns off one
-		networkStringTableContainerClient->WriteStringTables( buf );
+	CUtlBuffer bigBuff;
+	bigBuff.EnsureCapacity( 512 * 1024 );
+	bf_write buf( bigBuff.Base(), 512 * 1024 );
 
-		// Did we fit?
-		if ( !buf.IsOverflowed() )
-		{
-			// Now write the buffer into the demo file
-			m_DemoFile.WriteStringTables( &buf, GetRecordingTick() );
-			break;
-		}
+	networkStringTableContainerClient->WriteStringTables( buf );
 
-		// Didn't fit.  Try doubling the size of the buffer
-		dataLen *= 2;
-	}
-
-	if ( dataLen > DEMO_FILE_MAX_STRINGTABLE_SIZE )
-	{
-		Warning( "Failed to RecordStringTables. Trying to record string table that's bigger than max string table size\n" );
-	}
-
-	free(data);
+	// Now write the buffer into the demo file
+	m_DemoFile.WriteStringTables( &buf, GetRecordingTick() );
 }
 
 void CDemoRecorder::RecordUserInput( int cmdnumber )
@@ -546,23 +526,11 @@ void CDemoRecorder::StartupDemoFile( void )
 
 	if ( m_nDemoNumber <= 1 )
 	{
-		V_sprintf_safe( demoFileName, "%s.dem", m_szDemoBaseName );
+		Q_snprintf( demoFileName, sizeof( demoFileName ), "%s.dem", m_szDemoBaseName );
 	}
 	else
 	{
-		V_sprintf_safe( demoFileName, "%s_%i.dem", m_szDemoBaseName, m_nDemoNumber );
-	}
-
-	// strip any trailing whitespace
-	Q_StripPrecedingAndTrailingWhitespace( demoFileName );
-
-	// make sure the .dem extension is still present
-	char ext[10];
-	Q_ExtractFileExtension( demoFileName, ext, sizeof( ext ) );
-	if ( Q_strcasecmp( ext, "dem" ) )
-	{
-		ConMsg( "StartupDemoFile: invalid filename.\n" );
-		return;
+		Q_snprintf( demoFileName, sizeof( demoFileName ), "%s_%i.dem", m_szDemoBaseName, m_nDemoNumber );
 	}
 
 	if ( !m_DemoFile.Open( demoFileName, false ) )
@@ -634,7 +602,10 @@ void CDemoRecorder::StartupDemoFile( void )
 
 	ConMsg ("Recording to %s...\n", demoFileName);
 
-	g_ClientDLL->OnDemoRecordStart( m_szDemoBaseName );
+}
+
+CDemoRecorder::CDemoRecorder()
+{
 }
 
 CDemoRecorder::~CDemoRecorder()
@@ -686,7 +657,6 @@ void CDemoRecorder::CloseDemoFile()
 
 		m_DemoFile.Close();
 
-		if( g_ClientDLL ) g_ClientDLL->OnDemoRecordStop();
 	}
 
 	m_bCloseDemoFile = false;
@@ -932,7 +902,6 @@ void CDemoPlayer::SkipToTick( int tick, bool bRelative, bool bPause )
 		Q_strncpy( fileName, m_DemoFile.m_szFileName, sizeof(fileName) );
 
 		// reload current demo file
-		ETWMarkPrintf( "DemoPlayer: Reloading demo file '%s'", fileName );
 		StartPlayback( fileName, m_bTimeDemo );
 
 		// Make sure the proper skipping occurs after reload
@@ -1101,22 +1070,6 @@ netpacket_t *CDemoPlayer::ReadPacket( void )
 
 	Assert( IsPlayingBack() );
 
-	if ( IsSkipping() )
-	{
-		// Every nMaxConsecutiveSkipPackets frames return NULL so that we don't build up an
-		// endless supply of unprocessed packets. This avoids causing overflows and excessive
-		// "highwater marks" in various Dota subsystems.
-		++m_nSkipPacketsPlayed;
-		if ( m_nSkipPacketsPlayed >= nMaxConsecutiveSkipPackets )
-		{
-			m_nSkipPacketsPlayed = 0;
-			return NULL;
-		}
-	}
-	else
-	{
-		m_nSkipPacketsPlayed = 0;
-	}
 
 	// External editor has paused playback
 	if ( CheckPausedPlayback() )
@@ -1244,32 +1197,14 @@ netpacket_t *CDemoPlayer::ReadPacket( void )
 			break;
 		case dem_stringtables:
 			{
-				void *data = NULL;
-				int dataLen = 512 * 1024;
-				while ( dataLen <= DEMO_FILE_MAX_STRINGTABLE_SIZE )
+				void *data = malloc( 512*1024 ); // X360TBD: How much memory is really needed here?
+				bf_read buf( "dem_stringtables", data, 512*1024 );
+				m_DemoFile.ReadStringTables( &buf );
+				buf.Seek( 0 );
+				if ( !networkStringTableContainerClient->ReadStringTables( buf ) )
 				{
-					data = realloc( data, dataLen );
-					bf_read buf( "dem_stringtables", data, dataLen );
-					// did we successfully read
-					if ( m_DemoFile.ReadStringTables( &buf ) > 0 )
-					{
-						buf.Seek( 0 );
-						if ( !networkStringTableContainerClient->ReadStringTables( buf ) )
-						{
-							Host_Error( "Error parsing string tables during demo playback." );
-						}
-						break;
-					}
-
-					// Didn't fit.  Try doubling the size of the buffer
-					dataLen *= 2;
+					Host_Error( "Error parsing string tables during demo playback." );
 				}
-
-				if ( dataLen > DEMO_FILE_MAX_STRINGTABLE_SIZE )
-				{
-					Warning( "ReadPacket failed to read string tables. Trying to read string tables that's bigger than max string table size\n" );
-				}
-
 				free( data );
 			}
 			break;
@@ -1620,7 +1555,6 @@ CDemoPlayer::CDemoPlayer()
 	m_bLoading = false;
 	m_bPlaybackPaused = false;
 	m_nSkipToTick = -1;
-	m_nSkipPacketsPlayed = 0;
 	m_nSnapshotTick = 0;
 	m_SnapshotFilename[0] = 0;
 	m_bResetInterpolation = false;
@@ -1778,6 +1712,7 @@ void CDemoPlayer::WriteTimeDemoResults( void )
 		g_pFileSystem->FPrintf( fileHandle, "flashlight shadows," );
 		g_pFileSystem->FPrintf( fileHandle, "mat_reduceparticles," );
 		g_pFileSystem->FPrintf( fileHandle, "r_dopixelvisibility," );
+		g_pFileSystem->FPrintf( fileHandle, "r_lightmap_bicubic," );
 		g_pFileSystem->FPrintf( fileHandle, "nulldevice," );
 		g_pFileSystem->FPrintf( fileHandle, "timedemo_comment," );
 		g_pFileSystem->FPrintf( fileHandle, "\n" );
@@ -1792,6 +1727,7 @@ void CDemoPlayer::WriteTimeDemoResults( void )
 	ConVarRef mat_reducefillrate( "mat_reducefillrate" );
 	ConVarRef mat_reduceparticles( "mat_reduceparticles" );
 	ConVarRef r_dopixelvisibility( "r_dopixelvisibility" );
+	ConVarRef r_lightmap_bicubic( "r_lightmap_bicubic" );
 
 	g_pFileSystem->Seek( fileHandle, 0, FILESYSTEM_SEEK_TAIL );
 	MaterialAdapterInfo_t info;
@@ -1820,6 +1756,7 @@ void CDemoPlayer::WriteTimeDemoResults( void )
 	g_pFileSystem->FPrintf( fileHandle, "%s,", r_flashlightdepthtexture.GetBool() ? "on" : "off" );
 	g_pFileSystem->FPrintf( fileHandle, "%s,", mat_reduceparticles.GetBool() ? "on" : "off" );
 	g_pFileSystem->FPrintf( fileHandle, "%s,", r_dopixelvisibility.GetBool() ? "on" : "off" );
+	g_pFileSystem->FPrintf( fileHandle, "%s,", r_lightmap_bicubic.GetBool() ? "on" : "off" );
 	g_pFileSystem->FPrintf( fileHandle, "%s,", CommandLine()->CheckParm( "-nulldevice" ) ? "yes" : "no" );
 
 	int itimedemo_comment = CommandLine()->FindParm( "-timedemo_comment" );

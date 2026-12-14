@@ -17,6 +17,44 @@
 
 extern IVAudio *vaudio;
 
+static const int MP3_BUFFER_SIZE = 16384;
+
+class CAudioMixerWaveMP3 : public CAudioMixerWave, public IAudioStreamEvent
+{
+public:
+	CAudioMixerWaveMP3( IWaveData *data );
+	~CAudioMixerWaveMP3( void );
+
+	virtual void Mix( IAudioDevice *pDevice, channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress );
+	virtual int	 GetOutputData( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
+
+	void SetSampleStart( int newPosition );
+
+	int GetPositionForSave() { return m_pStream->GetPosition(); }
+	void SetPositionFromSaved(int position) { m_pStream->SetPosition(position); }
+
+	virtual int StreamRequestData( void *pBuffer, int bytesRequested, int offset );
+	virtual void SetStartupDelaySamples( int delaySamples );
+	virtual int GetMixSampleSize() { return CalcSampleSize( 16, m_channelCount ); }
+	virtual int GetStreamOutputRate() { return m_pStream->GetOutputRate(); }
+
+	friend CAudioMixer *CreateMP3Mixer( IWaveData *data, int *pSampleRate );
+
+private:
+	bool					DecodeBlock( void );
+	void					GetID3HeaderOffset();
+
+	IAudioStream			*m_pStream;
+
+	char					m_samples[MP3_BUFFER_SIZE];
+	int						m_sampleCount;
+	int						m_samplePosition;
+	int						m_channelCount;
+	int						m_offset;
+	int						m_delaySamples;
+	int						m_headerOffset;
+};
+
 CAudioMixerWaveMP3::CAudioMixerWaveMP3( IWaveData *data ) : CAudioMixerWave( data ) 
 {
 	m_sampleCount = 0;
@@ -25,8 +63,15 @@ CAudioMixerWaveMP3::CAudioMixerWaveMP3( IWaveData *data ) : CAudioMixerWave( dat
 	m_delaySamples = 0;
 	m_headerOffset = 0;
 	m_pStream = NULL;
-	m_bStreamInit = false;
-	m_channelCount = 0;
+	if ( vaudio )
+	{
+		m_pStream = vaudio->CreateMP3StreamDecoder( static_cast<IAudioStreamEvent *>(this) );
+	}
+
+	if ( m_pStream )
+	{
+		m_channelCount = m_pStream->GetOutputChannels();
+	}
 }
 
 
@@ -124,46 +169,11 @@ int CAudioMixerWaveMP3::StreamRequestData( void *pBuffer, int bytesRequested, in
 
 bool CAudioMixerWaveMP3::DecodeBlock()
 {
-	IAudioStream *pStream = GetStream();
-	if ( !pStream )
-	{
-		return false;
-	}
-
-	m_sampleCount = pStream->Decode( m_samples, sizeof(m_samples) );
+	m_sampleCount = m_pStream->Decode( m_samples, sizeof(m_samples) );
 	m_samplePosition = 0;
 	return m_sampleCount > 0;
 }
 
-IAudioStream *CAudioMixerWaveMP3::GetStream()
-{
-	if ( !m_bStreamInit )
-	{
-		m_bStreamInit = true;
-
-		if ( vaudio )
-		{
-			m_pStream = vaudio->CreateMP3StreamDecoder( static_cast<IAudioStreamEvent *>(this) );
-		}
-		else
-		{
-			Warning( "Attempting to play MP3 with no vaudio [ %s ]\n", m_pData->Source().GetFileName() );
-		}
-
-		if ( m_pStream )
-		{
-			m_channelCount = m_pStream->GetOutputChannels();
-			//Assert( m_pStream->GetOutputRate() == m_pData->Source().SampleRate() );
-		}
-
-		if ( !m_pStream )
-		{
-			Warning( "Failed to create decoder for MP3 [ %s ]\n", m_pData->Source().GetFileName() );
-		}
-	}
-
-	return m_pStream;
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: Read existing buffer or decompress a new block when necessary
@@ -179,16 +189,9 @@ int CAudioMixerWaveMP3::GetOutputData( void **pData, int sampleCount, char copyB
 			return 0;
 	}
 
-	IAudioStream *pStream = GetStream();
-	if ( !pStream )
-	{
-		// Needed for channel count, and with a failed stream init we probably should fail to return data anyway.
-		return 0;
-	}
-
 	if ( m_samplePosition < m_sampleCount )
 	{
-		int sampleSize = pStream->GetOutputChannels() * 2;
+		int sampleSize = m_channelCount * 2;
 		*pData = (void *)(m_samples + m_samplePosition);
 		int available = m_sampleCount - m_samplePosition;
 		int bytesRequired = sampleCount * sampleSize;
@@ -233,6 +236,24 @@ void CAudioMixerWaveMP3::SetSampleStart( int newPosition )
 void CAudioMixerWaveMP3::SetStartupDelaySamples( int delaySamples )
 {
 	m_delaySamples = delaySamples;
+}
+
+CAudioMixer *CreateMP3Mixer( IWaveData *data, int *pSampleRate )
+{
+	CAudioMixerWaveMP3 *pMixer = new CAudioMixerWaveMP3( data );
+	if ( pMixer->m_pStream )
+	{
+		if ( pSampleRate )
+		{
+			*pSampleRate = pMixer->GetStreamOutputRate();
+		}
+		return pMixer;
+	}
+	else
+	{
+		delete pMixer;
+	}
+	return NULL;
 }
 
 #endif

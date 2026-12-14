@@ -44,7 +44,6 @@ def build(bld):
 		'cmatlightmaps.cpp',
 		'cmatrendercontext.cpp',
 		'cmatqueuedrendercontext.cpp',
-		'ctexturecompositor.cpp',
 		'../public/tier0/memoverride.cpp'
 	]
 

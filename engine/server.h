@@ -62,7 +62,7 @@ public: // IServer implementation
 
 public: 
 	void	InitMaxClients( void );
-	bool	SpawnServer( const char *szMapName, const char *szMapFile, const char *startspot );
+	bool	SpawnServer( char *szMapName, char *szMapFile, char *startspot );
 	void	SetQueryPortFromSteamServer();
 	void	CopyPureServerWhitelistToStringTable();
 	void 	RemoveClientFromGame( CBaseClient *client );
@@ -99,7 +99,6 @@ public:
 	
 	int			num_edicts;
 	int			max_edicts;
-	int			free_edicts; // how many edicts in num_edicts are free, in use is num_edicts - free_edicts
 	edict_t		*edicts;			// Can array index now, edict_t is fixed
 	IChangeInfoAccessor *edictchangeinfo; // HACK to allow backward compat since we can't change edict_t layout
 

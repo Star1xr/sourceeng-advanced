@@ -161,17 +161,6 @@ public:
 		return MATERIAL_FOG_NONE;
 	}
 
-	void FogRadial( bool )
-	{
-		AssertMsg( 0, "CMatNullRenderContext only provides base features, not a stub (right now)" );
-	}
-
-	bool GetFogRadial()
-	{
-		AssertMsg( 0, "CMatNullRenderContext only provides base features, not a stub (right now)" );
-		return false;
-	}
-
 	int	GetCurrentNumBones( ) const
 	{
 		AssertMsg( 0, "CMatNullRenderContext only provides base features, not a stub (right now)" );
@@ -715,25 +704,16 @@ public:
 		AssertMsg( 0, "CMatNullRenderContext only provides base features, not a stub (right now)" );
 	}
 
-	void AsyncCreateTextureFromRenderTarget( ITexture* pSrcRt, const char* pDstName, ImageFormat dstFmt, bool bGenMips, int nAdditionalCreationFlags, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs ) OVERRIDE
+
+	void FogRadial( bool bRadial )
 	{
-		AssertMsg( 0, "CMatNullRenderContext only provides base features, not a stub (right now)" );
 	}
 
-	virtual void AsyncMap( ITextureInternal* pTexToMap, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs ) OVERRIDE
+	bool GetFogRadial()
 	{
-	
+		return false;
 	}
 
-	virtual void AsyncUnmap( ITextureInternal* pTexToUnmap ) OVERRIDE
-	{
-
-	}
-
-	virtual void AsyncCopyRenderTargetToStagingTexture( ITexture* pDst, ITexture* pSrc, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs ) OVERRIDE
-	{
-
-	}
 
 	void SetShadowDepthBiasFactors( float fSlopeScaleDepthBias, float fDepthBias )
 	{
@@ -846,7 +826,6 @@ public:
 	void									DoStartupShaderPreloading( void ) {};
 #endif
 
-	void									TextureManagerUpdate( void ) { }
 
 	int m_WidthBackBuffer, m_HeightBackBuffer;
 };

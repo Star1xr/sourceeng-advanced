@@ -156,9 +156,8 @@ void COptionsSubAudio::OnResetData()
    //
    // Audio Languages
    //
-   char szCurrentLanguage[50];
-   char szAvailableLanguages[512];
-   szCurrentLanguage[0] = 0;
+   char szCurrentLanguage[50] = { 0 };
+   char szAvailableLanguages[512] = { 0 };
    szAvailableLanguages[0] = 0;
 
    // Fallback to current engine language
@@ -167,10 +166,10 @@ void COptionsSubAudio::OnResetData()
    // In a Steam environment we get the current language 
 #if !defined( NO_STEAM )
    // When Steam isn't running we can't get the language info... 
-   if ( steamapicontext->SteamApps() )
+   if ( SteamApps() )
    {
-      Q_strncpy( szCurrentLanguage, steamapicontext->SteamApps()->GetCurrentGameLanguage(), sizeof(szCurrentLanguage) );
-	  Q_strncpy( szAvailableLanguages, steamapicontext->SteamApps()->GetAvailableGameLanguages(), sizeof(szAvailableLanguages) );
+      Q_strncpy( szCurrentLanguage, SteamApps()->GetCurrentGameLanguage(), sizeof(szCurrentLanguage) );
+	  Q_strncpy( szAvailableLanguages, SteamApps()->GetAvailableGameLanguages(), sizeof(szAvailableLanguages) );
    }
 #endif
 
@@ -340,7 +339,7 @@ void COptionsSubAudio::OnCommand( const char *command )
 		// ask them if they REALLY want to test the speakers if they're in a game already.
 		if (engine->IsConnected())
 		{
-			QueryBox *qb = new QueryBox("#GameUI_TestSpeakersWarning_Title", "#GameUI_TestSpeakersWarning_Info" );
+			QueryBox *qb = new QueryBox("#GameUI_TestSpeakersWarning_Title", "#GameUI_TestSpeakersWarning_Info", GetParent()->GetParent()->GetParent() );
 			if (qb != NULL)
 			{
 				qb->SetOKCommand(new KeyValues("RunTestSpeakers"));
@@ -362,6 +361,10 @@ void COptionsSubAudio::OnCommand( const char *command )
 			RunTestSpeakers();
 		}
 	}
+   else if ( !stricmp( command, "ShowThirdPartyAudioCredits" ) )
+   {
+      OpenThirdPartySoundCreditsDialog();
+   }
 
 	BaseClass::OnCommand( command );
 }
@@ -384,17 +387,9 @@ public:
 	COptionsSubAudioThirdPartyCreditsDlg(vgui::VPANEL hParent) : BaseClass(NULL, NULL)
 	{
 		// parent is ignored, since we want look like we're steal focus from the parent (we'll become modal below)
-		int w = 500;
-		int h = 200;
-		if (ipanel()->IsProportional(hParent))
-		{
-			SetProportional(true);
-			w = scheme()->GetProportionalScaledValueEx(GetScheme(), w);
-			h = scheme()->GetProportionalScaledValueEx(GetScheme(), h);
-		}
-
+		SetParent( enginevguifuncs->GetPanel( PANEL_GAMEUIDLL ) );
 		SetTitle("#GameUI_ThirdPartyAudio_Title", true);
-		SetSize(w, h);
+		SetSize( QuickPropScale( 500 ), QuickPropScale( 210 ) );
 		LoadControlSettings("resource/OptionsSubAudioThirdPartyDlg.res");
 		MoveToCenterOfScreen();
 		SetSizeable(false);

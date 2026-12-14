@@ -164,8 +164,8 @@ static FILE *GetDebugFileHandle( void )
 	// to the filename glshaders.cfg
 	//
 
-	ConVar mat_autosave_glshaders( "mat_autosave_glshaders", "1" );
 	ConVar mat_autoload_glshaders( "mat_autoload_glshaders", "1" );
+	ConVar mat_autosave_glshaders( "mat_autosave_glshaders", "1" );
 #endif
 //-----------------------------------------------------------------------------
 // Explicit instantiation of shader buffer implementation
@@ -399,7 +399,7 @@ static void PatchPixelShaderForAtiMsaaHack(DWORD *pShader, DWORD dwTexCoordMask)
 } 
 
 static ConVar mat_force_ps_patch( "mat_force_ps_patch", "0" );
-static ConVar mat_disable_ps_patch( "mat_disable_ps_patch", "0", FCVAR_ALLOWED_IN_COMPETITIVE );
+static ConVar mat_disable_ps_patch( "mat_disable_ps_patch", "0" );
 
 //-----------------------------------------------------------------------------
 // The lovely low-level dx call to create a pixel shader
@@ -896,7 +896,11 @@ void CShaderManager::Init()
 {
 	// incompatible with the 360, violates loading system
 	// only used by PC to help tools reduce d3d footprint
+#ifdef OSX
+	m_bCreateShadersOnDemand = !CommandLine()->CheckParm( "-noshadersondemand" );
+#else
 	m_bCreateShadersOnDemand = IsPC() && ( ShaderUtil()->InEditorMode() || CommandLine()->CheckParm( "-shadersondemand" ) );
+#endif
 
 #ifdef DYNAMIC_SHADER_COMPILE
 	if( !IsX360() )
@@ -2317,7 +2321,7 @@ bool CShaderManager::CreateDynamicCombos_Ver5( void *pContext, uint8 *pComboBuff
 			{
 				nBlockSize &= 0x3fffffff;
 
-				size_t nOutsize = CLZMA::Uncompress(
+				CLZMA lzma; size_t nOutsize = lzma.Uncompress(
 					reinterpret_cast<uint8 *>( pCompressedShaders ),
 					pUnpackBuffer );
 				pCompressedShaders += nBlockSize;
@@ -2580,13 +2584,6 @@ bool CShaderManager::LoadAndCreateShaders( ShaderLookup_t &lookup, bool bVertexS
 		}
 
 		lookup.m_Flags = pHeader->m_nFlags;
-
-		// The number of dynamic combos baked into the shipped .vcs must equal the product of
-		// the DYNAMIC ranges in our fxctmp9 headers, otherwise every combo index is off and
-		// the wrong variant (or none: "Couldn't load combo") gets picked. Log it once per
-		// file so a mismatch can be found by comparing against the headers.
-		Msg( "[vcs] %s: version %d, dynamic combos %d, total %d\n", filename,
-			pHeader->m_nVersion, pHeader->m_nDynamicCombos, pHeader->m_nTotalCombos );
 
 		pFileCache->m_Name = lookup.m_Name;
 		pFileCache->m_Filename = m_ShaderSymbolTable.AddString( filename );
@@ -2986,6 +2983,12 @@ bool	CShaderManager::LoadShaderCache( char *cacheName )
 #ifdef DX_TO_GL_ABSTRACTION
 	KeyValues *pProgramCache = new KeyValues( "" );
 	bool found = pProgramCache->LoadFromFile( g_pFullFileSystem, cacheName, "MOD" );
+#ifdef OSX
+	if ( !found )
+	{
+		found = pProgramCache->LoadFromFile( g_pFullFileSystem, cacheName, "GAME" );
+	}
+#endif
 
 	if ( !found ) 
 	{
@@ -3083,10 +3086,43 @@ bool	CShaderManager::LoadShaderCache( char *cacheName )
 			if (m_VertexShaderDict[vertexShader].m_ShaderStaticCombos.m_pHardwareShaders && m_PixelShaderDict[pixelShader].m_ShaderStaticCombos.m_pHardwareShaders)
 			{
 				// and sanity check the indices..
-				if ( (nVertexShaderDynamicIndex>=0) && (nPixelShaderDynamicIndex>=0) )
+				if ( (nVertexShaderDynamicIndex>=0) && (nPixelShaderDynamicIndex>=0)
+#ifdef OSX
+					&& (nVertexShaderDynamicIndex < m_VertexShaderDict[vertexShader].m_ShaderStaticCombos.m_nCount)
+					&& (nPixelShaderDynamicIndex < m_PixelShaderDict[pixelShader].m_ShaderStaticCombos.m_nCount)
+#endif
+					)
 				{
 					HardwareShader_t hardwareVertexShader = m_VertexShaderDict[vertexShader].m_ShaderStaticCombos.m_pHardwareShaders[nVertexShaderDynamicIndex];
 					HardwareShader_t hardwarePixelShader = m_PixelShaderDict[pixelShader].m_ShaderStaticCombos.m_pHardwareShaders[nPixelShaderDynamicIndex];
+
+#ifdef OSX
+					if ( m_bCreateShadersOnDemand )
+					{
+						if ( hardwareVertexShader == INVALID_HARDWARE_SHADER && m_VertexShaderDict[vertexShader].m_ShaderStaticCombos.m_pCreationData )
+						{
+							ShaderStaticCombos_t::ShaderCreationData_t *pCreationData = &m_VertexShaderDict[vertexShader].m_ShaderStaticCombos.m_pCreationData[nVertexShaderDynamicIndex];
+							if ( pCreationData->ByteCode.Count() > 0 )
+							{
+								char szDebugLabel[1024];
+								V_snprintf( szDebugLabel, sizeof( szDebugLabel ), "vs-file %s vs-index %d vs-combo %d", pVertexShaderName, nVertexShaderStaticIndex, nVertexShaderDynamicIndex );
+								hardwareVertexShader = CreateD3DVertexShader( (DWORD *)pCreationData->ByteCode.Base(), pCreationData->ByteCode.Count(), pVertexShaderName, szDebugLabel );
+								m_VertexShaderDict[vertexShader].m_ShaderStaticCombos.m_pHardwareShaders[nVertexShaderDynamicIndex] = hardwareVertexShader;
+							}
+						}
+						if ( hardwarePixelShader == INVALID_HARDWARE_SHADER && m_PixelShaderDict[pixelShader].m_ShaderStaticCombos.m_pCreationData )
+						{
+							ShaderStaticCombos_t::ShaderCreationData_t *pCreationData = &m_PixelShaderDict[pixelShader].m_ShaderStaticCombos.m_pCreationData[nPixelShaderDynamicIndex];
+							if ( pCreationData->ByteCode.Count() > 0 )
+							{
+								char szDebugLabel[1024];
+								V_snprintf( szDebugLabel, sizeof( szDebugLabel ), "ps-file %s ps-index %d ps-combo %d", pPixelShaderName, nPixelShaderStaticIndex, nPixelShaderDynamicIndex );
+								hardwarePixelShader = CreateD3DPixelShader( (DWORD *)pCreationData->ByteCode.Base(), pCreationData->iCentroidMask, pCreationData->ByteCode.Count(), pPixelShaderName, szDebugLabel );
+								m_PixelShaderDict[pixelShader].m_ShaderStaticCombos.m_pHardwareShaders[nPixelShaderDynamicIndex] = hardwarePixelShader;
+							}
+						}
+					}
+#endif
 
 					if ( ( hardwareVertexShader != INVALID_HARDWARE_SHADER ) && ( hardwarePixelShader != INVALID_HARDWARE_SHADER ) )
 					{
@@ -3096,6 +3132,9 @@ bool	CShaderManager::LoadShaderCache( char *cacheName )
 						}
 						else
 						{
+#ifdef OSX
+							Dx9Device()->ValidateShaderPair( (IDirect3DVertexShader9 *)hardwareVertexShader, (IDirect3DPixelShader9 *)hardwarePixelShader );
+#endif
 							nTotalLinkedShaders++;
 						}
 					}
@@ -3318,6 +3357,12 @@ void CShaderManager::SetVertexShader( VertexShader_t shader )
 	}
 
 	ShaderLookup_t &vshLookup = m_VertexShaderDict[shader];
+	if ( vshIndex >= vshLookup.m_ShaderStaticCombos.m_nCount )
+	{
+		SetVertexShaderState( 0 );
+		DevWarning( "***** Invalid vertex shader index (out of range) for %s (%d of %d).\n", m_ShaderSymbolTable.String( vshLookup.m_Name ), vshIndex, vshLookup.m_ShaderStaticCombos.m_nCount );
+		return;
+	}
 //	Warning( "vsh: %s static: %d dynamic: %d\n", m_ShaderSymbolTable.String( vshLookup.m_Name ),
 //		vshLookup.m_nStaticIndex, m_nVertexShaderIndex );
 
@@ -3366,7 +3411,14 @@ void CShaderManager::SetVertexShader( VertexShader_t shader )
 		ShaderStaticCombos_t::ShaderCreationData_t *pCreationData = &vshLookup.m_ShaderStaticCombos.m_pCreationData[vshIndex];
 #endif
 
+#ifdef OSX
+		const char *pShaderName = m_ShaderSymbolTable.String( vshLookup.m_Name );
+		char szDebugLabel[1024];
+		V_snprintf( szDebugLabel, sizeof( szDebugLabel ), "vs-file %s vs-index %d vs-combo %d", pShaderName, vshLookup.m_nStaticIndex, vshIndex );
+		dxshader = CreateD3DVertexShader( ( DWORD * )pCreationData->ByteCode.Base(), pCreationData->ByteCode.Count(), pShaderName, szDebugLabel );
+#else
 		dxshader = CreateD3DVertexShader( ( DWORD * )pCreationData->ByteCode.Base(), pCreationData->ByteCode.Count(), m_ShaderSymbolTable.String( vshLookup.m_Name ) );
+#endif
 
 #ifdef DYNAMIC_SHADER_COMPILE 
 		// copy the compiled shader handle back to wherever it's supposed to be stored
@@ -3421,6 +3473,12 @@ void CShaderManager::SetPixelShader( PixelShader_t shader )
 	int pshIndex = m_nPixelShaderIndex;
 	Assert( pshIndex >= 0 );
 	ShaderLookup_t &pshLookup = m_PixelShaderDict[shader];
+	if ( pshIndex >= pshLookup.m_ShaderStaticCombos.m_nCount )
+	{
+		SetPixelShaderState( 0 );
+		DevWarning( "***** Invalid pixel shader index (out of range) for %s (%d of %d).\n", m_ShaderSymbolTable.String( pshLookup.m_Name ), pshIndex, pshLookup.m_ShaderStaticCombos.m_nCount );
+		return;
+	}
 //	Warning( "psh: %s static: %d dynamic: %d\n", m_ShaderSymbolTable.String( pshLookup.m_Name ),
 //		pshLookup.m_nStaticIndex, m_nPixelShaderIndex );
 
@@ -3469,7 +3527,13 @@ void CShaderManager::SetPixelShader( PixelShader_t shader )
 #endif
 
 		const char *pShaderName = m_ShaderSymbolTable.String( pshLookup.m_Name );
+#ifdef OSX
+		char szDebugLabel[1024];
+		V_snprintf( szDebugLabel, sizeof( szDebugLabel ), "ps-file %s ps-index %d ps-combo %d", pShaderName, pshLookup.m_nStaticIndex, pshIndex );
+		dxshader = CreateD3DPixelShader( ( DWORD * )pCreationData->ByteCode.Base(), pCreationData->iCentroidMask, pCreationData->ByteCode.Count(), pShaderName, szDebugLabel );
+#else
 		dxshader = CreateD3DPixelShader( ( DWORD * )pCreationData->ByteCode.Base(), pCreationData->iCentroidMask, pCreationData->ByteCode.Count(), pShaderName );
+#endif
 
 #ifdef DYNAMIC_SHADER_COMPILE 
 		// copy the compiled shader handle back to wherever it's supposed to be stored

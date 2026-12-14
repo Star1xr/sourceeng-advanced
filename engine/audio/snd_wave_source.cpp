@@ -184,8 +184,8 @@ void CAudioSourceWave::GetCacheData( CAudioSourceCachedInfo *info )
 	int datalen = 0;
 	// NOTE GetStartupData has side-effects (...) hence the unconditional call
 	if ( GetStartupData( tempbuf, sizeof( tempbuf ), datalen ) &&
-	     info->s_bIsPrecacheSound &&
-	     datalen > 0 )
+	     datalen > 0 &&
+	     info->s_bIsPrecacheSound )
 	{
 		byte *data = new byte[ datalen ];
 		Q_memcpy( data, tempbuf, datalen );
@@ -618,13 +618,13 @@ bool CAudioSourceWave::GetXboxAudioStartupData()
 				m_bNoSentence = false;
 
 				// vdat is precompiled into minimal binary format and possibly compressed
-				if ( CLZMA::IsCompressed( pData ) )
+				if ( CLZMA().IsCompressed( pData ) )
 				{
 					// uncompress binary vdat and restore
 					CUtlBuffer targetBuffer;
-					int originalSize = CLZMA::GetActualSize( pData );
+					int originalSize = CLZMA().GetActualSize( pData );
 					targetBuffer.EnsureCapacity( originalSize );
-					CLZMA::Uncompress( pData, (unsigned char *)targetBuffer.Base() );
+					CLZMA().Uncompress( pData, (unsigned char *)targetBuffer.Base() );
 					targetBuffer.SeekPut( CUtlBuffer::SEEK_HEAD, originalSize );
 					m_pTempSentence->CacheRestoreFromBuffer( targetBuffer );
 				}
@@ -910,7 +910,12 @@ int CAudioSourceWave::ConvertLoopedPosition( int samplePosition )
 //-----------------------------------------------------------------------------
 void CAudioSourceWave::ReferenceRemove( CAudioMixer *pMixer )
 {
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	if ( m_refCount > 0 )
+		m_refCount--;
+#else
 	m_refCount--;
+#endif
 
 	if ( m_refCount == 0 && ( ( IsPC() && IsPlayOnce() ) || ( IsX360() && IsStreaming() ) ) )
 	{
@@ -1037,6 +1042,10 @@ CAudioSourceMemWave::~CAudioSourceMemWave()
 CAudioMixer *CAudioSourceMemWave::CreateMixer( int initialStreamPosition )
 {
 	CAudioMixer *pMixer = CreateWaveMixer( CreateWaveDataMemory(*this), m_format, m_channels, m_bits, initialStreamPosition );
+	if ( pMixer )
+	{
+		ReferenceAdd( pMixer );
+	}
 
 	return pMixer;
 }
@@ -1628,6 +1637,7 @@ CAudioMixer *CAudioSourceStreamWave::CreateMixer( int initialStreamPosition )
 		CAudioMixer *pMixer = CreateWaveMixer( pWaveData, m_format, m_channels, m_bits, initialStreamPosition );
 		if ( pMixer )
 		{
+			ReferenceAdd( pMixer );
 			return pMixer;
 		}
 
@@ -1826,7 +1836,7 @@ CAudioSource *Audio_CreateStreamedWave( CSfxTable *pSfx )
 #if defined( MP3_SUPPORT )
 	if ( Audio_IsMP3( pSfx->GetFileName() ) )
 	{
-		return Audio_CreateMemoryMP3(pSfx); // TOSUCK: Dont work with streamed mp3, idk why
+		return Audio_CreateStreamedMP3( pSfx );
 	}
 #endif
 
@@ -2274,7 +2284,7 @@ void CAudioSourceCachedInfo::Rebuild( char const *filename )
 //   3: The before time
 //   4: Changed MP3 caching to ensure we store proper sample rate, removed hack to not cache vo/
 //   5: Fixed bug that could result in incorrect mp3 datasizes in the sound cache
-#define AUDIOSOURCE_CACHE_VERSION	 5
+#define AUDIOSOURCE_CACHE_VERSION	 3
 class CAudioSourceCache : public IAudioSourceCache
 {
 public:
@@ -2414,7 +2424,7 @@ bool CAudioSourceCache::Init( unsigned int memSize )
 	return true;
 }
 
-CAudioSourceCache::SearchPathCache *CAudioSourceCache::FindCacheForSearchPath( const char *pszSearchPath )
+inline CAudioSourceCache::SearchPathCache *CAudioSourceCache::FindCacheForSearchPath( const char *pszSearchPath )
 {
 	FOR_EACH_VEC( m_vecCaches, idx )
 	{
@@ -2708,19 +2718,7 @@ void CAudioSourceCache::BuildCache( char const *pszSearchPath )
 		return;
 	}
 
-	// FindCacheForSearchPath expects an absolute search path, but if we're working with a VPK we'll have the path to
-	// the file, wherein the proper path to the file is /foo/bar.vpk, but the *search path* should be /foo/bar.vpk/
-	char szAsSearchPath[MAX_PATH] = { 0 };
-	V_strncpy( szAsSearchPath, szAbsPath, sizeof( szAsSearchPath ) );
-	V_AppendSlash( szAsSearchPath, sizeof( szAsSearchPath ) );
-
-	SearchPathCache *pCache = FindCacheForSearchPath( szAsSearchPath );
-	if ( !pCache )
-	{
-		// This cache might not have existed on startup
-		pCache = CreateCacheForSearchPath( szAbsPath );
-		m_vecCaches.AddToTail( pCache );
-	}
+	SearchPathCache *pCache = CreateCacheForSearchPath( szAbsPath );
 
 	g_pFullFileSystem->AddSearchPath( szAbsPath, "game", PATH_ADD_TO_HEAD );
 	int nLenAbsPath = V_strlen( szAbsPath );
@@ -2755,11 +2753,14 @@ void CAudioSourceCache::BuildCache( char const *pszSearchPath )
 
 		CAudioSourceCachedInfo::s_bIsPrecacheSound = true;
 		CAudioSourceCachedInfo::s_CurrentType = CAudioSource::AUDIO_SOURCE_WAV;
-		char szExt[ 10 ] = { 0 };
-		V_ExtractFileExtension( pszFilename, szExt, sizeof( szExt ) );
-		if ( V_stricmp( szExt, "mp3" ) == 0 )
+		if ( V_stristr( pszFilename, ".mp3" ) )
 		{
 			CAudioSourceCachedInfo::s_CurrentType = CAudioSource::AUDIO_SOURCE_MP3;
+			CAudioSourceCachedInfo::s_bIsPrecacheSound = false;
+		}
+		else if ( V_stristr( pszFilename, "/vo/" ) )
+		{
+			CAudioSourceCachedInfo::s_bIsPrecacheSound = false;
 		}
 		CAudioSourceCachedInfo::s_pSfx = S_DummySfx( pszName );
 
@@ -2780,6 +2781,8 @@ void CAudioSourceCache::BuildCache( char const *pszSearchPath )
 	{
 		Msg( "No changes detected; not saving %s\n", pCache->GetRepositoryFileName() );
 	}
+
+	delete pCache;
 }
 
 void CheckCacheBuild()

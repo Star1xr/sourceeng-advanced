@@ -271,13 +271,10 @@ void VGui_PreRender()
 	if ( IsPC() )
 	{
 		loadingdisc->SetLoadingVisible( engine->IsDrawingLoadingImage() && !engine->IsPlayingDemo() );
-		
-		bool bShowPausedImage = !enginevgui->IsGameUIVisible() && cl_showpausedimage.GetBool() && engine->IsPaused() && !engine->IsTakingScreenshot() && !engine->IsPlayingDemo();
 #if !defined( TF_CLIENT_DLL )
-		loadingdisc->SetPausedVisible( bShowPausedImage  );
+		loadingdisc->SetPausedVisible( !enginevgui->IsGameUIVisible() && cl_showpausedimage.GetBool() && engine->IsPaused() && !engine->IsTakingScreenshot() && !engine->IsPlayingDemo() );
 #else
-		bShowPausedImage &= ( TFGameRules() && !TFGameRules()->IsInTraining() );
-		loadingdisc->SetPausedVisible( bShowPausedImage );
+		loadingdisc->SetPausedVisible( !enginevgui->IsGameUIVisible() && cl_showpausedimage.GetBool() && engine->IsPaused() && !engine->IsTakingScreenshot() && !engine->IsPlayingDemo() && ( TFGameRules() && !TFGameRules()->IsInTraining() ) );
 #endif
 	}
 }
@@ -302,7 +299,7 @@ CON_COMMAND( cl_panelanimation, "Shows panel animation variables: <panelname | b
 	}
 }
 
-void GetHudSize( int& w, int &h )
+void GetRealScreenSize( int& w, int &h )
 {
 	vgui::surface()->GetScreenSize( w, h );
 
@@ -311,4 +308,27 @@ void GetHudSize( int& w, int &h )
 	{
 		vgui::ipanel()->GetSize( hudParent, w, h );
 	}
+}
+
+void GetRatioedHudSize( int &x, int &y, int &w, int &h )
+{
+	if ( g_pClientMode )
+	{
+		vgui::Panel *pViewport = g_pClientMode->GetViewport();
+		if ( pViewport )
+		{
+			pViewport->GetBounds( x, y, w, h );
+			return;
+		}
+	}
+
+	x = 0;
+	y = 0;
+	GetRealScreenSize( w, h );
+}
+
+void GetHudSize( int& w, int &h )
+{
+	int x, y;
+	GetRatioedHudSize( x, y, w, h );
 }

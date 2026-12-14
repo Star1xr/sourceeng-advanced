@@ -18,7 +18,7 @@
 class CMaterial_QueueFriendly : public IMaterialInternal //wraps a CMaterial with queue friendly functions for game/engine code. materialsystem/shaderapi code should use CMaterial directly.
 {
 public:
-	CMaterial_QueueFriendly() : m_pRealTimeVersion(NULL) {}
+	CMaterial_QueueFriendly() {}
 
 	virtual const char *	GetName() const;
 	virtual const char *	GetTextureGroupName() const;
@@ -143,7 +143,6 @@ public:
 	void SetRealTimeVersion( IMaterialInternal *pRealTimeVersion )
 	{
 		m_pRealTimeVersion = pRealTimeVersion;
-		m_nReferenceCount = m_pRealTimeVersion->GetReferenceCount();
 	}
 	void UpdateToRealTime( void ); //update cached off variables using the real time version as a base.
 
@@ -155,7 +154,6 @@ private:
 	//some calls need to know what state the material would be in right now if the queue had completed.
 	float m_fAlphaModulationOnQueueCompletion;
 	Vector m_vColorModulationOnQueueCompletion;
-	int m_nReferenceCount; // Only ever accessed from the main thread.
 };
 
 

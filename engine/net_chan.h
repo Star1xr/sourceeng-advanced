@@ -244,7 +244,6 @@ private:
 
 	INetMessage *FindMessage(int type);
 
-	static bool HandleUpload( dataFragments_t *data, INetChannelHandler *MessageHandler );
 
 #ifdef STAGING_ONLY
 public:
@@ -254,7 +253,6 @@ public:
 public:
 
 	bool		m_bProcessingMessages;
-	bool		m_bClearedDuringProcessing;
 	bool		m_bShouldDelete;
 
 	// last send outgoing sequence number

@@ -108,6 +108,8 @@ extern int idsp_speaker;
 extern int idsp_spatial;
 
 extern float g_DuckScale;
+extern float g_DuckScaleCommentary;
+extern float g_DuckScaleVoice;
 
 // Legacy DSP Routines
 

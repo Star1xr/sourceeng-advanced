@@ -100,13 +100,7 @@ public:
 	ShaderRenderState_t *GetRenderState()								{ return m_pMaterialPage->GetRenderState(); }
 	int					GetNumAnimationFrames()							{ return m_pMaterialPage->GetNumAnimationFrames(); }
 
-	void				GetLowResColorSample( float s, float t, float *color ) const
-	{
-		if ( m_pMaterialPage ) 
-			m_pMaterialPage->GetLowResColorSample( s, t, color );
-		else
-			color[ 0 ] = color[ 1 ] = color[ 2 ] = 0.0f;
-	}
+	void				GetLowResColorSample( float s, float t, float *color ) const { m_pMaterialPage->GetLowResColorSample( s, t, color ); }
 
 	bool				UsesEnvCubemap( void )							{ return m_pMaterialPage->UsesEnvCubemap(); }
 	bool				NeedsSoftwareSkinning( void )					{ return m_pMaterialPage->NeedsSoftwareSkinning(); }
@@ -396,7 +390,7 @@ CMaterialSubRect::~CMaterialSubRect()
 		m_pVMTKeyValues = NULL;
 	}
 
-	// m_aMaterialVars is freed, purged, and lit on fire in Uncache() above.
+	m_aMaterialVars.Purge();
 
 #ifdef _DEBUG
 	if ( m_pDebugName )
@@ -635,6 +629,8 @@ precacheVarsDone:
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
+#undef Q_stricmp
+#define Q_stricmp strcmp
 void CMaterialSubRect::ParseMaterialVars( KeyValues &keyValues )
 {
 	KeyValues *pKeyValues = &keyValues;
@@ -659,11 +655,11 @@ void CMaterialSubRect::ParseMaterialVars( KeyValues &keyValues )
 			{
 				sscanf( pVar->GetString(), "%f %f", &m_vecOffset.x, &m_vecOffset.y );
 			}
-			else if ( !Q_stricmp( pVar->GetName(), "$Size" ) )
+			if ( !Q_stricmp( pVar->GetName(), "$Size" ) )
 			{
 				sscanf( pVar->GetString(), "%f %f", &m_vecSize.x, &m_vecSize.y );
 			}
-			else if ( !Q_stricmp( pVar->GetName(), "$Material" ) )
+			if ( !Q_stricmp( pVar->GetName(), "$Material" ) )
 			{
 				m_pMaterialPage = static_cast<IMaterialInternal*>( MaterialSystem()->FindMaterial( pVar->GetString(), TEXTURE_GROUP_DECAL ) );
 				m_pMaterialPage = m_pMaterialPage->GetRealTimeVersion(); //always work with the realtime material internally
@@ -686,6 +682,8 @@ void CMaterialSubRect::ParseMaterialVars( KeyValues &keyValues )
 		}
 	}
 }
+#undef Q_stricmp
+#define Q_stricmp V_stricmp
 
 //-----------------------------------------------------------------------------
 // Purpose:
@@ -808,8 +806,6 @@ void CMaterialSubRect::SetEnumerationID( int id )
 //-----------------------------------------------------------------------------
 void CMaterialSubRect::Uncache( bool bPreserveVars )
 {
-	MaterialLock_t hMaterialLock = MaterialSystem()->Lock();
-
 	// Don't bother if we're not cached
 	if ( IsPrecached() )
 	{
@@ -820,17 +816,9 @@ void CMaterialSubRect::Uncache( bool bPreserveVars )
 	{
 		if ( IsPrecachedVars() )
 		{
-			for ( int i = 0; i < m_aMaterialVars.Count(); ++i )
-			{
-				IMaterialVar::Destroy( m_aMaterialVars[i] );
-			}
-			m_aMaterialVars.Purge();
-
 			m_fLocal &= ~MATERIALSUBRECT_VARS_IS_PRECACHED;
 		}
 	}
-
-	MaterialSystem()->Unlock( hMaterialLock );
 }
 
 //-----------------------------------------------------------------------------

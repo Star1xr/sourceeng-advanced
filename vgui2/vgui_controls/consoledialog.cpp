@@ -309,7 +309,7 @@ CConsolePanel::CConsolePanel( vgui::Panel *pParent, const char *pName, bool bSta
 	m_pHistory->SetVerticalScrollbar( !m_bStatusVersion );
 	if ( m_bStatusVersion )
 	{
-		m_pHistory->SetDrawOffsets( 3, 3 );
+		m_pHistory->SetDrawOffsets( QuickPropScale( 3 ), QuickPropScale( 3 ) );
 	}
 	m_pHistory->GotoTextEnd();
 	
@@ -652,9 +652,6 @@ void CConsolePanel::OnTextChanged(Panel *panel)
 	// see if they've hit the tilde key (which opens & closes the console)
 	int len = Q_strlen(m_szPartialText);
 
-	if( !len )
-		return;
-
 	bool hitTilde = ( m_szPartialText[len - 1] == '~' || m_szPartialText[len - 1] == '`' ) ? true : false;
 
 	bool altKeyDown = ( vgui::input()->IsKeyDown( KEY_LALT ) || vgui::input()->IsKeyDown( KEY_RALT ) ) ? true : false;
@@ -844,24 +841,12 @@ void CConsolePanel::PerformLayout()
 
 	if ( !m_bStatusVersion )
 	{
-		float scale = 1;
-		if (IsProportional())
-		{
-			int screenW, screenH;
-			surface()->GetScreenSize(screenW, screenH);
-
-			int proW, proH;
-			surface()->GetProportionalBase(proW, proH);
-
-			scale = ((float)(screenH) / (float)(proH));
-		}
-
-		const int inset = 8 * scale;
-		const int entryHeight = 24 * scale;
-		const int topHeight = 4 * scale;
-		const int entryInset = 4 * scale;
-		const int submitWide = 64 * scale;
-		const int submitInset = 7 * scale; // x inset to pull the submit button away from the frame grab
+		const int inset = QuickPropScale( 8 );
+		const int entryHeight = QuickPropScale( 24 );
+		const int topHeight = QuickPropScale( 4 );
+		const int entryInset = QuickPropScale( 4 );
+		const int submitWide = QuickPropScale( 64 );
+		const int submitInset = QuickPropScale( 7 ); // x inset to pull the submit button away from the frame grab
 
 		m_pHistory->SetPos(inset, inset + topHeight); 
 		m_pHistory->SetSize(wide - (inset * 2), tall - (entryInset * 2 + inset * 2 + topHeight + entryHeight));
@@ -876,7 +861,7 @@ void CConsolePanel::PerformLayout()
 	}
 	else
 	{
-		const int inset = 2;
+		const int inset = QuickPropScale( 2 );
 
 		int entryWidth = wide / 2;
 		if ( wide > 400 )
@@ -943,7 +928,6 @@ void CConsolePanel::ApplySchemeSettings(IScheme *pScheme)
 	m_DPrintColor = GetSchemeColor("Console.DevTextColor", pScheme);
 	m_pHistory->SetFont( pScheme->GetFont( "ConsoleText", IsProportional() ) );
 	m_pCompletionList->SetFont( pScheme->GetFont( "DefaultSmall", IsProportional() ) );
-	m_pEntry->SetFont( pScheme->GetFont( "DefaultSmall", IsProportional() ) );
 	InvalidateLayout();
 }
 
@@ -1261,7 +1245,7 @@ void CConsoleDialog::DumpConsoleTextToFile()
 
 void CConsoleDialog::OnKeyCodePressed( vgui::KeyCode code )
 {
-	if ( code == KEY_XBUTTON_B )
+	if ( GetBaseButtonCode( code ) == KEY_XBUTTON_B || GetBaseButtonCode( code ) == STEAMCONTROLLER_B )
 	{
 		Hide();
 	}

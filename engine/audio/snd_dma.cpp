@@ -20,7 +20,7 @@
 #include "vstdlib/jobthread.h"
 #include "vaudio/ivaudio.h"
 #include "client.h"
-#include "cl_main.h"
+#include "../cl_main.h"
 #include "utldict.h"
 #include "mempool.h"
 #include "enginetrace.h"			// for traceline
@@ -58,6 +58,8 @@ extern IVideoServices *g_pVideo;
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+// retail predates the bounded copies
+#define V_strcpy_safe( dest, src )	Q_strcpy( dest, src )
 
 ///////////////////////////////////
 // DEBUGGING
@@ -425,6 +427,8 @@ bool CSfxTable::IsPrecachedSound()
 }
 
 float		g_DuckScale = 1.0f;
+float		g_DuckScaleCommentary = 1.0f;
+float		g_DuckScaleVoice = 1.0f;
 
 // Structure used for fading in and out client sound volume.
 typedef struct
@@ -519,6 +523,10 @@ public:
 						Msg( "CResourcePreloadSound: Purging: %s\n", pSfx->GetFileName() );
 					}
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+					if ( !pSfx->pSource->CanDelete() )
+						continue;
+#endif
 					pSfx->pSource->CacheUnload();
 					delete pSfx->pSource;
 					pSfx->pSource = NULL;
@@ -561,6 +569,10 @@ public:
 					Msg( "CResourcePreloadSound: Purging: %s\n", pSfx->GetFileName() );
 				}
 				
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+				if ( !pSfx->pSource->CanDelete() )
+					continue;
+#endif
 				pSfx->pSource->CacheUnload();
 				delete pSfx->pSource;
 				pSfx->pSource = NULL;
@@ -668,7 +680,11 @@ void VAudioInit()
 			g_pFileSystem->GetLocalCopy( "mss32.dll" );
 		}
 
+#if !defined( PLATFORM_64BITS )
+		g_pVAudioModule = FileSystem_LoadModule( "vaudio_miles" );
+#else
 		g_pVAudioModule = FileSystem_LoadModule( "vaudio_minimp3" );
+#endif
 		if ( g_pVAudioModule )
 		{
 			CreateInterfaceFn vaudioFactory = Sys_GetFactory( g_pVAudioModule );
@@ -749,6 +765,7 @@ void S_Init( void )
 // =======================================================================
 // Shutdown sound engine
 // =======================================================================
+void S_ClearSoundPool();
 void S_Shutdown(void)
 {
 #if !defined( _X360 )
@@ -765,21 +782,11 @@ void S_Shutdown(void)
 
 	SNDDMA_Shutdown();
 
-	for ( int i = s_Sounds.FirstInorder(); i != s_Sounds.InvalidIndex(); i = s_Sounds.NextInorder( i ) )
-	{
-		if ( s_Sounds[i].pSfx )
-		{
-			delete s_Sounds[i].pSfx->pSource;
-			s_Sounds[i].pSfx->pSource = NULL;
-		}
-	}
-	s_Sounds.RemoveAll();
-	s_SoundPool.Clear();
+	S_ClearSoundPool();
 
 	// release DSP resources
 	FreeDsps( true );
 
-	MXR_ReleaseMemory();
 
 	// release sentences resources
 	TRACESHUTDOWN( VOX_Shutdown() );
@@ -896,10 +903,11 @@ CSfxTable *S_FindName( const char *szName, int *pfInCache )
 // If not, allocate cache space for wave data, load wave file into temporary heap
 // space, and dump/convert file data into cache.
 //-----------------------------------------------------------------------------
+void _bm_dead_snd_dma_0() {}
+
 double g_flAccumulatedSoundLoadTime = 0.0f;
 CAudioSource *S_LoadSound( CSfxTable *pSfx, channel_t *ch )
 {
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
 	VPROF("S_LoadSound");
 	if ( !pSfx->pSource )
@@ -1055,7 +1063,6 @@ CAudioSource *S_LoadSound( CSfxTable *pSfx, channel_t *ch )
 //-----------------------------------------------------------------------------
 CSfxTable *S_PrecacheSound( const char *name )
 {
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
 	if ( !g_AudioDevice )
 		return NULL;
@@ -2328,7 +2335,7 @@ float SND_GetGainObscured( channel_t *ch, bool fplayersound, bool flooping, bool
 		for (count = 0, i = 0; i < 4; i++)
 		{
 			// UNDONE: some endpoints are in walls - in this case, trace from the wall hit location
-
+			Ray_t ray;
 			ray.Init( MainViewOrigin(), endpoints[i] );
 			g_pEngineTraceClient->TraceRay( ray, MASK_BLOCK_AUDIO, &filter, &tr );
 			
@@ -5908,6 +5915,50 @@ void S_GetActiveSounds( CUtlVector< SndInfo_t >& sndlist )
 	}
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: Free every sound source and empty the sfx dictionary and pool
+//-----------------------------------------------------------------------------
+void S_ClearSoundPool()
+{
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	// Always free active channels before deleting CAudioSources, even if the
+	// audio device is currently paused/blocked (e.g. unfocused window) and
+	// S_StopAllSounds() returned early.
+	if ( g_ActiveChannels.GetActiveCount() > 0 )
+	{
+		CChannelList list;
+		g_ActiveChannels.GetActiveChannels( list );
+		for ( int i = 0; i < list.Count(); i++ )
+		{
+			S_FreeChannel( list.GetChannel( i ) );
+		}
+		Q_memset( channels, 0, MAX_CHANNELS * sizeof( channel_t ) );
+		total_channels = MAX_DYNAMIC_CHANNELS;
+	}
+#endif
+	for ( int i = s_Sounds.FirstInorder(); i != s_Sounds.InvalidIndex(); i = s_Sounds.NextInorder( i ) )
+	{
+		if ( s_Sounds[i].pSfx )
+		{
+			delete s_Sounds[i].pSfx->pSource;
+			s_Sounds[i].pSfx->pSource = NULL;
+		}
+	}
+	s_Sounds.RemoveAll();
+	s_SoundPool.Clear();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Drop all cached sound data so newly mounted content is picked up
+//-----------------------------------------------------------------------------
+void S_ReloadAudioCaches()
+{
+	S_ClearSoundPool();
+	wavedatacache->Flush();
+	audiosourcecache->Shutdown();
+	audiosourcecache->Init( host_parms.memsize >> 2 );
+}
+
 void S_StopAllSounds( bool bClear )
 {
 	THREAD_LOCK_SOUND();
@@ -5916,8 +5967,14 @@ void S_StopAllSounds( bool bClear )
 	if ( !g_AudioDevice )
 		return;
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	bool bDeviceActive = g_AudioDevice->IsActive();
+	if ( !bDeviceActive && g_ActiveChannels.GetActiveCount() == 0 )
+		return;
+#else
 	if ( !g_AudioDevice->IsActive() )
 		return;
+#endif
 
 	total_channels = MAX_DYNAMIC_CHANNELS;	// no statics
 
@@ -5935,6 +5992,20 @@ void S_StopAllSounds( bool bClear )
 
 	Q_memset( channels, 0, MAX_CHANNELS * sizeof(channel_t) );
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	if ( bClear && bDeviceActive )
+	{
+		S_ClearBuffer();
+	}
+
+	// Clear any remaining soundfade
+	memset( &soundfade, 0, sizeof( soundfade ) );
+
+	if ( bDeviceActive )
+	{
+		g_AudioDevice->StopAllSounds();
+	}
+#else
 	if ( bClear )
 	{
 		S_ClearBuffer();
@@ -5944,6 +6015,7 @@ void S_StopAllSounds( bool bClear )
 	memset( &soundfade, 0, sizeof( soundfade ) );
 
 	g_AudioDevice->StopAllSounds();
+#endif
 	Assert( g_ActiveChannels.GetActiveCount() == 0 );
 }
 
@@ -6040,6 +6112,8 @@ void S_UpdateSoundFade(void)
 // other mixer ducking, and ducks all other sounds except dialog.
 
 ConVar snd_ducktovolume( "snd_ducktovolume", "0.55", FCVAR_ARCHIVE );
+ConVar snd_ducktovolume_commentary( "snd_ducktovolume_commentary", "0.10", FCVAR_ARCHIVE );
+ConVar snd_ducktovolume_commentary_othervoice( "snd_ducktovolume_commentary_othervoice", "0", FCVAR_ARCHIVE );
 ConVar snd_duckerattacktime( "snd_duckerattacktime", "0.5", FCVAR_ARCHIVE );
 ConVar snd_duckerreleasetime( "snd_duckerreleasetime", "2.5", FCVAR_ARCHIVE );
 ConVar snd_duckerthreshold("snd_duckerthreshold", "0.15", FCVAR_ARCHIVE );
@@ -6064,6 +6138,33 @@ static void S_UpdateVoiceDuck( int voiceChannelCount, int voiceChannelMaxVolume,
 	}
 	float rate = ( duckTarget < g_DuckScale ) ? snd_duckerattacktime.GetFloat() : snd_duckerreleasetime.GetFloat();
 	g_DuckScale = Approach( duckTarget, g_DuckScale, frametime * ((1-volume_when_ducked) / rate) );
+}
+
+// Commentary ducker - while a commentary node speaks, duck all other sounds and other voices.
+static void S_UpdateCommentaryDuck( int commentaryChannelCount, int commentaryChannelMaxVolume, float frametime )
+{
+	float volume_when_ducked = snd_ducktovolume_commentary.GetFloat();
+	float voice_volume_when_ducked = snd_ducktovolume_commentary_othervoice.GetFloat();
+	float flThreshold = snd_duckerthreshold.GetFloat();
+
+	float duckTarget = 1.0;
+	float voiceDuckTarget = 1.0;
+	if ( commentaryChannelCount > 0 )
+	{
+		int volume_threshold = (int)(flThreshold * 255.0);
+		commentaryChannelMaxVolume = clamp(commentaryChannelMaxVolume, 0, 255);
+
+		if ( commentaryChannelMaxVolume > volume_threshold )
+		{
+			duckTarget = volume_when_ducked;
+			voiceDuckTarget = voice_volume_when_ducked;
+		}
+	}
+	float rate = ( duckTarget < g_DuckScaleCommentary ) ? snd_duckerattacktime.GetFloat() : snd_duckerreleasetime.GetFloat();
+	g_DuckScaleCommentary = Approach( duckTarget, g_DuckScaleCommentary, frametime * ((1-volume_when_ducked) / rate) );
+
+	rate = ( voiceDuckTarget < g_DuckScaleVoice ) ? snd_duckerattacktime.GetFloat() : snd_duckerreleasetime.GetFloat();
+	g_DuckScaleVoice = Approach( voiceDuckTarget, g_DuckScaleVoice, frametime * ((1-voice_volume_when_ducked) / rate) );
 }
 
 // set 2d forward vector, given 3d right vector.
@@ -6148,9 +6249,12 @@ void S_Update( const AudioState_t *pAudioState )
 	g_AudioDevice->UpdateListener( listener_origin, listener_forward, listener_right, listener_up );
  
 	combine = NULL;
+	int i;
 
 	int voiceChannelCount = 0;
 	int voiceChannelMaxVolume = 0;
+	int commentaryChannelCount = 0;
+	int commentaryChannelMaxVolume = 0;
 
 	// reset traceline counter for this frame
 	g_snd_trace_count = 0;
@@ -6166,10 +6270,20 @@ void S_Update( const AudioState_t *pAudioState )
 	CChannelList list;
 	g_ActiveChannels.GetActiveChannels( list );
 
+	for ( i = 0; i < list.Count(); i++ )
+	{
+		ch = list.GetChannel(i);
+		if ( ch->sfx->pSource && ch->sfx->pSource->IsCommentarySource() )
+		{
+			commentaryChannelCount++;
+			commentaryChannelMaxVolume = max( commentaryChannelMaxVolume, ChannelGetMaxVol( ch ) );
+		}
+	}
+
 	if (snd_spatialize_roundrobin.GetInt() == 0)
 	{
 		// spatialize each channel each time
-		for ( int i = 0; i < list.Count(); i++ )
+		for ( i = 0; i < list.Count(); i++ )
 		{
 			ch = list.GetChannel(i);
 			Assert(ch->sfx);
@@ -6189,7 +6303,7 @@ void S_Update( const AudioState_t *pAudioState )
 		unsigned int robinmask = (1 << snd_spatialize_roundrobin.GetInt()) - 1;
 
 		// now do static channels
-		for ( int i = 0 ; i < list.Count() ; ++i )
+		for ( i = 0 ; i < list.Count() ; ++i )
 		{
 			ch = list.GetChannel(i);
 			Assert(ch->sfx);
@@ -6218,6 +6332,7 @@ void S_Update( const AudioState_t *pAudioState )
 	// set new target for voice ducking
 	float frametime = g_pSoundServices->GetHostFrametime();
 	S_UpdateVoiceDuck( voiceChannelCount, voiceChannelMaxVolume, frametime );
+	S_UpdateCommentaryDuck( commentaryChannelCount, commentaryChannelMaxVolume, frametime );
 
 	// update x360 music volume
 	g_DashboardMusicMixValue = Approach( g_DashboardMusicMixTarget, g_DashboardMusicMixValue, g_DashboardMusicFadeRate * frametime );

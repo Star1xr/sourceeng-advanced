@@ -60,7 +60,6 @@ ConVar r_staticpropinfo( "r_staticpropinfo", "0" );
 ConVar  r_drawmodeldecals( "r_drawmodeldecals", "1" );
 extern ConVar mat_fullbright;
 static bool g_MakingDevShots = false;
-extern int s_MapVersion;
 //-----------------------------------------------------------------------------
 // Index into the fade list
 //-----------------------------------------------------------------------------
@@ -1295,25 +1294,6 @@ void CStaticPropMgr::UnserializeLeafList( CUtlBuffer& buf )
 	}
 }
 
-template <typename SerializedLumpType>
-void UnserializeLump( StaticPropLump_t* _output, CUtlBuffer& buf )
-{
-	Assert(_output != NULL);
-	
-	SerializedLumpType srcLump;
-	buf.Get( &srcLump, sizeof(SerializedLumpType) );
-
-	(*_output) = srcLump;
-}
-
-// Specialization for current version.
-template <>
-void UnserializeLump<StaticPropLump_t>(StaticPropLump_t* _output, CUtlBuffer& buf)
-{
-	Assert(_output != NULL);
-
-	buf.Get(_output, sizeof(StaticPropLump_t));
-}
 
 void CStaticPropMgr::UnserializeModels( CUtlBuffer& buf )
 {
@@ -1335,22 +1315,20 @@ void CStaticPropMgr::UnserializeModels( CUtlBuffer& buf )
 		StaticPropLump_t lump;
 		switch ( nLumpVersion )
 		{
-			case 4: UnserializeLump<StaticPropLumpV4_t>(&lump, buf); break;
-			case 5: UnserializeLump<StaticPropLumpV5_t>(&lump, buf); break;
-			case 6: UnserializeLump<StaticPropLumpV6_t>(&lump, buf); break;
-			case 7: // Falls down to version 10. We promoted TF to version 10 to deal with SFM. 
-			case 10:
-			{
-				if( s_MapVersion == 21 )
-					UnserializeLump<StaticPropLumpV10_21_t>(&lump, buf);
-				else
-					UnserializeLump<StaticPropLumpV10_t>(&lump, buf);
-				break;
-			}
-			case 9: UnserializeLump<StaticPropLumpV9_t>(&lump, buf); break;
-			case 11: UnserializeLump<StaticPropLumpV11_t>(&lump, buf); break;
-			default:
-				Assert("Unexpected version while deserializing lumps.");
+		case 4:
+			buf.Get( &lump, sizeof(StaticPropLumpV4_t) );
+			lump.m_flForcedFadeScale = 1.0f;
+			lump.m_nMinDXLevel = lump.m_nMaxDXLevel = 0;
+			break;
+
+		case 5:
+			buf.Get( &lump, sizeof(StaticPropLumpV5_t) );
+			lump.m_nMinDXLevel = lump.m_nMaxDXLevel = 0;
+			break;
+
+		case 6:
+			buf.Get( &lump, sizeof( StaticPropLump_t ) );
+			break;
 		}
 
 		m_StaticProps[i].Init( i, lump, m_StaticPropDict[lump.m_PropType].m_pModel );

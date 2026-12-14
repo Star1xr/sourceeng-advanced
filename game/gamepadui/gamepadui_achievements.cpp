@@ -1,324 +1,394 @@
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: GamepadUI Achievements Panel & Achievement Row Button.
+//          Decompiled from retail HL2 20th Anniversary gamepadui.so.
+//
+//===========================================================================//
 
-#include "gamepadui_button.h"
-#include "gamepadui_frame.h"
-#include "gamepadui_scroll.h"
+#include "gamepadui_achievements.h"
 #include "gamepadui_interface.h"
-#include "gamepadui_image.h"
+#include "gamepadui_basepanel.h"
 
-#include "ienginevgui.h"
-#include "vgui/ILocalize.h"
-#include "vgui/ISurface.h"
-#include "vgui/IVGui.h"
-#include "fmtstr.h"
-
-#include "vgui_controls/ComboBox.h"
-#include "vgui_controls/ImagePanel.h"
-#include "vgui_controls/ScrollBar.h"
-
-#include "KeyValues.h"
 #include "filesystem.h"
+#include "iachievementmgr.h"
+#include "tier1/convar.h"
+#include "tier1/fmtstr.h"
+#include "vgui/ILocalize.h"
+#include "vgui/IPanel.h"
+#include "vgui/IScheme.h"
+#include "vgui/ISurface.h"
 
+// memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-class GamepadUIAchievement;
+//=============================================================================
+// GamepadUIAchievement
+//=============================================================================
 
-class GamepadUIAchievementsPanel : public GamepadUIFrame
+GamepadUIAchievement::GamepadUIAchievement(
+	vgui::Panel *pParent,
+	vgui::Panel *pActionSignalTarget,
+	const char *pSchemeFile,
+	const char *pCommand,
+	const wchar_t *pText,
+	const wchar_t *pDescription,
+	const char *pIconImage,
+	IAchievement *pAchievement )
+	: BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
+	, m_flProgress( 0.0f )
+	, m_nCount( 0 )
+	, m_nGoal( 0 )
+	, m_hProgressFont( vgui::INVALID_FONT )
+	, m_colProgressColor( 255, 0, 0, 255 )
+	, m_colUnprogressColor( 255, 0, 0, 255 )
+	, m_flProgressHeight( 1.0f )
+	, m_flIconInset( 0.0f )
+	, m_flProgressOffsetX( 0.0f )
 {
-    DECLARE_CLASS_SIMPLE( GamepadUIAchievementsPanel, GamepadUIFrame );
+	m_Icon.SetImage( pIconImage );
 
-public:
-    GamepadUIAchievementsPanel( vgui::Panel *pParent, const char* pPanelName );
+	if ( pAchievement )
+	{
+		m_nGoal = pAchievement->GetGoal();
+		m_nCount = pAchievement->GetCount();
 
-    void UpdateGradients() OVERRIDE;
+		if ( pAchievement->IsAchieved() )
+		{
+			m_nCount = m_nGoal;
+			m_flProgress = 1.0f;
+		}
+		else if ( m_nGoal > 0 )
+		{
+			m_flProgress = MIN( (float)m_nCount / (float)m_nGoal, 1.0f );
+		}
+	}
+}
 
-    void OnThink() OVERRIDE;
-    void OnCommand( char const* pCommand ) OVERRIDE;
-
-    MESSAGE_FUNC_HANDLE( OnGamepadUIButtonNavigatedTo, "OnGamepadUIButtonNavigatedTo", button );
-
-    void LayoutAchievementPanels();
-
-    void OnMouseWheeled( int nDelta ) OVERRIDE;
-
-private:
-    CUtlVector< GamepadUIAchievement* > m_pAchievementPanels;
-
-    GamepadUIScrollState m_ScrollState;
-
-    int m_nTotalAchievements = 0;
-    int m_nUnlockedAchievements = 0;
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_AchievementsFade, "Achievements.Fade", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_AchievementsOffsetX, "Achievements.OffsetX", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_AchievementsOffsetY, "Achievements.OffsetY", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flAchievementsSpacing, "Achievements.Spacing", "0", SchemeValueTypes::ProportionalFloat );
-};
-
-class GamepadUIAchievement : public GamepadUIButton
+GamepadUIAchievement::~GamepadUIAchievement()
 {
-public:
-    DECLARE_CLASS_SIMPLE( GamepadUIAchievement, GamepadUIButton );
+}
 
-    GamepadUIAchievement( vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char* pSchemeFile, const char* pCommand, const char* pText, const char* pDescription, const char *pChapterImage )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_Image( pChapterImage )
-    {
-    }
-
-    GamepadUIAchievement( vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char* pSchemeFile, const char* pCommand, const wchar* pText, const wchar* pDescription, const char *pChapterImage )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_Image( pChapterImage )
-    {
-    }
-
-    void ApplySchemeSettings( vgui::IScheme* pScheme ) OVERRIDE
-    {
-        BaseClass::ApplySchemeSettings( pScheme );
-
-        m_hProgressFont = pScheme->GetFont( "Button.Progress.Font", true );
-    }
-
-    void Paint() OVERRIDE
-    {
-        int x, y, w, t;
-        GetBounds( x, y, w, t );
-
-        PaintButton();
-
-        vgui::surface()->DrawSetColor( m_colProgressColor );
-        vgui::surface()->DrawFilledRect( 0, GetDrawHeight()  - m_flProgressHeight, m_flWidth * m_flProgress, GetDrawHeight() );
-
-        if ( m_nGoal > 1 && m_flProgress > 0.0f )
-        {
-            vgui::surface()->DrawSetColor( m_colUnprogressColor );
-            vgui::surface()->DrawFilledRect( m_flWidth * m_flProgress, GetDrawHeight() - m_flProgressHeight, m_flWidth, GetDrawHeight() );
-        }
-
-        vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
-        vgui::surface()->DrawSetTexture( m_Image );
-        int nImageSize = m_flHeight - m_flIconInset * 2;
-        vgui::surface()->DrawTexturedRect( m_flIconInset, m_flIconInset, m_flIconInset + nImageSize, m_flIconInset + nImageSize );
-        vgui::surface()->DrawSetTexture( 0 );
-
-        PaintText();
-
-        if ( m_nGoal > 1 )
-        {
-            wchar_t wcsProgress[32];
-            int nLength = V_swprintf_safe( wcsProgress, L"%d/%d", m_nCount, m_nGoal );
-            vgui::surface()->DrawSetTextColor( m_colTextColor );
-            vgui::surface()->DrawSetTextFont( m_hProgressFont );
-
-            int32 textSizeX = 0, textSizeY = 0;
-            vgui::surface()->GetTextSize( m_hProgressFont, wcsProgress, textSizeX, textSizeY );
-            int textPosX = m_flWidth - textSizeX - m_flProgressOffsetX;
-            int textPosY = GetDrawHeight() / 2 - textSizeY / 2;
-
-            vgui::surface()->DrawSetTextPos( textPosX, textPosY );
-            vgui::surface()->DrawPrintText( wcsProgress, nLength );
-        }
-    }
-
-    void SetProgress( bool bAchieved, int nCount, int nGoal )
-    {
-        m_nCount = nCount;
-        m_nGoal = nGoal;
-
-        if (bAchieved)
-        {
-            m_flProgress = 1.0f;
-            m_nCount = m_nGoal;
-        }
-        else
-            m_flProgress = min( float( nCount ) / float( nGoal ), 1.0f );
-    }
-
-private:
-    GamepadUIImage m_Image;
-
-    float m_flProgress = 0.0f;
-    int m_nCount = 0;
-    int m_nGoal = 0;
-
-    vgui::HFont m_hProgressFont = vgui::INVALID_FONT;
-
-    GAMEPADUI_PANEL_PROPERTY( Color, m_colProgressColor,   "Button.Background.Progress",   "255 0 0 255", SchemeValueTypes::Color );
-    GAMEPADUI_PANEL_PROPERTY( Color, m_colUnprogressColor, "Button.Background.Unprogress", "255 0 0 255", SchemeValueTypes::Color );
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flProgressHeight,  "Button.Progress.Height",  "1", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flIconInset,       "Button.Icon.Inset",       "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flProgressOffsetX, "Button.Progress.OffsetX", "0", SchemeValueTypes::ProportionalFloat );
-};
-
-GamepadUIAchievementsPanel::GamepadUIAchievementsPanel( vgui::Panel *pParent, const char* pPanelName ) : BaseClass( pParent, pPanelName )
+void GamepadUIAchievement::ApplySchemeSettings( vgui::IScheme *pScheme )
 {
-    vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( GAMEPADUI_DEFAULT_PANEL_SCHEME, "SchemePanel" );
-    SetScheme( hScheme );
+	BaseClass::ApplySchemeSettings( pScheme );
+	m_hProgressFont = pScheme->GetFont( "Button.Progress.Font", true );
+}
 
-    GetFrameTitle() = GamepadUIString( "#GameUI_Achievements_Title" );
-    SetFooterButtons( FooterButtons::Back );
+void GamepadUIAchievement::Paint()
+{
+	int x, y, w, h;
+	GetBounds( x, y, w, h );
 
-    Activate();
+	PaintButton();
 
-    GamepadUI::GetInstance().GetAchievementMgr()->EnsureGlobalStateLoaded();
-    int nAllAchievements = GamepadUI::GetInstance().GetAchievementMgr()->GetAchievementCount();
-    for ( int i = 0; i < nAllAchievements; i++ )
-    {
-        IAchievement *pCurAchievement = GamepadUI::GetInstance().GetAchievementMgr()->GetAchievementByIndex( i );
-        if ( !pCurAchievement )
-            continue;
+	float flTotalHeight = m_flHeight + m_flExtraHeight;
+	int nProgressY0 = (int)( flTotalHeight - m_flProgressHeight );
+	int nProgressY1 = (int)flTotalHeight;
+	int nProgressX = (int)( m_flWidth * m_flProgress );
 
-        if ( pCurAchievement->IsAchieved() )
-            m_nUnlockedAchievements++;
+	// Filled portion of achievement progress bar
+	vgui::surface()->DrawSetColor( m_colProgressColor );
+	vgui::surface()->DrawFilledRect( 0, nProgressY0, nProgressX, nProgressY1 );
 
-        // Don't show hidden achievements if not achieved.
-        if ( pCurAchievement->ShouldHideUntilAchieved() && !pCurAchievement->IsAchieved() )
-            continue;
+	// Unfilled remainder for multi-step achievements with non-zero progress
+	if ( m_nGoal > 1 && m_flProgress > 0.0f )
+	{
+		vgui::surface()->DrawSetColor( m_colUnprogressColor );
+		vgui::surface()->DrawFilledRect( nProgressX, nProgressY0, (int)m_flWidth, nProgressY1 );
+	}
 
-        char szIconName[MAX_PATH];
-        V_sprintf_safe( szIconName, "gamepadui/achievements/%s%s.vmt", pCurAchievement->GetName(), pCurAchievement->IsAchieved() ? "" : "_bw" );
+	// Achievement icon
+	vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
+	vgui::surface()->DrawSetTexture( m_Icon );
+	int nIconInset = (int)m_flIconInset;
+	int nIconSize = (int)( m_flHeight - ( 2.0f * m_flIconInset ) );
+	int nIconEnd = (int)( (float)nIconSize + m_flIconInset );
+	vgui::surface()->DrawTexturedRect( nIconInset, nIconInset, nIconEnd, nIconEnd );
+	vgui::surface()->DrawSetTexture( 0 );
 
-        char szMaterialName[MAX_PATH];
-        V_sprintf_safe( szMaterialName, "materials/%s", szIconName );
-        if ( !g_pFullFileSystem->FileExists( szMaterialName ) )
-            V_sprintf_safe( szIconName, "vgui/achievements/%s%s.vmt", pCurAchievement->GetName(), pCurAchievement->IsAchieved() ? "" : "_bw" );
+	PaintText();
 
-        V_sprintf_safe( szMaterialName, "materials/%s", szIconName );
-        if ( !g_pFullFileSystem->FileExists( szMaterialName ) )
-            V_strcpy_safe( szIconName, "vgui/hud/icon_locked.vmt" );
+	// Progress counter text ("count/goal") on right side for progressive achievements
+	if ( m_nGoal > 1 )
+	{
+		wchar_t wszProgress[32];
+		int nLen = V_swprintf_safe( wszProgress, L"%d/%d", m_nCount, m_nGoal );
 
-        auto pAchievementPanel = new GamepadUIAchievement(
-            this, this,
-            GAMEPADUI_RESOURCE_FOLDER "schemeachievement.res",
-            "",
-            ACHIEVEMENT_LOCALIZED_NAME( pCurAchievement ),
-            ACHIEVEMENT_LOCALIZED_DESC( pCurAchievement ),
-            szIconName );
-        pAchievementPanel->SetProgress( pCurAchievement->IsAchieved(), pCurAchievement->GetCount(), pCurAchievement->GetGoal() );
-        pAchievementPanel->SetPriority( m_nTotalAchievements );
-        m_pAchievementPanels.AddToTail( pAchievementPanel );
+		vgui::surface()->DrawSetTextColor( m_colTextColor );
+		vgui::surface()->DrawSetTextFont( m_hProgressFont );
 
-        m_nTotalAchievements++;
-    }
+		int nTextW = 0, nTextH = 0;
+		vgui::surface()->GetTextSize( m_hProgressFont, wszProgress, nTextW, nTextH );
 
-    if ( m_pAchievementPanels.Count() )
-        m_pAchievementPanels[0]->NavigateTo();
+		int nPosX = (int)( m_flWidth - (float)nTextW - m_flProgressOffsetX );
+		int nPosY = (int)( flTotalHeight * 0.5f - (float)( nTextH / 2 ) );
+		vgui::surface()->DrawSetTextPos( nPosX, nPosY );
+		vgui::surface()->DrawPrintText( wszProgress, nLen );
+	}
+}
 
-    for ( int i = 1; i < m_pAchievementPanels.Count(); i++ )
-    {
-        m_pAchievementPanels[i]->SetNavUp( m_pAchievementPanels[i - 1] );
-        m_pAchievementPanels[i - 1]->SetNavDown( m_pAchievementPanels[i] );
-    }
+//=============================================================================
+// GamepadUIAchievementsPanel
+//=============================================================================
 
-    UpdateGradients();
+GamepadUIAchievementsPanel::GamepadUIAchievementsPanel( vgui::Panel *pParent, const char *pPanelName, const char *pOverrideMod )
+	: BaseClass( pParent, pPanelName, true, true )
+	, m_nTotalAchievements( 0 )
+	, m_nUnlocked( 0 )
+	, m_AchievementsFade( 0.0f )
+	, m_AchievementsOffsetX( 0.0f )
+	, m_AchievementsOffsetY( 0.0f )
+	, m_flAchievementsSpacing( 0.0f )
+{
+	vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( "gamepadui/schemepanel.res", "SchemePanel" );
+	SetScheme( hScheme );
+
+	m_strTitle = GamepadUIString( "#GameUI_Achievements_Title" );
+	SetFooterButtons( FooterButtons::Back, FooterButtons::None );
+
+	Activate();
+
+	m_strOverrideMod = pOverrideMod;
+
+	IAchievementMgr *pAchievementMgr = GamepadUI::GetInstance().GetAchievementMgr();
+	if ( pAchievementMgr )
+	{
+		pAchievementMgr->EnsureGlobalStateLoaded();
+
+		int nAllAchievements = pAchievementMgr->GetAchievementCount();
+		for ( int i = 0; i < nAllAchievements; ++i )
+		{
+			IAchievement *pAchievement = pAchievementMgr->GetAchievementByIndex( i );
+			if ( !pAchievement )
+				continue;
+
+			const char *pszAchName = pAchievement->GetName();
+			if ( !pszAchName || !pszAchName[0] )
+				continue;
+
+#ifndef HL2_LOSTCOAST
+			int nID = pAchievement->GetAchievementID();
+			bool bCanEarn = m_strOverrideMod.IsEmpty()
+				? pAchievementMgr->CanEarnForCurrentExpansion( nID )
+				: pAchievementMgr->CanEarnForExpansion( nID, m_strOverrideMod.Get() );
+			if ( !bCanEarn )
+				continue;
+#endif
+
+			if ( pAchievement->IsAchieved() )
+				++m_nUnlocked;
+
+			// Do not show hidden achievements until earned
+			if ( pAchievement->ShouldHideUntilAchieved() && !pAchievement->IsAchieved() )
+				continue;
+
+			char szCheckFile[MAX_PATH] = { 0 };
+			char szImagePath[MAX_PATH] = { 0 };
+			const char *pszSuffix = pAchievement->IsAchieved() ? "" : "_bw";
+
+			if ( g_pFullFileSystem && !m_strOverrideMod.IsEmpty() )
+			{
+				V_sprintf_safe( szImagePath, "gamepadui/%s/achievements/%s%s", m_strOverrideMod.Get(), pszAchName, pszSuffix );
+				V_sprintf_safe( szCheckFile, "materials/%s.vmt", szImagePath );
+				if ( !g_pFullFileSystem->FileExists( szCheckFile ) )
+				{
+					V_sprintf_safe( szImagePath, "vgui/%s/achievements/%s%s", m_strOverrideMod.Get(), pszAchName, pszSuffix );
+					V_sprintf_safe( szCheckFile, "materials/%s.vmt", szImagePath );
+					if ( !g_pFullFileSystem->FileExists( szCheckFile ) )
+					{
+						szCheckFile[0] = '\0';
+					}
+				}
+			}
+
+			if ( g_pFullFileSystem && !szCheckFile[0] )
+			{
+				V_sprintf_safe( szImagePath, "gamepadui/achievements/%s%s", pszAchName, pszSuffix );
+				V_sprintf_safe( szCheckFile, "materials/%s.vmt", szImagePath );
+				if ( !g_pFullFileSystem->FileExists( szCheckFile ) )
+				{
+					szCheckFile[0] = '\0';
+				}
+			}
+
+			if ( g_pFullFileSystem && !szCheckFile[0] )
+			{
+				V_sprintf_safe( szImagePath, "vgui/achievements/%s%s", pszAchName, pszSuffix );
+				V_sprintf_safe( szCheckFile, "materials/%s.vmt", szImagePath );
+				if ( !g_pFullFileSystem->FileExists( szCheckFile ) )
+				{
+					szCheckFile[0] = '\0';
+				}
+			}
+
+			if ( !szCheckFile[0] )
+			{
+				V_strncpy( szCheckFile, "vgui/hud/icon_locked.vmt", sizeof( szCheckFile ) );
+				V_strncpy( szImagePath, "vgui/hud/icon_locked", sizeof( szImagePath ) );
+			}
+
+			const wchar_t *pwszName = g_pVGuiLocalize ? g_pVGuiLocalize->Find( CFmtStr( "#%s_NAME", pszAchName ) ) : NULL;
+			const wchar_t *pwszDesc = g_pVGuiLocalize ? g_pVGuiLocalize->Find( CFmtStr( "#%s_DESC", pszAchName ) ) : NULL;
+
+			GamepadUIAchievement *pButton = new GamepadUIAchievement(
+				this,
+				this,
+				"gamepadui/schemeachievement.res",
+				"",
+				pwszName,
+				pwszDesc,
+				szImagePath,
+				pAchievement );
+
+			pButton->SetPriority( m_nTotalAchievements );
+			m_pAchievementButtons.AddToTail( pButton );
+			++m_nTotalAchievements;
+		}
+	}
+
+	if ( m_pAchievementButtons.Count() > 0 )
+	{
+		m_pAchievementButtons[0]->NavigateTo();
+		for ( int i = 1; i < m_pAchievementButtons.Count(); ++i )
+		{
+			m_pAchievementButtons[i]->SetNavUp( m_pAchievementButtons[i - 1] );
+			m_pAchievementButtons[i - 1]->SetNavDown( m_pAchievementButtons[i] );
+		}
+	}
+
+	UpdateGradients();
+}
+
+GamepadUIAchievementsPanel::~GamepadUIAchievementsPanel()
+{
 }
 
 void GamepadUIAchievementsPanel::UpdateGradients()
 {
-    const float flTime = GamepadUI::GetInstance().GetTime();
-    GamepadUI::GetInstance().GetGradientHelper()->ResetTargets( flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Up, { 1.0f, 1.0f }, flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Down, { 1.0f, 0.5f }, flTime );
+	float flTime = GamepadUI::GetInstance().GetTime();
+	GamepadUI::GetInstance().GetGradientHelper().ResetTargets( flTime );
+	GamepadUI::GetInstance().GetGradientHelper().SetTargetGradient( GamepadUIGradientSides::Up, { 1.0f, 1.0f }, flTime );
+	GamepadUI::GetInstance().GetGradientHelper().SetTargetGradient( GamepadUIGradientSides::Down, { 1.0f, 0.5f }, flTime );
 }
 
 void GamepadUIAchievementsPanel::OnThink()
 {
-    BaseClass::OnThink();
-
-    LayoutAchievementPanels();
+	BaseClass::OnThink();
+	LayoutAchievementButtons();
 }
 
-void GamepadUIAchievementsPanel::OnGamepadUIButtonNavigatedTo( vgui::VPANEL button )
+void GamepadUIAchievementsPanel::LayoutAchievementButtons()
 {
-    GamepadUIButton *pButton = dynamic_cast< GamepadUIButton * >( vgui::ipanel()->GetPanel( button, GetModuleName() ) );
-    if ( pButton )
-    {
-        if ( pButton->GetAlpha() != 255 )
-        {
-            int nParentW, nParentH;
-	        GetParent()->GetSize( nParentW, nParentH );
+	vgui::Panel *pParent = GetParent();
+	if ( !pParent )
+		return;
 
-            int nX, nY;
-            pButton->GetPos( nX, nY );
+	int nParentW, nParentH;
+	pParent->GetSize( nParentW, nParentH );
 
-            int nTargetY = pButton->GetPriority() * (pButton->m_flHeightAnimationValue[ButtonStates::Out] + m_flAchievementsSpacing);
+	float flMaxScroll = 0.0f;
+	for ( int i = 0; i < m_pAchievementButtons.Count(); ++i )
+	{
+		int nTall = m_pAchievementButtons[i]->GetTall();
+		if ( i < m_pAchievementButtons.Count() - 2 )
+		{
+			flMaxScroll += (float)(int)( (float)nTall + m_flAchievementsSpacing );
+		}
+	}
 
-            if ( nY < nParentH / 2 )
-            {
-                nTargetY += nParentH - m_AchievementsOffsetY;
-                // Add a bit of spacing to make this more visually appealing :)
-                nTargetY -= m_flAchievementsSpacing;
-            }
-            else
-            {
-                nTargetY += pButton->GetMaxHeight();
-                // Add a bit of spacing to make this more visually appealing :)
-                nTargetY += (pButton->GetMaxHeight() / 2) + 2 * m_flAchievementsSpacing;
-            }
+	m_ScrollState.UpdateScrollBounds( 0.0f, flMaxScroll );
 
+	int nOffsetY = 0;
+	for ( int i = 0; i < m_pAchievementButtons.Count(); ++i )
+	{
+		int nTall = m_pAchievementButtons[i]->GetTall();
+		int nStep = (int)( (float)nTall + m_flAchievementsSpacing );
+		int nY = (int)( m_AchievementsOffsetY - m_ScrollState.GetScrollProgress() + (float)nOffsetY );
 
-            m_ScrollState.SetScrollTarget( nTargetY - ( nParentH - m_AchievementsOffsetY ), GamepadUI::GetInstance().GetTime() );
-        }
-    }
-}
+		int nAlpha = 255;
+		if ( m_AchievementsFade > 0.0f )
+		{
+			if ( (float)nY < m_AchievementsOffsetY )
+			{
+				float flFade = clamp( ( m_AchievementsOffsetY - (float)nY ) / m_AchievementsFade, 0.0f, 1.0f );
+				nAlpha = (int)( ( 1.0f - flFade ) * 255.0f );
+			}
+			if ( (float)nY > (float)nParentH - m_AchievementsFade )
+			{
+				float flFade = clamp( ( (float)nY + (float)nStep - ( (float)nParentH - m_AchievementsFade ) ) / m_AchievementsFade, 0.0f, 1.0f );
+				nAlpha = (int)( ( 1.0f - flFade ) * 255.0f );
+			}
+		}
 
-void GamepadUIAchievementsPanel::LayoutAchievementPanels()
-{
-    int nParentW, nParentH;
-	GetParent()->GetSize( nParentW, nParentH );
+		if ( nAlpha != 0 && m_pAchievementButtons[i]->HasFocus() )
+		{
+			nAlpha = 255;
+		}
 
-    float flScrollClamp = 0.0f;
-    for ( int i = 0; i < m_pAchievementPanels.Count(); i++ )
-    {
-        int size = ( m_pAchievementPanels[i]->GetTall() + m_flAchievementsSpacing );
+		m_pAchievementButtons[i]->SetAlpha( nAlpha );
+		m_pAchievementButtons[i]->SetPos( (int)m_AchievementsOffsetX, nY );
+		m_pAchievementButtons[i]->SetVisible( true );
 
-        if ( i < m_pAchievementPanels.Count() - 2 )
-            flScrollClamp += size;
-    }
+		nOffsetY += nStep;
+	}
 
-    m_ScrollState.UpdateScrollBounds( 0.0f, flScrollClamp );
-
-    int previousSizes = 0;
-    for ( int i = 0; i < m_pAchievementPanels.Count(); i++ )
-    {
-        int tall = m_pAchievementPanels[i]->GetTall();
-        int size = ( tall + m_flAchievementsSpacing );
-
-        int y = m_AchievementsOffsetY + previousSizes - m_ScrollState.GetScrollProgress();
-        int fade = 255;
-        if ( y < m_AchievementsOffsetY )
-            fade = ( 1.0f - clamp( -( y - m_AchievementsOffsetY ) / m_AchievementsFade, 0.0f, 1.0f ) ) * 255.0f;
-        if ( y > nParentH - m_AchievementsFade )
-            fade = ( 1.0f - clamp(( y - ( nParentH - m_AchievementsFade - size ) ) / m_AchievementsFade, 0.0f, 1.0f ) ) * 255.0f;
-        if ( m_pAchievementPanels[i]->HasFocus() && fade != 0 )
-            fade = 255;
-        m_pAchievementPanels[i]->SetAlpha( fade );
-        m_pAchievementPanels[i]->SetPos( m_AchievementsOffsetX, y );
-        m_pAchievementPanels[i]->SetVisible( true );
-        previousSizes += size;
-    }
-
-    m_ScrollState.UpdateScrolling( 2.0f, GamepadUI::GetInstance().GetTime() );
-}
-
-void GamepadUIAchievementsPanel::OnCommand( char const* pCommand )
-{
-    if ( !V_strcmp( pCommand, "action_back" ) )
-    {
-        Close();
-    }
-    else
-    {
-        BaseClass::OnCommand( pCommand );
-    }
+	m_ScrollState.UpdateScroll( GamepadUI::GetInstance().GetTime(), 0.5f );
 }
 
 void GamepadUIAchievementsPanel::OnMouseWheeled( int nDelta )
 {
-    m_ScrollState.OnMouseWheeled( nDelta * 160.0f, GamepadUI::GetInstance().GetTime() );
+	m_ScrollState.OnMouseWheeled( nDelta, GamepadUI::GetInstance().GetTime(), 160.0f );
+}
+
+void GamepadUIAchievementsPanel::OnGamepadUIButtonNavigatedTo( vgui::VPANEL button )
+{
+	vgui::Panel *pPanel = vgui::ipanel()->GetPanel( button, GetModuleName() );
+	if ( !pPanel )
+		return;
+
+	GamepadUIAchievement *pButton = dynamic_cast<GamepadUIAchievement *>( pPanel );
+	if ( !pButton || pButton->GetAlpha() == 255 )
+		return;
+
+	vgui::Panel *pParent = GetParent();
+	if ( !pParent )
+		return;
+
+	int nParentW, nParentH;
+	pParent->GetSize( nParentW, nParentH );
+
+	int nX, nY;
+	pButton->GetPos( nX, nY );
+
+	int nBaseY = (int)( (float)pButton->GetPriority() * ( pButton->GetHeightOut() + m_flAchievementsSpacing ) );
+	int nTargetScroll;
+	if ( nY < nParentH / 2 )
+	{
+		nTargetScroll = (int)( (float)(int)( (float)nBaseY + ( (float)nParentH - m_AchievementsOffsetY ) ) - m_flAchievementsSpacing );
+	}
+	else
+	{
+		float flExpandedH = pButton->GetWrappedDescriptionHeight() + pButton->GetHeightOver();
+		nTargetScroll = (int)( (float)(int)( (float)nBaseY + flExpandedH ) + ( flExpandedH * 0.5f + 2.0f * m_flAchievementsSpacing ) );
+	}
+
+	m_ScrollState.SetScrollTarget( (float)nTargetScroll - ( (float)nParentH - m_AchievementsOffsetY ), GamepadUI::GetInstance().GetTime() );
+}
+
+void GamepadUIAchievementsPanel::OnCommand( const char *pCommand )
+{
+	if ( !V_strcmp( pCommand, "action_back" ) )
+	{
+		Close();
+	}
+	else
+	{
+		BaseClass::OnCommand( pCommand );
+	}
 }
 
 CON_COMMAND( gamepadui_openachievementsdialog, "" )
 {
-    new GamepadUIAchievementsPanel( GamepadUI::GetInstance().GetBasePanel(), "AchievementsPanel" );
+	const char *pszOverrideMod = args.ArgC() > 1 ? args.Arg( 1 ) : NULL;
+	new GamepadUIAchievementsPanel( GamepadUI::GetInstance().GetBasePanel(), "AchievementsPanel", pszOverrideMod );
 }

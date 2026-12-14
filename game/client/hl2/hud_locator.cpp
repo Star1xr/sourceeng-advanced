@@ -121,6 +121,9 @@ void CHudLocator::VidInit( void )
 //-----------------------------------------------------------------------------
 bool CHudLocator::ShouldDraw( void )
 {
+	if ( !HL2_EPISODIC_ACTIVE() )
+		return false;
+
 	C_BaseHLPlayer *pPlayer = (C_BaseHLPlayer *)C_BasePlayer::GetLocalPlayer();
 	if ( !pPlayer )
 		return false;
@@ -249,7 +252,7 @@ void CHudLocator::Paint()
 	if ( !pPlayer )
 		return;
 
-	if( pPlayer->m_HL2Local.m_vecLocatorOrigin == vec3_origin )
+	if( pPlayer->m_HL2Local.m_vecLocatorOrigin == NOV2024_ONLY( vec3_invalid ) OCT2024_ONLY( vec3_origin ) )
 		return;
 
 	int element_tall = GetTall();		// Height of the VGUI element

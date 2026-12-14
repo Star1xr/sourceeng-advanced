@@ -1,109 +1,189 @@
-#include "gamepadui_interface.h"
-#include "gamepadui_genericconfirmation.h"
-#include "gamepadui_util.h"
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: Generic confirmation modal frame for HL2 Anniversary GamepadUI.
+//
+//===========================================================================//
 
-#include "ienginevgui.h"
-#include "vgui/ILocalize.h"
+#include "gamepadui_genericconfirmation.h"
+#include "gamepadui_interface.h"
+#include "gamepadui_basepanel.h"
+
+#include "tier1/convar.h"
+#include "cdll_int.h"
 #include "vgui/ISurface.h"
-#include "vgui/IVGui.h"
+#include "vgui/IScheme.h"
+#include "vgui_controls/Controls.h"
 
 #include "tier0/memdbgon.h"
 
-GamepadUIGenericConfirmationPanel::GamepadUIGenericConfirmationPanel( vgui::Panel *pParent, const char* pPanelName, const char* pTitle, const char* pText, std::function<void()> pCommand, bool bSmallFont, bool bShowCancel )
-    : BaseClass( pParent, pPanelName )
-    , m_pCommand( std::move( pCommand ) )
-    , m_pszGenericConfirmationFontName( bSmallFont ? "Generic.Text.Font" : "GenericConfirmation.Font" )
+//-----------------------------------------------------------------------------
+// Purpose: Constructors & destructor
+//-----------------------------------------------------------------------------
+GamepadUIGenericConfirmationPanel::GamepadUIGenericConfirmationPanel(
+	vgui::Panel *pParent,
+	const char *pszPanelName,
+	const char *pszTitle,
+	const char *pszText,
+	std::function<void()> fnCallback,
+	bool bUseGenericFont,
+	bool bShowCancel )
+	: BaseClass( pParent, pszPanelName, true, true )
+	, m_fnCallback( std::move( fnCallback ) )
+	, m_colGenericConfirmationColor( 255, 255, 255, 255 )
+	, m_flGenericConfirmationOffsetX( 0.0f )
+	, m_flGenericConfirmationOffsetY( 0.0f )
+	, m_hConfirmationFont( vgui::INVALID_FONT )
+	, m_pszFontName( bUseGenericFont ? "Generic.Text.Font" : "GenericConfirmation.Font" )
 {
-    vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( GAMEPADUI_DEFAULT_PANEL_SCHEME, "SchemePanel" );
-    SetScheme( hScheme );
-
-    GetFrameTitle() = GamepadUIString( pTitle );
-    m_strText = GamepadUIString( pText );
-    FooterButtonMask buttons = FooterButtons::Okay;
-    if ( bShowCancel )
-        buttons |= FooterButtons::Cancel;
-    SetFooterButtons( buttons );
-
-    Activate();
-
-    UpdateGradients();
+	InitCommon( bUseGenericFont, bShowCancel );
+	SetTitleText( pszTitle );
+	m_strText.SetString( pszText );
 }
 
-GamepadUIGenericConfirmationPanel::GamepadUIGenericConfirmationPanel( vgui::Panel *pParent, const char* pPanelName, const wchar_t* pTitle, const wchar_t* pText, std::function<void()> pCommand, bool bSmallFont, bool bShowCancel )
-    : BaseClass( pParent, pPanelName )
-    , m_pCommand( std::move( pCommand ) )
-    , m_pszGenericConfirmationFontName( bSmallFont ? "Generic.Text.Font" : "GenericConfirmation.Font" )
+GamepadUIGenericConfirmationPanel::GamepadUIGenericConfirmationPanel(
+	vgui::Panel *pParent,
+	const char *pszPanelName,
+	const wchar_t *pwszTitle,
+	const wchar_t *pwszText,
+	std::function<void()> fnCallback,
+	bool bUseGenericFont,
+	bool bShowCancel )
+	: BaseClass( pParent, pszPanelName, true, true )
+	, m_fnCallback( std::move( fnCallback ) )
+	, m_colGenericConfirmationColor( 255, 255, 255, 255 )
+	, m_flGenericConfirmationOffsetX( 0.0f )
+	, m_flGenericConfirmationOffsetY( 0.0f )
+	, m_hConfirmationFont( vgui::INVALID_FONT )
+	, m_pszFontName( bUseGenericFont ? "Generic.Text.Font" : "GenericConfirmation.Font" )
 {
-    vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( GAMEPADUI_DEFAULT_PANEL_SCHEME, "SchemePanel" );
-    SetScheme( hScheme );
-
-    GetFrameTitle() = GamepadUIString( pTitle );
-    m_strText = GamepadUIString( pText );
-    FooterButtonMask buttons = FooterButtons::Okay;
-    if ( bShowCancel )
-        buttons |= FooterButtons::Cancel;
-    SetFooterButtons( buttons );
-
-    Activate();
-
-    UpdateGradients();
+	InitCommon( bUseGenericFont, bShowCancel );
+	SetTitleText( pwszTitle );
+	m_strText.SetString( pwszText );
 }
 
-void GamepadUIGenericConfirmationPanel::ApplySchemeSettings( vgui::IScheme* pScheme )
+GamepadUIGenericConfirmationPanel::~GamepadUIGenericConfirmationPanel()
 {
-    BaseClass::ApplySchemeSettings( pScheme );
-
-    m_hGenericConfirmationFont = pScheme->GetFont( m_pszGenericConfirmationFontName, true );
 }
 
+void GamepadUIGenericConfirmationPanel::InitCommon( bool bUseGenericFont, bool bShowCancel )
+{
+	m_pszFontName = bUseGenericFont ? "Generic.Text.Font" : "GenericConfirmation.Font";
+
+	if ( vgui::scheme() )
+	{
+		vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( "gamepadui/schemepanel.res", "SchemePanel" );
+		SetScheme( hScheme );
+	}
+
+	int nFooterMask = FooterButtons::Okay;
+	if ( bShowCancel )
+	{
+		nFooterMask |= FooterButtons::Cancel;
+	}
+	SetFooterButtons( nFooterMask );
+
+	Activate();
+	UpdateGradients();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: ApplySchemeSettings
+//-----------------------------------------------------------------------------
+void GamepadUIGenericConfirmationPanel::ApplySchemeSettings( vgui::IScheme *pScheme )
+{
+	BaseClass::ApplySchemeSettings( pScheme );
+	m_hConfirmationFont = pScheme->GetFont( m_pszFontName, true );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Command dispatch
+//-----------------------------------------------------------------------------
+void GamepadUIGenericConfirmationPanel::OnCommand( const char *pszCommand )
+{
+	if ( !strcmp( pszCommand, "action_cancel" ) )
+	{
+		Close();
+	}
+	else if ( !strcmp( pszCommand, "action_okay" ) )
+	{
+		m_fnCallback();
+		Close();
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Paint wrapped confirmation body text
+//-----------------------------------------------------------------------------
 void GamepadUIGenericConfirmationPanel::PaintText()
 {
-    if ( m_strText.IsEmpty() )
-        return;
+	vgui::surface()->DrawSetTextColor( m_colGenericConfirmationColor );
+	vgui::surface()->DrawSetTextFont( m_hConfirmationFont );
 
-    vgui::surface()->DrawSetTextColor( m_colGenericConfirmationColor );
-    vgui::surface()->DrawSetTextFont( m_hGenericConfirmationFont );
-    vgui::surface()->DrawSetTextPos( m_flGenericConfirmationOffsetX, m_flGenericConfirmationOffsetY );
-    DrawPrintWrappedText( m_hGenericConfirmationFont, m_flGenericConfirmationOffsetX, m_flGenericConfirmationOffsetY, m_strText.String(), m_strText.Length(), GetWide() - 2 * m_flGenericConfirmationOffsetX, true );
-}
+	int nX = static_cast<int>( m_flGenericConfirmationOffsetX );
+	int nY = static_cast<int>( m_flGenericConfirmationOffsetY );
+	vgui::surface()->DrawSetTextPos( nX, nY );
 
-void GamepadUIGenericConfirmationPanel::UpdateGradients()
-{
-    const float flTime = GamepadUI::GetInstance().GetTime();
-    GamepadUI::GetInstance().GetGradientHelper()->ResetTargets( flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Up, { 1.0f, 1.0f }, flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Left, { 1.0f, 0.6667f }, flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Down, { 1.0f, 1.0f }, flTime );
+	int nMaxWidth = static_cast<int>( static_cast<float>( GetWide() ) - ( m_flGenericConfirmationOffsetX * 2.0f ) );
+	GamepadUI_DrawWrappedText(
+		m_hConfirmationFont,
+		nX,
+		nY,
+		m_strText.String(),
+		m_strText.Length(),
+		nMaxWidth,
+		true );
 }
 
 void GamepadUIGenericConfirmationPanel::Paint()
 {
-    BaseClass::Paint();
-
-    PaintText();
-    // Workaround focus shifting to main menu and getting the wrong gradients
-    // causing us to not over paint everything leading to weird left over bits of text
-    UpdateGradients();
+	BaseClass::Paint();
+	if ( !m_strText.IsEmpty() )
+	{
+		PaintText();
+	}
+	UpdateGradients();
 }
 
-void GamepadUIGenericConfirmationPanel::OnCommand( const char* pCommand )
+void GamepadUIGenericConfirmationPanel::UpdateGradients()
 {
-    if ( !V_strcmp( pCommand, "action_cancel" ) )
-    {
-        Close();
-    }
-    else if ( !V_strcmp( pCommand, "action_okay" ) )
-    {
-        m_pCommand();
-        Close();
-    }
+	GamepadUI &ui = GamepadUI::GetInstance();
+	float flTime = ui.GetTime();
+	GamepadUIGradientHelper &grad = ui.GetGradientHelper();
+
+	grad.ResetTargets( flTime );
+	grad.SetTargetGradient( GamepadUIGradientSides::Up, { 1.0f, 1.0f }, flTime );
+	grad.SetTargetGradient( GamepadUIGradientSides::Left, { 1.0f, 1.0f }, flTime );
 }
 
+//-----------------------------------------------------------------------------
+// Retail ConCommands for Quit & Return to Main Menu confirmation dialogs
+//-----------------------------------------------------------------------------
 CON_COMMAND( gamepadui_openquitgamedialog, "" )
 {
-    new GamepadUIGenericConfirmationPanel( GamepadUI::GetInstance().GetBasePanel(), "QuitConfirmationPanel", "#GameUI_QuitConfirmationTitle", "#GameUI_QuitConfirmationText",
-    []()
-    {
-        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "quit" );
-    } );
+	new GamepadUIGenericConfirmationPanel(
+		GamepadUI::GetInstance().GetBasePanel(),
+		"QuitConfirmationPanel",
+		"#GameUI_QuitConfirmationTitle",
+		"#GameUI_QuitConfirmationText",
+		[]()
+		{
+			GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "quit" );
+		},
+		false,
+		true );
+}
+
+CON_COMMAND( gamepadui_openmainmenudialog, "" )
+{
+	new GamepadUIGenericConfirmationPanel(
+		GamepadUI::GetInstance().GetBasePanel(),
+		"QuitConfirmationPanel",
+		"#GameUI_ConfirmMainMenu_Title",
+		"#GameUI_MainMenuWarning",
+		[]()
+		{
+			GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "startupmenu force" );
+		},
+		false,
+		true );
 }

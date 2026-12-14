@@ -52,7 +52,7 @@ public:
 	{
 		if ( pData )
 		{
-			delete[] pData;
+			delete pData;
 		}
 	}
 

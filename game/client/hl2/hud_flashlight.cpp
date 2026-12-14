@@ -29,6 +29,7 @@ class CHudFlashlight : public CHudElement, public vgui::Panel
 public:
 	CHudFlashlight( const char *pElementName );
 	virtual void ApplySchemeSettings( vgui::IScheme *pScheme );
+	virtual bool ShouldDraw( void );
 
 protected:
 	virtual void Paint();
@@ -86,6 +87,17 @@ void CHudFlashlight::Reset( void )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: only the episodes show the flashlight meter
+//-----------------------------------------------------------------------------
+bool CHudFlashlight::ShouldDraw( void )
+{
+	if ( !HL2_EPISODIC_ACTIVE() )
+		return false;
+
+	return CHudElement::ShouldDraw();
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: data accessor
 //-----------------------------------------------------------------------------
 void CHudFlashlight::SetFlashlightState( bool flashlightOn )
@@ -104,6 +116,9 @@ void CHudFlashlight::SetFlashlightState( bool flashlightOn )
 //-----------------------------------------------------------------------------
 void CHudFlashlight::Paint()
 {
+	if ( !HL2_EPISODIC_ACTIVE() )
+		return;
+
 #ifdef HL2_EPISODIC
 	C_BaseHLPlayer *pPlayer = (C_BaseHLPlayer *)C_BasePlayer::GetLocalPlayer();
 	if ( !pPlayer )
@@ -147,7 +162,7 @@ void CHudFlashlight::Paint()
 		surface()->DrawFilledRect( xpos, ypos, xpos + m_flBarChunkWidth, ypos + m_flBarHeight );
 		xpos += (m_flBarChunkWidth + m_flBarChunkGap);
 	}
-	
+
 	// Be even less transparent than we already are
 	clrFlashlight[3] = clrFlashlight[3] / 8;
 
@@ -158,5 +173,5 @@ void CHudFlashlight::Paint()
 		surface()->DrawFilledRect( xpos, ypos, xpos + m_flBarChunkWidth, ypos + m_flBarHeight );
 		xpos += (m_flBarChunkWidth + m_flBarChunkGap);
 	}
-#endif // HL2_EPISODIC
+#endif
 }

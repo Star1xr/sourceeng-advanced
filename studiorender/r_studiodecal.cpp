@@ -61,7 +61,7 @@ struct DecalClipState_t
 	// Union of the decal triangle clip flags above for each vert
 	int m_ClipFlags[16];
 
-	DecalClipState_t() = default;
+	DecalClipState_t() {}
 
 private:
 	// Copy constructors are not allowed
@@ -1151,6 +1151,19 @@ void CStudioRender::AddDecal( StudioDecalHandle_t hDecal, const StudioRenderCont
 		m_pRC = NULL;
 		m_pBoneToWorld = NULL;
 		return;
+	}
+
+	// Since we're adding this to a studio model, check the decal to see if 
+	// there's an alternate form used for static props...
+	bool found;
+	IMaterialVar* pModelMaterialVar = pDecalMaterial->FindVar( "$modelmaterial", &found, false );
+	if ( found )
+	{
+		IMaterial* pModelMaterial = g_pMaterialSystem->FindMaterial( pModelMaterialVar->GetStringValue(), TEXTURE_GROUP_DECAL, false );
+		if ( !IsErrorMaterial( pModelMaterial ) )
+		{
+			pDecalMaterial = pModelMaterial;
+		}
 	}
 
 	// Get dynamic information from the material (fade start, fade time)

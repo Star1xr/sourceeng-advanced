@@ -104,6 +104,9 @@ mat_fullbright 1 doesn't work properly on alpha materials in testroom_standards
 #endif
 
 #include "winutils.h"
+#if defined( TOGL_OSX )
+#include "appframework/ilaunchermgr.h"
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -115,6 +118,20 @@ mat_fullbright 1 doesn't work properly on alpha materials in testroom_standards
 
 #ifdef _WIN32
 #pragma warning (disable:4189)
+#endif
+
+#if defined( TOGL_OSX ) || ( defined( DX_TO_GL_ABSTRACTION ) && !defined( PLATFORM_64BITS ) )
+void nativeGetClientRect( void *hWnd, RECT *destRect )
+{
+	// the only useful answer this call can offer, is the size of the canvas.
+	uint width, height;
+	g_pLauncherMgr->RenderedSize( width, height, false );	// false = get them, don't set them
+
+	destRect->left = 0;
+	destRect->top = 0;
+	destRect->right = width;
+	destRect->bottom = height;
+}
 #endif
 
 ConVar mat_texture_limit( "mat_texture_limit", "-1", FCVAR_NEVER_AS_STRING, 
@@ -175,8 +192,6 @@ struct SamplerState_t
 	D3DTEXTUREFILTERTYPE		m_MagFilter;
 	D3DTEXTUREFILTERTYPE		m_MinFilter;
 	D3DTEXTUREFILTERTYPE		m_MipFilter;
-	int							m_FinestMipmapLevel;
-	float						m_LodBias;
 	int							m_nAnisotropicLevel;
 	bool						m_TextureEnable;
 	bool						m_SRGBReadEnable;
@@ -266,6 +281,7 @@ struct DynamicState_t
 	float			m_FogEnd;
 	float			m_FogZ;
 	float			m_FogMaxDensity;
+	bool			m_bFogRadial;
 
 	float			m_HeightClipZ;
 	MaterialHeightClipMode_t m_HeightClipMode;	
@@ -325,7 +341,7 @@ struct DynamicState_t
 	bool	m_bBuffer2Frames;
 #endif
 	
-	DynamicState_t() = default;
+	DynamicState_t() {}
 
 private:
 	DynamicState_t( DynamicState_t const& );
@@ -427,13 +443,9 @@ struct Texture_t
 		m_CountIndex = 0;
 		m_nTimesBoundMax = 0;
 		m_nTimesBoundThisFrame = 0;
-		m_pTexture = NULL;
-		m_ppTexture = NULL;
 		m_ImageFormat = IMAGE_FORMAT_RGBA8888;
 		m_pTextureGroupCounterGlobal = NULL;
 		m_pTextureGroupCounterFrame = NULL;
-		m_FinestMipmapLevel = 0;
-		m_LodBias = 0.0f;
 	}
 
 	// FIXME: Compress this info
@@ -443,8 +455,6 @@ struct Texture_t
 	D3DTEXTUREFILTERTYPE	m_MagFilter;
 	D3DTEXTUREFILTERTYPE	m_MinFilter;
 	D3DTEXTUREFILTERTYPE	m_MipFilter;
-	int						m_FinestMipmapLevel;
-	float					m_LodBias;
 
 	unsigned char			m_NumLevels;
 	unsigned char			m_SwitchNeeded;	// Do we need to advance the current copy?
@@ -552,10 +562,6 @@ struct Texture_t
 		return ( int )m_Depth;
 	}
 
-	int GetLodClamp() const
-	{
-		return m_FinestMipmapLevel;
-	}
 
 	void SetImageFormat( ImageFormat format )
 	{
@@ -839,8 +845,6 @@ public:
 	void TexMagFilter( ShaderTexFilterMode_t texFilterMode );
 	void TexWrap( ShaderTexCoordComponent_t coord, ShaderTexWrapMode_t wrapMode );
 	void TexSetPriority( int priority );
-	void TexLodClamp( int finest );
-	void TexLodBias( float bias );
 
 	ShaderAPITextureHandle_t CreateTextureHandle( void );
 	void CreateTextureHandles( ShaderAPITextureHandle_t *handles, int count );
@@ -953,12 +957,12 @@ public:
 	void FogStart( float fStart );
 	void FogEnd( float fEnd );
 	void FogMaxDensity( float flMaxDensity );
+	void SceneFogRadial( bool bRadial );
+	bool GetSceneFogRadial();
 	void SetFogZ( float fogZ );
 	void GetFogDistances( float *fStart, float *fEnd, float *fFogZ );
 
 	void SceneFogMode( MaterialFogMode_t fogMode );
-	void SceneFogRadial( bool bRadial );
-	bool GetSceneFogRadial( void );
 	MaterialFogMode_t GetSceneFogMode( );
 	MaterialFogMode_t GetPixelFogMode( );
 	int GetPixelFogCombo( );//0 is either range fog, or no fog simulated with rigged range fog values. 1 is height fog
@@ -1018,12 +1022,6 @@ public:
 	void CopyRenderTargetToTexture( ShaderAPITextureHandle_t textureHandle );
 	void CopyRenderTargetToTextureEx( ShaderAPITextureHandle_t textureHandle, int nRenderTargetID, Rect_t *pSrcRect = NULL, Rect_t *pDstRect = NULL );
 	void CopyTextureToRenderTargetEx( int nRenderTargetID, ShaderAPITextureHandle_t textureHandle, Rect_t *pSrcRect = NULL, Rect_t *pDstRect = NULL );
-	void CopyRenderTargetToScratchTexture( ShaderAPITextureHandle_t srcHandle, ShaderAPITextureHandle_t dstHandle, Rect_t *pSrcRect = NULL, Rect_t *pDstRect = NULL );
-
-	virtual void LockRect( void** pOutBits, int* pOutPitch, ShaderAPITextureHandle_t texHandle, int mipmap, int x, int y, int w, int h, bool bWrite, bool bRead );
-	virtual void UnlockRect( ShaderAPITextureHandle_t texHandle, int mipmap );
-
-	virtual void CopyTextureToTexture( ShaderAPITextureHandle_t srcTex, ShaderAPITextureHandle_t dstTex );
 
 	// Returns the cull mode (for fill rate computation)
 	D3DCULL GetCullMode() const;
@@ -1698,7 +1696,6 @@ private:
 	// fog
 	unsigned char m_SceneFogColor[3];
 	MaterialFogMode_t m_SceneFogMode;
-	bool m_bSceneFogRadial;
 
 	// Tone Mapping state ( w is gamma scale )
 	Vector4D m_ToneMappingScale;
@@ -1740,7 +1737,7 @@ private:
 	// Vendor-dependent depth stencil texture format
 	ImageFormat GetShadowDepthTextureFormat( void );
 
-	bool SupportsBorderColor( void ) const;
+	bool SupportsNormalMapCompression( void ) const;
 	bool SupportsFetch4( void ) const;
 	
 	void EnableBuffer2FramesAhead( bool bEnable );
@@ -1825,6 +1822,7 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderAPIDx8, IShaderDevice,
 
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderAPIDx8, IDebugTextureInfo, 
 				DEBUG_TEXTURE_INFO_VERSION, g_ShaderAPIDX8 )
+
 
 //-----------------------------------------------------------------------------
 // Accessors for major interfaces
@@ -1938,7 +1936,6 @@ CShaderAPIDx8::CShaderAPIDx8() :
 	m_SceneFogColor[1] = 0;
 	m_SceneFogColor[2] = 0;
 	m_SceneFogMode = MATERIAL_FOG_NONE;
-	m_bSceneFogRadial = false;
 
 	// We haven't yet detected whether we support CreateQuery or not yet.
 	memset(IntRenderingParameters,0,sizeof(IntRenderingParameters));
@@ -3408,11 +3405,6 @@ void CShaderAPIDx8::ResetRenderState( bool bFullReset )
 	LOCK_SHADERAPI();
 	RECORD_DEBUG_STRING( "BEGIN ResetRenderState" );
 
-	if ( !CanDownloadTextures() )
-	{
-		QueueResetRenderState();
-		return;
-	}
 
 	m_bResettingRenderState = true;
 
@@ -3432,7 +3424,6 @@ void CShaderAPIDx8::ResetRenderState( bool bFullReset )
 	m_SceneFogColor[1] = 0;
 	m_SceneFogColor[2] = 0;
 	m_SceneFogMode = MATERIAL_FOG_NONE;
-	m_bSceneFogRadial = false;
 
 	// This is state that isn't part of the snapshot per-se, because we
 	// don't need it when it's actually time to render. This just helps us
@@ -3483,6 +3474,7 @@ void CShaderAPIDx8::ResetRenderState( bool bFullReset )
 	m_DynamicState.m_FogStart = -1;
 	m_DynamicState.m_FogEnd = -1;
 	m_DynamicState.m_FogMaxDensity = -1.0f;
+	m_DynamicState.m_bFogRadial = false;
 	m_DynamicState.m_FogZ = 0.0f;
 
 	SetSupportedRenderState( D3DRS_FOGCOLOR, m_DynamicState.m_FogColor );
@@ -3494,6 +3486,7 @@ void CShaderAPIDx8::ResetRenderState( bool bFullReset )
 	FogStart( 0 );
 	FogEnd( 0 );
 	FogMaxDensity( 1.0f );
+	SceneFogRadial( false );
 
 	m_DynamicState.m_bSRGBWritesEnabled = false;
 
@@ -3504,8 +3497,7 @@ void CShaderAPIDx8::ResetRenderState( bool bFullReset )
 	SetRenderState( D3DRS_CULLMODE, D3DCULL_CCW );
 
 	// No shade mode yet
-	const D3DSHADEMODE D3DSHADE_NONE = (D3DSHADEMODE)0;
-	m_DynamicState.m_ShadeMode = D3DSHADE_NONE;
+	m_DynamicState.m_ShadeMode = (D3DSHADEMODE)-1;
 	ShadeMode( SHADER_SMOOTH );
 
 	m_DynamicState.m_bHWMorphingEnabled = false;
@@ -3558,8 +3550,6 @@ void CShaderAPIDx8::ResetRenderState( bool bFullReset )
 		SamplerState(i).m_MagFilter = D3DTEXF_POINT;
 		SamplerState(i).m_MinFilter = D3DTEXF_POINT;
 		SamplerState(i).m_MipFilter = D3DTEXF_NONE;
-		SamplerState(i).m_FinestMipmapLevel = 0;
-		SamplerState(i).m_LodBias = 0.0f;
 		SamplerState(i).m_TextureEnable = false;
 		SamplerState(i).m_SRGBReadEnable = false;
 
@@ -3572,8 +3562,6 @@ void CShaderAPIDx8::ResetRenderState( bool bFullReset )
 		SetSamplerState( i, D3DSAMP_MINFILTER, SamplerState(i).m_MinFilter );
 		SetSamplerState( i, D3DSAMP_MAGFILTER, SamplerState(i).m_MagFilter );
 		SetSamplerState( i, D3DSAMP_MIPFILTER, SamplerState(i).m_MipFilter );
-		SetSamplerState( i, D3DSAMP_MAXMIPLEVEL, SamplerState(i).m_FinestMipmapLevel );
-		SetSamplerState( i, D3DSAMP_MIPMAPLODBIAS, SamplerState(i).m_LodBias );
 
 		SetSamplerState( i, D3DSAMP_BORDERCOLOR, RGB( 0,0,0 ) );
 	}
@@ -3706,6 +3694,8 @@ void CShaderAPIDx8::ResetRenderState( bool bFullReset )
 	RECT windowRect;
 #if !defined( DX_TO_GL_ABSTRACTION )
 	GetClientRect( (HWND)m_hWnd, &windowRect );
+#elif defined( TOGL_OSX ) || !defined( PLATFORM_64BITS )
+	nativeGetClientRect( m_hWnd, &windowRect );
 #else
 	toglGetClientRect( (VD3DHWND)m_hWnd, &windowRect );
 #endif
@@ -3981,7 +3971,7 @@ void CShaderAPIDx8::ForceHardwareSync_WithManagedTexture()
 	if ( SUCCEEDED( hr ) )
 	{
 		// modify..
-		unsigned long *pData = (unsigned long*)rect.pBits;
+		uint32 *pData = (uint32*)rect.pBits;
 		(*pData)++; 
 
 		m_pFrameSyncTexture->UnlockRect( 0 );
@@ -6029,29 +6019,21 @@ int CShaderAPIDx8::GetPixelFogCombo( void )
 		return MATERIAL_FOG_NONE;
 }
 
+static ConVar r_radialfog_force( "r_radialfog_force", "-1", 0, "Force-on toggle for testing radial fog on/off. -1 = default. 0 = force off. 1 = force on. This is not a cheat for the joy of playing with this set on if a player wants the new behaviour on old maps." );
+
 int CShaderAPIDx8::GetPixelFogCombo1( bool bSupportsRadial )
 {
-	// Radial fog is an alternative to linear range fog only. Height fog keeps
-	// using PIXEL_FOG_TYPE_HEIGHT.
-	if ( ( m_SceneFogMode == MATERIAL_FOG_LINEAR ) &&
-		 bSupportsRadial && m_bSceneFogRadial &&
-		 ShouldUsePixelFogForMode( m_SceneFogMode ) )
+	int nCombo = GetPixelFogCombo();
+	if ( bSupportsRadial && nCombo == 0 )
 	{
-		return 2; // PIXEL_FOG_TYPE_RANGE_RADIAL
+		bool bRadial = m_DynamicState.m_bFogRadial;
+		int nForce = r_radialfog_force.GetInt(); if ( nForce != -1 ) bRadial = ( nForce != 0 );
+		if ( bRadial )
+			return 2;
 	}
-
-	return GetPixelFogCombo();
+	return nCombo;
 }
 
-void CShaderAPIDx8::SceneFogRadial( bool bRadial )
-{
-	m_bSceneFogRadial = bRadial;
-}
-
-bool CShaderAPIDx8::GetSceneFogRadial( void )
-{
-	return m_bSceneFogRadial;
-}
 
 
 static ConVar r_pixelfog( "r_pixelfog", "1" );
@@ -6197,6 +6179,19 @@ void CShaderAPIDx8::FogMaxDensity( float flMaxDensity )
 	}
 }
 
+void CShaderAPIDx8::SceneFogRadial( bool bRadial )
+{
+	if ( bRadial != m_DynamicState.m_bFogRadial )
+	{
+		FlushBufferedPrimitives();
+		m_DynamicState.m_bFogRadial = bRadial;
+	}
+}
+
+bool CShaderAPIDx8::GetSceneFogRadial()
+{
+	return m_DynamicState.m_bFogRadial;
+}
 void CShaderAPIDx8::GetFogDistances( float *fStart, float *fEnd, float *fFogZ )
 {
 	LOCK_SHADERAPI();
@@ -6243,6 +6238,7 @@ void CShaderAPIDx8::GetSceneFogColor( unsigned char *r, unsigned char *g, unsign
 }
 
 
+ConVar r_fog_force_gamma( "r_fog_force_gamma_override", "0", FCVAR_CHEAT, "Is your fog issue caused by a mismatch between the game and driver expecting different sRGB-ness for the fog color? Find out today! Needs map restart. 0 = default 1 = force sRGB fog color 2 = force linear space fog color" );
 //-----------------------------------------------------------------------------
 // Gamma correction of fog color, or not...
 //-----------------------------------------------------------------------------
@@ -6258,6 +6254,11 @@ D3DCOLOR CShaderAPIDx8::ComputeGammaCorrectedFogColor( unsigned char r, unsigned
 						( bSRGBWritesEnabled && ( g_pHardwareConfig->Caps().m_bFogColorSpecifiedInLinearSpace || g_pHardwareConfig->GetHDRType() == HDR_TYPE_FLOAT ) );
 
 	bool bScaleFogByToneMappingScale = g_pHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER;
+	int nForceGamma = r_fog_force_gamma.GetInt();
+	if ( nForceGamma == 1 )
+		bLinearSpace = false;
+	else if ( nForceGamma == 2 )
+		bLinearSpace = true;
 
 	float fr = ( r / 255.0f );
 	float fg = ( g / 255.0f );
@@ -6331,16 +6332,27 @@ int CShaderAPIDx8::GetCurrentDynamicVBSize( void )
 
 FORCEINLINE void CShaderAPIDx8::SetVertexShaderConstantInternal( int var, float const* pVec, int numVecs, bool bForce )
 {
-	Assert( numVecs > 0 );
 	Assert( pVec );
 
-	if ( IsPC() || IsPS3() )
+	// DX8 asm shaders use a constant mapping which has transforms and vertex shader
+	// specific constants shifted down by 10 constants (two 5-constant light structures)
+	if ( IsPC() )
 	{
+		if ( (g_pHardwareConfig->Caps().m_nDXSupportLevel < 90) && (var >= VERTEX_SHADER_MODULATION_COLOR) )
+		{
+			var -= 10;
+		}
 		Assert( var + numVecs <= g_pHardwareConfig->NumVertexShaderConstants() );
 
-		if ( !bForce && memcmp( pVec, &m_DynamicState.m_pVectorVertexShaderConstant[var], numVecs * 4 * sizeof( float ) ) == 0 )
-			return;
-
+		if ( !bForce )
+		{
+			int skip = 0;
+			numVecs = AdjustUpdateRange( pVec, &m_DesiredState.m_pVectorVertexShaderConstant[var], numVecs, &skip );
+			if ( !numVecs )
+				return;
+			var += skip;
+			pVec += skip * 4;
+		}
 		Dx9Device()->SetVertexShaderConstantF( var, pVec, numVecs );
 		memcpy( &m_DynamicState.m_pVectorVertexShaderConstant[var], pVec, numVecs * 4 * sizeof(float) );
 	}
@@ -6349,10 +6361,12 @@ FORCEINLINE void CShaderAPIDx8::SetVertexShaderConstantInternal( int var, float 
 		Assert( var + numVecs <= g_pHardwareConfig->NumVertexShaderConstants() );
 	}
 
-	if ( IsX360() && var + numVecs > m_MaxVectorVertexShaderConstant )
-			m_MaxVectorVertexShaderConstant = var + numVecs;
-
 	memcpy( &m_DesiredState.m_pVectorVertexShaderConstant[var], pVec, numVecs * 4 * sizeof(float) );	
+
+	if ( IsX360() )
+	{
+		m_MaxVectorVertexShaderConstant = max( m_MaxVectorVertexShaderConstant, var + numVecs );
+	}	
 }
 
 
@@ -6434,40 +6448,29 @@ FORCEINLINE void CShaderAPIDx8::SetPixelShaderConstantInternal( int nStartConst,
 {
 	Assert( nStartConst + nNumConsts <= g_pHardwareConfig->NumPixelShaderConstants() );
 
-	if ( IsPC() || IsPS3() )
+	if ( IsPC() )
 	{
-		if ( !bForce )
+		if ( ! bForce )
 		{
-			DWORD* pSrc = (DWORD*)pValues;
-			DWORD* pDst = (DWORD*)&m_DesiredState.m_pVectorPixelShaderConstant[nStartConst];
-			while( nNumConsts && ( pSrc[0] == pDst[0] ) && ( pSrc[1] == pDst[1] ) && ( pSrc[2] == pDst[2] ) && ( pSrc[3] == pDst[3] ) )
-			{
-				pSrc += 4;
-				pDst += 4;
-				nNumConsts--;
-				nStartConst++;
-			}
+			int skip = 0;
+			nNumConsts = AdjustUpdateRange( pValues, &m_DesiredState.m_pVectorPixelShaderConstant[nStartConst], nNumConsts, &skip );
 			if ( !nNumConsts )
 				return;
-			pValues = reinterpret_cast< float const * >( pSrc );
+			nStartConst += skip;
+			pValues += skip * 4;
 		}
 					
 		Dx9Device()->SetPixelShaderConstantF( nStartConst, pValues, nNumConsts );
 		memcpy( &m_DynamicState.m_pVectorPixelShaderConstant[nStartConst], pValues, nNumConsts * 4 * sizeof(float) );
 	}
 
-	if ( IsX360() && nStartConst + nNumConsts > m_MaxVectorPixelShaderConstant )
-	{
-		m_MaxVectorPixelShaderConstant = nStartConst + nNumConsts;
-		Assert( m_MaxVectorPixelShaderConstant <= 32 );
-		if ( m_MaxVectorPixelShaderConstant > 32 )
-		{
-			// NOTE!  There really are 224 pixel shader constants on the 360, but we do an optimization that only blasts the first 32 always.
-			Error( "Don't use more then the first 32 pixel shader constants on the 360!" );
-		}
-	}
-
 	memcpy( &m_DesiredState.m_pVectorPixelShaderConstant[nStartConst], pValues, nNumConsts * 4 * sizeof(float) );
+					
+	if ( IsX360() )
+	{
+		m_MaxVectorPixelShaderConstant = max( m_MaxVectorPixelShaderConstant, nStartConst + nNumConsts );
+		Assert( m_MaxVectorPixelShaderConstant <= 32 );
+	}
 }
 
 void CShaderAPIDx8::SetPixelShaderConstant( int var, float const* pVec, int numVecs, bool bForce )
@@ -6886,8 +6889,6 @@ void CShaderAPIDx8::SetTextureState( Sampler_t sampler, ShaderAPITextureHandle_t
 	D3DTEXTUREFILTERTYPE minFilter = tex.m_MinFilter;
 	D3DTEXTUREFILTERTYPE magFilter = tex.m_MagFilter;
 	D3DTEXTUREFILTERTYPE mipFilter = tex.m_MipFilter;
-	int finestMipmapLevel		   = tex.m_FinestMipmapLevel;
-	float lodBias				   = tex.m_LodBias;
 
 	if ( materialSystemConfig.bMipMapTextures == 0 )
 	{
@@ -6909,18 +6910,16 @@ void CShaderAPIDx8::SetTextureState( Sampler_t sampler, ShaderAPITextureHandle_t
 	// ###OSX### punting on OSX for now
 #if DX_TO_GL_ABSTRACTION && !OSX
 	if ( ( samplerState.m_MinFilter != minFilter ) || ( samplerState.m_MagFilter != magFilter ) || ( samplerState.m_MipFilter != mipFilter ) ||
-		( samplerState.m_UTexWrap != uTexWrap ) || ( samplerState.m_VTexWrap != vTexWrap ) || ( samplerState.m_WTexWrap != wTexWrap ) || 
-		( samplerState.m_FinestMipmapLevel != finestMipmapLevel ) || ( samplerState.m_LodBias != lodBias ) )
-	{
-		samplerState.m_UTexWrap = uTexWrap;
-		samplerState.m_VTexWrap = vTexWrap;
-		samplerState.m_WTexWrap = wTexWrap;
-		samplerState.m_MinFilter = minFilter;
-		samplerState.m_MagFilter = magFilter;
-		samplerState.m_MipFilter = mipFilter;
-		samplerState.m_FinestMipmapLevel = finestMipmapLevel;
-		samplerState.m_LodBias = lodBias;
+		( samplerState.m_UTexWrap != uTexWrap ) || ( samplerState.m_VTexWrap != vTexWrap ) || ( samplerState.m_WTexWrap != wTexWrap )
+	) {
+		samplerState.m_UTexWrap = uTexWrap; samplerState.m_VTexWrap = vTexWrap; samplerState.m_WTexWrap = wTexWrap;
+		samplerState.m_MinFilter = minFilter; samplerState.m_MagFilter = magFilter; samplerState.m_MipFilter = mipFilter;
+#if !defined( OSX )
+		Dx9Device()->SetSamplerStates( sampler, uTexWrap, vTexWrap, wTexWrap, minFilter, magFilter, mipFilter );
+#else
+		samplerState.m_FinestMipmapLevel = finestMipmapLevel; samplerState.m_LodBias = lodBias;
 		Dx9Device()->SetSamplerStates( sampler, uTexWrap, vTexWrap, wTexWrap, minFilter, magFilter, mipFilter, finestMipmapLevel, lodBias );
+#endif
 	}
 #else
 	SETSAMPLESTATEANDMIRROR( sampler, samplerState, D3DSAMP_ADDRESSU, m_UTexWrap, uTexWrap );
@@ -6929,8 +6928,6 @@ void CShaderAPIDx8::SetTextureState( Sampler_t sampler, ShaderAPITextureHandle_t
 	SETSAMPLESTATEANDMIRROR( sampler, samplerState, D3DSAMP_MINFILTER, m_MinFilter, minFilter );
 	SETSAMPLESTATEANDMIRROR( sampler, samplerState, D3DSAMP_MAGFILTER, m_MagFilter, magFilter );
 	SETSAMPLESTATEANDMIRROR( sampler, samplerState, D3DSAMP_MIPFILTER, m_MipFilter, mipFilter );
-	SETSAMPLESTATEANDMIRROR( sampler, samplerState, D3DSAMP_MAXMIPLEVEL, m_FinestMipmapLevel, finestMipmapLevel );
-	SETSAMPLESTATEANDMIRROR_FLOAT( sampler, samplerState, D3DSAMP_MIPMAPLODBIAS, m_LodBias, lodBias );
 	
 #endif
 }
@@ -7180,7 +7177,6 @@ ShaderAPITextureHandle_t CShaderAPIDx8::CreateTextureHandle( void )
 
 void CShaderAPIDx8::CreateTextureHandles( ShaderAPITextureHandle_t *handles, int count )
 {
-	TM_ZONE_DEFAULT( TELEMETRY_LEVEL0 );
 
 	if ( count <= 0 )
 		return;
@@ -7191,7 +7187,6 @@ void CShaderAPIDx8::CreateTextureHandles( ShaderAPITextureHandle_t *handles, int
 	ShaderAPITextureHandle_t hTexture;
 
 	{
-		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - Search", __FUNCTION__ );
 
 		for ( hTexture = m_Textures.Head(); hTexture != m_Textures.InvalidIndex(); hTexture = m_Textures.Next( hTexture ) )
 		{
@@ -7204,7 +7199,6 @@ void CShaderAPIDx8::CreateTextureHandles( ShaderAPITextureHandle_t *handles, int
 		}
 	}
 
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - Add", __FUNCTION__ );
 	while ( idxCreating < count )
 		handles[ idxCreating ++ ] = m_Textures.AddToTail();
 }
@@ -7242,11 +7236,9 @@ void CShaderAPIDx8::CreateTextures(
 	const char *pDebugName,
 	const char *pTextureGroupName )
 {
-	TM_ZONE_DEFAULT( TELEMETRY_LEVEL0 );
 
 	LOCK_SHADERAPI();
 
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - PostLock", __FUNCTION__ );
 
 	Assert( this == g_pShaderAPI );
 
@@ -7292,14 +7284,13 @@ void CShaderAPIDx8::CreateTextures(
 	Texture_t **arrTxp = ( Texture_t ** ) stackalloc( count * sizeof( Texture_t * ) );
 
 	unsigned short usSetFlags = 0;
-	usSetFlags |= ( IsPosix() || ( creationFlags & (TEXTURE_CREATE_DYNAMIC | TEXTURE_CREATE_MANAGED) ) ) ? Texture_t::IS_LOCKABLE : 0;
+	usSetFlags |= ( IsOpenGL() || ( creationFlags & (TEXTURE_CREATE_DYNAMIC | TEXTURE_CREATE_MANAGED) ) ) ? Texture_t::IS_LOCKABLE : 0;
 	usSetFlags |= ( creationFlags & TEXTURE_CREATE_VERTEXTEXTURE) ? Texture_t::IS_VERTEX_TEXTURE : 0;
 #if defined( _X360 )
 	usSetFlags |= ( creationFlags & TEXTURE_CREATE_RENDERTARGET ) ? Texture_t::IS_RENDER_TARGET : 0;
 	usSetFlags |= ( creationFlags & TEXTURE_CREATE_CANCONVERTFORMAT ) ? Texture_t::CAN_CONVERT_FORMAT : 0;
 #endif
 
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - CreateFrames", __FUNCTION__ );
 
 	for ( int idxFrame = 0; idxFrame < count; ++ idxFrame )
 	{
@@ -7335,7 +7326,6 @@ void CShaderAPIDx8::CreateTextures(
 		// Set the initial texture state
 		if ( numCopies <= 1 )
 		{
-			tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - CreateD3DTexture", __FUNCTION__ );
 
 			pTexture->m_NumCopies = 1;
 			pD3DTex = CreateD3DTexture( width, height, depth, dstImageFormat, numMipLevels, creationFlags, (char*)pDebugName );
@@ -7343,7 +7333,6 @@ void CShaderAPIDx8::CreateTextures(
 		}
 		else
 		{
-			tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - CreateD3DTexture", __FUNCTION__ );
 
 			pTexture->m_NumCopies = numCopies;
 			{
@@ -8142,7 +8131,6 @@ void CShaderAPIDx8::AdvanceCurrentCopy( ShaderAPITextureHandle_t hTexture )
 bool CShaderAPIDx8::TexLock( int level, int cubeFaceID, int xOffset, int yOffset, 
 								int width, int height, CPixelWriter& writer )
 {
-	tmZone( TELEMETRY_LEVEL2, TMZF_NONE, "%s", __FUNCTION__ );
 
 	LOCK_SHADERAPI();
 
@@ -8192,7 +8180,6 @@ bool CShaderAPIDx8::TexLock( int level, int cubeFaceID, int xOffset, int yOffset
 
 void CShaderAPIDx8::TexUnlock( )
 {
-	tmZone( TELEMETRY_LEVEL2, TMZF_NONE, "%s", __FUNCTION__ );
 
 	LOCK_SHADERAPI();
 	if ( m_ModifyTextureLockedLevel >= 0 )
@@ -8477,29 +8464,6 @@ void CShaderAPIDx8::TexSetPriority( int priority )
 #endif
 }
 
-void CShaderAPIDx8::TexLodClamp( int finest )
-{
-	LOCK_SHADERAPI();
-
-	ShaderAPITextureHandle_t hModifyTexture = GetModifyTextureHandle();
-	if ( hModifyTexture == INVALID_SHADERAPI_TEXTURE_HANDLE )
-		return;
-
-	Texture_t& tex = GetTexture( hModifyTexture );
-	tex.m_FinestMipmapLevel = finest;
-}
-
-void CShaderAPIDx8::TexLodBias( float bias )
-{
-	LOCK_SHADERAPI();
-
-	ShaderAPITextureHandle_t hModifyTexture = GetModifyTextureHandle();
-	if ( hModifyTexture == INVALID_SHADERAPI_TEXTURE_HANDLE )
-		return;
-
-	Texture_t& tex = GetTexture( hModifyTexture );
-	tex.m_LodBias = bias;
-}
 
 
 
@@ -9115,260 +9079,6 @@ void CShaderAPIDx8::CopyRenderTargetToTextureEx( ShaderAPITextureHandle_t textur
 #endif
 }
 
-void CShaderAPIDx8::CopyRenderTargetToScratchTexture( ShaderAPITextureHandle_t srcRt, ShaderAPITextureHandle_t dstTex, Rect_t *pSrcRect, Rect_t *pDstRect )
-{
-	LOCK_SHADERAPI();
-
-	if  ( !TextureIsAllocated( srcRt ) || !TextureIsAllocated( dstTex ) )
-	{
-		Assert( !"Fix that render target or dest texture aren't allocated." );
-		return;
-	}
-
-	HRESULT hr = D3D_OK;
-
-	IDirect3DSurface9* srcSurf = NULL;
-	AssertValidTextureHandle( srcRt );
-	Texture_t *pSrcRt = &GetTexture( srcRt );
-	Assert( pSrcRt );
-	IDirect3DTexture *pD3DSrcRt = ( IDirect3DTexture * ) pSrcRt->GetTexture();
-	Assert( pD3DSrcRt );
-	hr = pD3DSrcRt->GetSurfaceLevel( 0, &srcSurf );
-	Assert( SUCCEEDED( hr ) && srcSurf );
-
-	IDirect3DSurface9* dstSurf = NULL;
-	AssertValidTextureHandle( dstTex );
-	Texture_t *pDstTex = &GetTexture( dstTex );
-	Assert( pDstTex );
-	IDirect3DTexture *pD3DDstTex = ( IDirect3DTexture * ) pDstTex->GetTexture();
-	Assert( pD3DDstTex );
-	hr = pD3DDstTex->GetSurfaceLevel( 0, &dstSurf );
-	Assert( SUCCEEDED( hr ) && dstSurf );
-
-	// This does it.
-	hr = Dx9Device()->GetRenderTargetData( srcSurf, dstSurf );
-	Assert( SUCCEEDED( hr ) );
-
-	srcSurf->Release();
-	dstSurf->Release();
-}
-
-//-------------------------------------------------------------------------
-// Allows locking and unlocking of very specific surface types. pOutBits and pOutPitch will not be touched if 
-// the lock fails.
-//-------------------------------------------------------------------------
-void CShaderAPIDx8::LockRect( void** pOutBits, int* pOutPitch, ShaderAPITextureHandle_t texHandle, int mipmap, int x, int y, int w, int h, bool bWrite, bool bRead )
-{
-	LOCK_SHADERAPI();
-
-	Assert( pOutBits );
-	Assert( pOutPitch );
-
-	if ( !TextureIsAllocated( texHandle ) )
-	{
-		Assert( !"Fix that texture isn't allocated." );
-		return;
-	}
-
-	HRESULT hr = D3D_OK;
-	IDirect3DSurface9* surf = NULL;
-	AssertValidTextureHandle( texHandle );
-	Texture_t *pTex = &GetTexture( texHandle );
-	Assert( pTex );
-	IDirect3DTexture *pD3DTex = ( IDirect3DTexture * ) pTex->GetTexture();
-	Assert( pD3DTex );
-
-	hr = pD3DTex->GetSurfaceLevel( mipmap, &surf );
-	Assert( SUCCEEDED( hr ) && surf );
-
-	D3DLOCKED_RECT lockRect = { 0 };
-	RECT srcRect = { x, y, w, h };
-	DWORD flags = 0;
-
-	if ( !bRead && !bWrite )
-	{
-		Assert( !"Asking to neither read nor write? Probably a caller bug." );
-		goto cleanup;
-	}
-
-	if (  bRead && !bWrite )
-		flags = D3DLOCK_READONLY;
-
-	hr = surf->LockRect( &lockRect, &srcRect, flags );
-	if ( FAILED( hr ) )
-	{
-		Assert( !"Lock failed, look into why." );
-		goto cleanup;
-	}
-
-	(*pOutBits)  = lockRect.pBits;
-	(*pOutPitch) = lockRect.Pitch;
-
-cleanup:
-	surf->Release();
-}
-
-void CShaderAPIDx8::UnlockRect( ShaderAPITextureHandle_t texHandle, int mipmap )
-{
-	LOCK_SHADERAPI();
-
-	if ( !TextureIsAllocated( texHandle ) )
-	{
-		Assert( !"Fix that texture isn't allocated." );
-		return;
-	}
-
-	HRESULT hr = D3D_OK;
-	IDirect3DSurface9* surf = NULL;
-	AssertValidTextureHandle( texHandle );
-	Texture_t *pTex = &GetTexture( texHandle );
-	Assert( pTex );
-	IDirect3DTexture *pD3DTex = ( IDirect3DTexture * ) pTex->GetTexture();
-	Assert( pD3DTex );
-
-	hr = pD3DTex->GetSurfaceLevel( mipmap, &surf );
-	Assert( SUCCEEDED( hr ) && surf );
-
-	hr = surf->UnlockRect();
-	Assert( SUCCEEDED( hr ) );
-
-	surf->Release();
-}
-
-static float GetAspectRatio( const Texture_t* pTex )
-{
-	Assert( pTex );
-	if ( pTex->m_Height != 0 )
-		return float( pTex->m_Width ) / float( pTex->m_Height );
-
-	Assert( !"Height of texture is 0, that seems like a bug." );
-	return 0.0f;
-}
-
-struct TextureExtents_t
-{
-	int width;
-	int height;
-	int depth;
-	int mipmaps;
-
-	int fine;
-	int coarse;
-
-	TextureExtents_t() : width( 0 ), height( 0 ), depth( 0 ), mipmaps( 0 ), fine( 0 ), coarse( 0 ) { }
-};
-
-// Returns positive integer on success, 0 or <0 on failure.
-static int FindCommonMipmapRange( int *pOutSrcFine, int *pOutDstFine, Texture_t *pSrcTex, Texture_t *pDstTex )
-{
-	Assert( pOutSrcFine && pOutDstFine );
-	Assert( pSrcTex && pDstTex );
-
-	if ( GetAspectRatio( pSrcTex ) != GetAspectRatio( pDstTex ) )
-		return 0;
-
-	TextureExtents_t src, 
-		             dst;
-
-	// LOD Clamp indicates that there's no actual data in the finer mipmap levels yet, so respect it when determining
-	// the source and destination levels that could have data.
-	const int srcLodClamp = pSrcTex->GetLodClamp();
-	src.width =  Max( 1, pSrcTex->GetWidth()  >> srcLodClamp );
-	src.height = Max( 1, pSrcTex->GetHeight() >> srcLodClamp );
-	src.depth =  Max( 1, pSrcTex->GetDepth()  >> srcLodClamp );
-	src.mipmaps = pSrcTex->m_NumLevels - srcLodClamp;
-	Assert( src.mipmaps >= 1 );
-	
-
-	const int dstLodClamp = pDstTex->GetLodClamp();
-	dst.width =  Max( 1, pDstTex->GetWidth()  >> dstLodClamp );
-	dst.height = Max( 1, pDstTex->GetHeight() >> dstLodClamp );
-	dst.depth =  Max( 1, pDstTex->GetDepth()  >> dstLodClamp );
-	dst.mipmaps = pDstTex->m_NumLevels - dstLodClamp;
-	Assert( dst.mipmaps >= 1 );
-
-	TextureExtents_t *pLarger = NULL, 
-		             *pSmaller = NULL;
-
-	if ( src.width >= dst.width && src.height >= dst.height && src.depth >= dst.depth )
-	{
-		pLarger = &src;
-		pSmaller = &dst;
-	}
-	else
-	{
-		pLarger = &dst;
-		pSmaller = &src;
-	}
-
-	// Since we are same aspect ratio, only need to test one dimension
-	while ( ( pLarger->width >> pLarger->fine ) > pSmaller->width )
-	{
-		++pLarger->fine;
-		--pLarger->mipmaps;
-	}
-
-	( *pOutSrcFine ) = src.fine;
-	( *pOutDstFine ) = dst.fine;
-
-	return Min( src.mipmaps, dst.mipmaps );
-}
-
-void CShaderAPIDx8::CopyTextureToTexture( ShaderAPITextureHandle_t srcTex, ShaderAPITextureHandle_t dstTex )
-{
-	LOCK_SHADERAPI();
-
-	AssertValidTextureHandle( srcTex );
-	AssertValidTextureHandle( dstTex );
-
-	Assert( TextureIsAllocated( srcTex ) && TextureIsAllocated( dstTex ) );
-
-	Texture_t *pSrcTex = &GetTexture( srcTex );
-	Texture_t *pDstTex = &GetTexture( dstTex );
-
-	Assert( pSrcTex && pDstTex );
-
-	// Must have same image format
-	Assert( pSrcTex->GetImageFormat() == pDstTex->GetImageFormat() );
-
-	int srcFine = 0,
-		dstFine = 0;
-	
-	int mipmapCount = FindCommonMipmapRange( &srcFine, &dstFine, pSrcTex, pDstTex );
-	
-	if ( mipmapCount <= 0 )
-	{
-		// This is legit for things that are streamed in that are very small (near the 32x32 cutoff we do at the 
-		// tip of the mipmap pyramid). But leaving it here because it's useful if you're tracking a specific bug.
-		// Warning( "Attempted to copy textures that had non-overlapping mipmap pyramids. This has failed and no copy has taken place.\n" );
-		return;
-	}
-
-	IDirect3DTexture* pSrcD3DTex = ( IDirect3DTexture * ) pSrcTex->GetTexture();
-	IDirect3DTexture* pDstD3DTex = ( IDirect3DTexture * ) pDstTex->GetTexture();
-
-	HRESULT hr = S_OK;
-	for ( int i = 0; i < mipmapCount; ++i )
-	{
-		int srcMipmap = srcFine + i;
-		int dstMipmap = dstFine + i;
-
-		IDirect3DSurface9* pSrcSurf = NULL;
-		IDirect3DSurface9* pDstSurf = NULL;
-
-		hr = pSrcD3DTex->GetSurfaceLevel( srcMipmap, &pSrcSurf );
-		Assert( SUCCEEDED( hr ) && pSrcSurf );
-
-		hr = pDstD3DTex->GetSurfaceLevel( dstMipmap, &pDstSurf );
-		Assert( SUCCEEDED( hr ) && pDstSurf );
-
-		hr = g_pD3DDevice->StretchRect( pSrcSurf, NULL, pDstSurf, NULL, D3DTEXF_NONE );
-		Assert( SUCCEEDED( hr ) );
-
-		pSrcSurf->Release();
-		pDstSurf->Release();
-	}
-}
 
 
 
@@ -9870,8 +9580,6 @@ void CShaderAPIDx8::SpewBoardState()
 		sprintf(buf,"	Mag Filter: %d Min Filter: %d Mip Filter: %d\n",
 			SamplerState(i).m_MagFilter, SamplerState(i).m_MinFilter,
 			SamplerState(i).m_MipFilter );
-		sprintf(buf,"   MaxMipLevel: %d\n", SamplerState(i).m_FinestMipmapLevel );
-		Plat_DebugString(buf);
 	}
 #else
 	Plat_DebugString("::SpewBoardState() Not Implemented Yet");
@@ -10285,7 +9993,9 @@ void CShaderAPIDx8::LoadMatrix( float *m )
 
 	if (MatrixIsChanging())
 	{
-		m_pMatrixStack[m_CurrStack]->LoadMatrix( (D3DXMATRIX*)m );
+		D3DXMATRIX mat;
+		memcpy( &mat, m, sizeof( mat ) );
+		m_pMatrixStack[m_CurrStack]->LoadMatrix( &mat );
 		UpdateMatrixTransform();
 	}
 }
@@ -10357,7 +10067,9 @@ void CShaderAPIDx8::MultMatrix( float *m )
 {
 	if (MatrixIsChanging())
 	{
-		m_pMatrixStack[m_CurrStack]->MultMatrix( (D3DXMATRIX*)m );
+		D3DXMATRIX mat;
+		memcpy( &mat, m, sizeof( mat ) );
+		m_pMatrixStack[m_CurrStack]->MultMatrix( &mat );
 		UpdateMatrixTransform();
 	}
 }
@@ -10366,7 +10078,9 @@ void CShaderAPIDx8::MultMatrixLocal( float *m )
 {
 	if (MatrixIsChanging())
 	{
-		m_pMatrixStack[m_CurrStack]->MultMatrixLocal( (D3DXMATRIX*)m );
+		D3DXMATRIX mat;
+		memcpy( &mat, m, sizeof( mat ) );
+		m_pMatrixStack[m_CurrStack]->MultMatrixLocal( &mat );
 		UpdateMatrixTransform();
 	}
 }
@@ -10763,12 +10477,10 @@ void CShaderAPIDx8::UpdateVertexShaderMatrix( int iMatrix )
 void CShaderAPIDx8::SetVertexShaderStateSkinningMatrices()
 {
 	//GLM_FUNC;
-	// casting from 4x3 matrices to a 4x4 D3DXMATRIX, need 4 floats of overflow
-	float results[12+4];
-
 	// get the first one from the MATERIAL_MODEL matrix stack
-	D3DXMatrixTranspose( (D3DXMATRIX *)&results[0], &GetTransform( MATERIAL_MODEL ) );
-	memcpy( m_boneMatrix[0].Base(), results, 12 * sizeof(float) );
+	D3DXMATRIX result;
+	D3DXMatrixTranspose( &result, &GetTransform( MATERIAL_MODEL ) );
+	memcpy( m_boneMatrix[0].Base(), &result, 12 * sizeof(float) );
 
 	m_maxBoneLoaded++;
 	int matricesLoaded = max( 1, m_maxBoneLoaded );
@@ -11544,6 +11256,8 @@ void CShaderAPIDx8::SetViewports( int nCount, const ShaderViewport_t* pViewports
 			RECT viewRect;
 #if !defined( DX_TO_GL_ABSTRACTION )
 			GetClientRect( ( HWND )m_ViewHWnd, &viewRect );
+#elif defined( TOGL_OSX ) || !defined( PLATFORM_64BITS )
+			nativeGetClientRect( m_ViewHWnd, &viewRect );
 #else
 			toglGetClientRect( (VD3DHWND)m_ViewHWnd, &viewRect );
 #endif
@@ -12815,8 +12529,7 @@ void CShaderAPIDx8::GetDX9LightState( LightState_t *state ) const
 #endif	
 	
 	state->m_nNumLights = m_DynamicState.m_NumLights;
-	state->m_bStaticLightVertex = m_pRenderMesh->HasColorMesh();
-	state->m_bStaticLightTexel = false; // For now
+	state->m_bStaticLight = m_pRenderMesh->HasColorMesh();
 }
 
 MaterialFogMode_t CShaderAPIDx8::GetCurrentFogType( void ) const
@@ -13105,9 +12818,9 @@ bool CShaderAPIDx8::SupportsShadowDepthTextures( void )
 	return g_pHardwareConfig->Caps().m_bSupportsShadowDepthTextures;
 }
 
-bool CShaderAPIDx8::SupportsBorderColor( void ) const
+bool CShaderAPIDx8::SupportsNormalMapCompression( void ) const
 {
-	return g_pHardwareConfig->Caps().m_bSupportsBorderColor;
+	return g_pHardwareConfig->Caps().m_bSupportsNormalMapCompression;
 }
 
 bool CShaderAPIDx8::SupportsFetch4( void )

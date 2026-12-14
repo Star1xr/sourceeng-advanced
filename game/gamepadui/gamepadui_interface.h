@@ -1,113 +1,124 @@
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: GamepadUI module singleton and IGamepadUI interface implementation.
+//
+//===========================================================================//
+
 #ifndef GAMEPADUI_INTERFACE_H
 #define GAMEPADUI_INTERFACE_H
+
 #ifdef _WIN32
 #pragma once
 #endif
 
 #include "igamepadui.h"
-
-#include "cdll_int.h"
-#include "engine/IEngineSound.h"
-#include "gamepadui_gradient_helper.h"
-#include "GameUI/IGameUI.h"
-#include "GameUI/IGameConsole.h"
-#include "iachievementmgr.h"
-#include "ienginevgui.h"
-#include "ivrenderview.h"
-#include "materialsystem/imaterialsystem.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "gamepadui_util.h"
 #include "tier1/interface.h"
-#include "tier1/strtools.h"
-#include "vgui_controls/AnimationController.h"
-#include "vgui_controls/Panel.h"
-#include "vgui/VGUI.h"
-#include "VGuiMatSurface/IMatSystemSurface.h"
-#include "view_shared.h"
-#include "IGameUIFuncs.h"
-#include "steam/steam_api.h"
+
+class IEngineSound;
+class IEngineVGui;
+class IGameUIFuncs;
+class IMaterialSystem;
+class IMatSystemSurface;
+class ISoundEmitterSystemBase;
+class IVEngineClient;
+class IVRenderView;
+class IWorkshop;
+class IGameUI;
+class IAchievementMgr;
+class IFileSystem;
+
+namespace vgui
+{
+	class AnimationController;
+	class Panel;
+}
 
 class GamepadUIBasePanel;
+class GamepadUIFrame;
 class GamepadUIMainMenu;
 
-#define GAMEPADUI_RESOURCE_FOLDER "gamepadui" CORRECT_PATH_SEPARATOR_S
+// Forward declarations for the 6 feature panels (implemented in separate translation units)
+class GamepadUINewGamePanel;
+class GamepadUISaveGamePanel;
+class GamepadUIAchievementsPanel;
+class GamepadUIBonusMapsPanel;
+class GamepadUIOptionsPanel;
+class GamepadUIWorkshopPanel;
 
-class GamepadUIBasePanel;
-
+//-----------------------------------------------------------------------------
+// Purpose: Main GamepadUI singleton implementing IGamepadUI ("GamepadUI001")
+//-----------------------------------------------------------------------------
 class GamepadUI : public IGamepadUI
 {
 public:
-    static GamepadUI& GetInstance();
+	GamepadUI();
+	virtual ~GamepadUI();
 
-    void Initialize( CreateInterfaceFn factory ) OVERRIDE;
-    void Shutdown() OVERRIDE;
+	// IGamepadUI overrides
+	virtual void Initialize( CreateInterfaceFn factory ) OVERRIDE;
+	virtual void Shutdown() OVERRIDE;
+	virtual void OnUpdate( float flFrametime ) OVERRIDE;
+	virtual void OnLevelInitializePreEntity() OVERRIDE;
+	virtual void OnLevelInitializePostEntity() OVERRIDE;
+	virtual void OnLevelShutdown() OVERRIDE;
 
-    void OnUpdate( float flFrametime ) OVERRIDE;
-    void OnLevelInitializePreEntity() OVERRIDE;
-    void OnLevelInitializePostEntity() OVERRIDE;
-    void OnLevelShutdown() OVERRIDE;
-	
-    void VidInit() OVERRIDE;
+	// Singleton accessor
+	static GamepadUI &GetInstance();
 
-    bool IsInLevel() const;
-    bool IsInBackgroundLevel() const;
-    bool IsInMultiplayer() const;
+	// Engine / VGUI / Steam interface accessors
+	IEngineSound			*GetEngineSound() const { return m_pEngineSound; }
+	IEngineVGui				*GetEngineVGui() const { return m_pEngineVGui; }
+	IGameUIFuncs			*GetGameUIFuncs() const { return m_pGameUIFuncs; }
+	IMaterialSystem			*GetMaterialSystem() const { return m_pMaterialSystem; }
+	IMatSystemSurface		*GetMatSystemSurface() const { return m_pMatSystemSurface; }
+	ISoundEmitterSystemBase	*GetSoundEmitterSystem() const { return m_pSoundEmitterSystem; }
+	IVEngineClient			*GetEngineClient() const { return m_pEngineClient; }
+	IVRenderView			*GetRenderView() const { return m_pRenderView; }
+	IWorkshop				*GetWorkshop() const { return m_pWorkshop; }
+	IGameUI					*GetGameUI() const { return m_pGameUI; }
+	IAchievementMgr			*GetAchievementMgr() const { return m_pAchievementMgr; }
+	vgui::AnimationController *GetAnimationController() const { return m_pAnimationController; }
+	IFileSystem				*GetFileSystem() const;
 
-    bool IsGamepadUIVisible() const;
+	// Panel accessors
+	vgui::VPANEL			GetRootVPanel() const;
+	GamepadUIBasePanel		*GetBasePanel() const { return m_pBasePanel; }
+	vgui::VPANEL			GetBaseVPanel() const;
+	GamepadUIMainMenu		*GetMainMenu() const;
+	vgui::VPANEL			GetMainMenuVPanel() const;
+	GamepadUIFrame			*GetMainMenuFrame() const;
 
-    vgui::VPANEL GetRootVPanel() const;
-    vgui::Panel *GetBasePanel() const;
-    vgui::VPANEL GetBaseVPanel() const;
-    vgui::Panel *GetMainMenuPanel() const;
-    vgui::VPANEL GetMainMenuVPanel() const;
+	// Game state queries (exact retail behavior)
+	bool					IsInLevel() const;
+	bool					IsInBackgroundLevel() const;
+	bool					IsInMultiplayer() const;
+	bool					IsInMainMenu() const;
 
-    IAchievementMgr         *GetAchievementMgr()         const { return m_pAchievementMgr; }
-    IEngineSound            *GetEngineSound()            const { return m_pEngineSound; }
-    IEngineVGui             *GetEngineVGui()             const { return m_pEngineVGui; }
-    IGameUI                 *GetGameUI()                 const { return m_pGameUI; }
-    IGameConsole            *GetGameConsole()            const { return m_pGameConsole; }
-    IGameUIFuncs            *GetGameUIFuncs()            const { return m_pGameUIFuncs; }
-    IMaterialSystem         *GetMaterialSystem()         const { return m_pMaterialSystem; }
-    IMatSystemSurface       *GetMaterialSystemSurface()  const { return m_pMaterialSystemSurface; }
-    ISoundEmitterSystemBase *GetSoundEmitterSystemBase() const { return m_pSoundEmitterSystemBase; }
-    IVEngineClient          *GetEngineClient()           const { return m_pEngineClient; }
-    IVRenderView            *GetRenderView()             const { return m_pRenderView; }
-
-    vgui::AnimationController *GetAnimationController() const { return m_pAnimationController; }
-    float GetTime() const { return Plat_FloatTime(); }
-    GradientHelper *GetGradientHelper() { return &m_GradientHelper; }
-
-    void ResetToMainMenuGradients();
-
-    CSteamAPIContext* GetSteamAPIContext() { return &m_SteamAPIContext; }
-	
-    float GetScreenRatio() const { return m_flScreenRatio; }
+	// Rendering / timing / layout helpers
+	void					UpdateGradients();
+	GamepadUIGradientHelper	&GetGradientHelper() { return m_GradientHelper; }
+	const GamepadUIGradientHelper &GetGradientHelper() const { return m_GradientHelper; }
+	GamepadUIImage			*GetLogoTexture() const;
+	float					GetTime() const;
+	void					GetScreenSize( int &nWide, int &nTall ) const;
+	float					GetScreenRatio() const;
 
 private:
-
-    IEngineSound            *m_pEngineSound            = NULL;
-    IEngineVGui             *m_pEngineVGui             = NULL;
-    IGameUIFuncs            *m_pGameUIFuncs            = NULL;
-    IMaterialSystem         *m_pMaterialSystem         = NULL;
-    IMatSystemSurface       *m_pMaterialSystemSurface  = NULL;
-    ISoundEmitterSystemBase *m_pSoundEmitterSystemBase = NULL;
-    IVEngineClient          *m_pEngineClient           = NULL;
-    IVRenderView            *m_pRenderView             = NULL;
-
-    IGameUI                 *m_pGameUI                 = NULL;
-    IGameConsole            *m_pGameConsole            = NULL;
-    IAchievementMgr         *m_pAchievementMgr         = NULL;
-
-    vgui::AnimationController *m_pAnimationController = NULL;
-    GamepadUIBasePanel *m_pBasePanel = NULL;
-
-    GradientHelper m_GradientHelper;
-    CSteamAPIContext m_SteamAPIContext;
-
-    GamepadUIMainMenu* GetMainMenu() const;
-	
-    float   m_flScreenRatio = 1.0f;
-
-    static GamepadUI *s_pGamepadUI;
+	IEngineSound				*m_pEngineSound;			// +0x04
+	IEngineVGui					*m_pEngineVGui;				// +0x08
+	IGameUIFuncs				*m_pGameUIFuncs;			// +0x0c
+	IMaterialSystem				*m_pMaterialSystem;			// +0x10
+	IMatSystemSurface			*m_pMatSystemSurface;		// +0x14
+	ISoundEmitterSystemBase		*m_pSoundEmitterSystem;		// +0x18
+	IVEngineClient				*m_pEngineClient;			// +0x1c
+	IVRenderView				*m_pRenderView;				// +0x20
+	IWorkshop					*m_pWorkshop;				// +0x24
+	IGameUI						*m_pGameUI;					// +0x28
+	IAchievementMgr				*m_pAchievementMgr;			// +0x2c
+	vgui::AnimationController	*m_pAnimationController;	// +0x30
+	GamepadUIBasePanel			*m_pBasePanel;				// +0x34
+	GamepadUIGradientHelper		m_GradientHelper;			// +0x38..+0x88
 };
 
 #endif // GAMEPADUI_INTERFACE_H

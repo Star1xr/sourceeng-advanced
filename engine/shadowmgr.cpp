@@ -2048,34 +2048,35 @@ public:
 class CClipPlane
 {
 public:
-	static inline bool Inside( ShadowVertex_t const& vert )
+	static inline bool Inside( ShadowVertex_t const& vert )						
 	{
-		return DotProduct( vert.m_Position, m_pNormal ) < m_Dist;
+		return DotProduct( vert.m_Position, CurNormal() ) < m_Dist;
 	}
 
-	static inline float Clip( const Vector& one, const Vector& two )
+	static inline float Clip( const Vector& one, const Vector& two )	
 	{
 		Vector dir;
 		VectorSubtract( two, one, dir );
-		return IntersectRayWithPlane( one, dir, m_pNormal, m_Dist );
+		return IntersectRayWithPlane( one, dir, CurNormal(), m_Dist );
 	}
 
 	static inline bool IsAbove()	{return false;}
 	static inline bool IsPlane()	{return true;}
 
-	static void SetPlane( const Vector normal, float dist )
+	static void SetPlane( const Vector& normal, float dist )
 	{
-		m_pNormal = normal;
+		m_pNormal = &normal;
 		m_Dist = dist;
 	}
 
 
 private:
-	static Vector m_pNormal;
+	static const Vector &CurNormal() { return *m_pNormal; }
+	static const Vector *m_pNormal;
 	static float  m_Dist;
 };
 
-Vector CClipPlane::m_pNormal;
+const Vector *CClipPlane::m_pNormal;
 float  CClipPlane::m_Dist;
 
 static inline void ClampTexCoord( ShadowVertex_t *pInVertex, ShadowVertex_t *pOutVertex )
@@ -3718,39 +3719,46 @@ void CShadowMgr::DrawFlashlightDepthTexture( )
 			IMesh* pMesh = pRenderContext->GetDynamicMesh( true );
 
 			CMeshBuilder meshBuilder;
-			meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
+			if ( IsOpenGL() )
+			{
+				meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
 
-			meshBuilder.Position3f( wOffset, hOffset, 0.0f );
-#ifdef DX_TO_GL_ABSTRACTION
-			meshBuilder.TexCoord2f( 0, 0.0f, 1.0f );					// Posix is rotated due to render target origin differences
-#else
-			meshBuilder.TexCoord2f( 0, 0.0f, 0.0f );
-#endif
-			meshBuilder.AdvanceVertex();
+				meshBuilder.Position3f( wOffset, hOffset, 0.0f );
+				meshBuilder.TexCoord2f( 0, 0.0f, 1.0f );					// Posix is rotated due to render target origin differences
+				meshBuilder.AdvanceVertexF<VTX_HAVEPOS, 1>();
 
-			meshBuilder.Position3f( wOffset + w, hOffset, 0.0f );
-#ifdef DX_TO_GL_ABSTRACTION
-			meshBuilder.TexCoord2f( 0, 0.0f, 0.0f );
-#else
-			meshBuilder.TexCoord2f( 0, 1.0f, 0.0f );
-#endif
-			meshBuilder.AdvanceVertex();
+				meshBuilder.Position3f( wOffset + w, hOffset, 0.0f );
+				meshBuilder.TexCoord2f( 0, 0.0f, 0.0f );
+				meshBuilder.AdvanceVertexF<VTX_HAVEPOS, 1>();
 
-			meshBuilder.Position3f( wOffset + w, hOffset + h, 0.0f );
-#ifdef DX_TO_GL_ABSTRACTION
-			meshBuilder.TexCoord2f( 0, 1.0f, 0.0f );
-#else
-			meshBuilder.TexCoord2f( 0, 1.0f, 1.0f );
-#endif
-			meshBuilder.AdvanceVertex();
+				meshBuilder.Position3f( wOffset + w, hOffset + h, 0.0f );
+				meshBuilder.TexCoord2f( 0, 1.0f, 0.0f );
+				meshBuilder.AdvanceVertexF<VTX_HAVEPOS, 1>();
 
-			meshBuilder.Position3f( wOffset, hOffset + h, 0.0f );
-#ifdef DX_TO_GL_ABSTRACTION
-			meshBuilder.TexCoord2f( 0, 1.0f, 1.0f );
-#else
-			meshBuilder.TexCoord2f( 0, 0.0f, 1.0f );
-#endif			
-			meshBuilder.AdvanceVertex();
+				meshBuilder.Position3f( wOffset, hOffset + h, 0.0f );
+				meshBuilder.TexCoord2f( 0, 1.0f, 1.0f );
+				meshBuilder.AdvanceVertexF<VTX_HAVEPOS, 1>();
+			}
+			else
+			{
+				meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
+
+				meshBuilder.Position3f( wOffset, hOffset, 0.0f );
+				meshBuilder.TexCoord2f( 0, 0.0f, 0.0f );
+				meshBuilder.AdvanceVertexF<VTX_HAVEPOS, 1>();
+
+				meshBuilder.Position3f( wOffset + w, hOffset, 0.0f );
+				meshBuilder.TexCoord2f( 0, 1.0f, 0.0f );
+				meshBuilder.AdvanceVertexF<VTX_HAVEPOS, 1>();
+
+				meshBuilder.Position3f( wOffset + w, hOffset + h, 0.0f );
+				meshBuilder.TexCoord2f( 0, 1.0f, 1.0f );
+				meshBuilder.AdvanceVertexF<VTX_HAVEPOS, 1>();
+
+				meshBuilder.Position3f( wOffset, hOffset + h, 0.0f );
+				meshBuilder.TexCoord2f( 0, 0.0f, 1.0f );
+				meshBuilder.AdvanceVertexF<VTX_HAVEPOS, 1>();
+			}
 
 			meshBuilder.End();
 			pMesh->Draw();

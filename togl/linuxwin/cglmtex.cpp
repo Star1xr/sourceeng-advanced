@@ -45,9 +45,11 @@ extern ILauncherMgr *g_pLauncherMgr;
 CGLMTex *g_pFirstCGMLTex;
 #endif
 
+#if defined( OSX )
 ConVar gl_pow2_tempmem( "gl_pow2_tempmem", "0", FCVAR_INTERNAL_USE,
                         "If set, use power-of-two allocations for temporary texture memory during uploads. "
                         "May help with fragmentation on certain systems caused by heavy churn of large allocations." );
+#endif
 
 #define TEXSPACE_LOGGING 0
 
@@ -56,7 +58,7 @@ ConVar gl_pow2_tempmem( "gl_pow2_tempmem", "0", FCVAR_INTERNAL_USE,
 //	2	:	1 if not power of two
 //	1	:	1 if mipmapped
 
-bool pwroftwo (int val )
+static bool pwroftwo (int val )
 {
 	return (val & (val-1)) == 0;
 }
@@ -182,10 +184,10 @@ const GLMTexFormatDesc *GetFormatDesc( D3DFORMAT format )
 //===============================================================================
 
 
-void	InsertTexelComponentFixed( float value, int width, unsigned long *valuebuf )
+void	InsertTexelComponentFixed( float value, int width, uint32 *valuebuf )
 {
-	unsigned long	range = (1<<width);
-	unsigned long	scaled = (value * (float) range) * (range-1) / (range);
+	uint32	range = (1<<width);
+	uint32	scaled = (value * (float) range) * (range-1) / (range);
 	
 	if (scaled >= range)	DebuggerBreak();
 	
@@ -205,7 +207,7 @@ bool	GLMGenTexels( GLMGenTexelParams *params )
 	}
 	
 	// this section just generates one square chunk in the desired format
-	unsigned long *temp32 = (unsigned long*)chunkbuf;
+	uint32 *temp32 = (uint32*)chunkbuf;
 	unsigned int chunksize = 0;		// we can sanity check against the format table with this
 	
 	switch( params->m_format )
@@ -290,7 +292,7 @@ bool	GLMGenTexels( GLMGenTexelParams *params )
 			// two 565 RGB words followed by 32 bits of 2-bit interp values for a 4x4 block
 			// we write the same color to both slots and all zeroes for the mask (one color total)
 			
-			unsigned long dxt1_color = 0;
+			uint32 dxt1_color = 0;
 			
 			// generate one such word and clone it
 			InsertTexelComponentFixed( params->r, 5, &dxt1_color );
@@ -301,7 +303,7 @@ bool	GLMGenTexels( GLMGenTexelParams *params )
 			dxt1_color = dxt1_color | (dxt1_color<<16);
 			
 			// write into chunkbuf
-			*(unsigned long*)&chunkbuf[0] = dxt1_color;
+			*(uint32*)&chunkbuf[0] = dxt1_color;
 			
 			// color mask bits after that are already set to all zeroes.  chunk is done.
 			chunksize = 8;
@@ -315,14 +317,14 @@ bool	GLMGenTexels( GLMGenTexelParams *params )
 			// eight bytes of alpha (16 4-bit alpha nibbles)
 			// followed by a DXT1 block
 			
-			unsigned long dxt3_alpha = 0;
+			uint32 dxt3_alpha = 0;
 			for( int i=0; i<8; i++)
 			{
 				// splat same alpha through block
 				InsertTexelComponentFixed( params->a, 4, &dxt3_alpha );
 			}
 
-			unsigned long dxt3_color = 0;
+			uint32 dxt3_color = 0;
 			
 			// generate one such word and clone it
 			InsertTexelComponentFixed( params->r, 5, &dxt3_color );
@@ -333,10 +335,10 @@ bool	GLMGenTexels( GLMGenTexelParams *params )
 			dxt3_color = dxt3_color | (dxt3_color<<16);
 			
 			// write into chunkbuf
-			*(unsigned long*)&chunkbuf[0] = dxt3_alpha;
-			*(unsigned long*)&chunkbuf[4] = dxt3_alpha;
-			*(unsigned long*)&chunkbuf[8] = dxt3_color;
-			*(unsigned long*)&chunkbuf[12] = dxt3_color;
+			*(uint32*)&chunkbuf[0] = dxt3_alpha;
+			*(uint32*)&chunkbuf[4] = dxt3_alpha;
+			*(uint32*)&chunkbuf[8] = dxt3_color;
+			*(uint32*)&chunkbuf[12] = dxt3_color;
 
 			chunksize = 16;
 		}			
@@ -351,12 +353,12 @@ bool	GLMGenTexels( GLMGenTexelParams *params )
 			// the 8 alpha bytes are 2 bytes of endpoint alpha values, then 16x3 bits of interpolants.
 			// so to write a single alpha value, just figure out the value, store it in both the first two bytes then store zeroes.
 			
-			InsertTexelComponentFixed( params->a, 8, (unsigned long*)&chunkbuf[0] );
-			InsertTexelComponentFixed( params->a, 8, (unsigned long*)&chunkbuf[0] );
+			InsertTexelComponentFixed( params->a, 8, (uint32*)&chunkbuf[0] );
+			InsertTexelComponentFixed( params->a, 8, (uint32*)&chunkbuf[0] );
 			// rest of the alpha mask was already zeroed.
 			
 			// now do colors
-			unsigned long dxt5_color = 0;
+			uint32 dxt5_color = 0;
 			
 			// generate one such word and clone it
 			InsertTexelComponentFixed( params->r, 5, &dxt5_color );
@@ -367,8 +369,8 @@ bool	GLMGenTexels( GLMGenTexelParams *params )
 			dxt5_color = dxt5_color | (dxt5_color<<16);
 			
 			// write into chunkbuf
-			*(unsigned long*)&chunkbuf[8] = dxt5_color;
-			*(unsigned long*)&chunkbuf[12] = dxt5_color;
+			*(uint32*)&chunkbuf[8] = dxt5_color;
+			*(uint32*)&chunkbuf[12] = dxt5_color;
 
 			chunksize = 16;
 		}
@@ -391,11 +393,11 @@ bool	GLMGenTexels( GLMGenTexelParams *params )
 			// R and G wind up in the first 32 bits
 			// B and A wind up in the second 32 bits
 			
-			InsertTexelComponentFixed( params->a, 16, (unsigned long*)&chunkbuf[4] );	// winds up as MSW of second word (note [4]) - thus last in RAM
-			InsertTexelComponentFixed( params->b, 16, (unsigned long*)&chunkbuf[4] );
+			InsertTexelComponentFixed( params->a, 16, (uint32*)&chunkbuf[4] );	// winds up as MSW of second word (note [4]) - thus last in RAM
+			InsertTexelComponentFixed( params->b, 16, (uint32*)&chunkbuf[4] );
 
-			InsertTexelComponentFixed( params->g, 16, (unsigned long*)&chunkbuf[0] );
-			InsertTexelComponentFixed( params->r, 16, (unsigned long*)&chunkbuf[0] );	// winds up as LSW of first word, thus first in RAM
+			InsertTexelComponentFixed( params->g, 16, (uint32*)&chunkbuf[0] );
+			InsertTexelComponentFixed( params->r, 16, (uint32*)&chunkbuf[0] );	// winds up as LSW of first word, thus first in RAM
 			
 			chunksize = 8;
 		break;
@@ -704,6 +706,11 @@ void CGLMTexLayoutTable::DumpStats( )
 	}
 }
 
+#if !defined( OSX )
+ConVar gl_enabletexsubimage( "gl_enabletexsubimage", "1" );
+ConVar gl_texclientstorage( "gl_texclientstorage", "1" );		// default 1 for L4D2
+#endif
+
 ConVar gl_texmsaalog ( "gl_texmsaalog", "0");
 
 ConVar gl_rt_forcergba ( "gl_rt_forcergba", "1" );	// on teximage of a renderable tex, pass GL_RGBA in place of GL_BGRA
@@ -712,7 +719,29 @@ ConVar gl_minimize_rt_tex ( "gl_minimize_rt_tex", "0" );	// if 1, set the GL_TEX
 ConVar gl_minimize_all_tex ( "gl_minimize_all_tex", "1" );	// if 1, set the GL_TEXTURE_MINIMIZE_STORAGE_APPLE texture parameter to cut off mipmaps for textures which are unmipped
 ConVar gl_minimize_tex_log ( "gl_minimize_tex_log", "0" );	// if 1, printf the names of the tex that got minimized
 
+#if !defined( OSX )
+void CGLMTex::AllocBacking()
+{
+	ReleaseBacking();
+	m_backing = (char *)malloc( m_layout->m_storageTotalSize );
+	memset( m_backing, 0, m_layout->m_storageTotalSize );
+}
+
+void CGLMTex::ReleaseBacking()
+{
+	if ( m_backing )
+	{
+		free( m_backing );
+		m_backing = NULL;
+	}
+}
+#endif
+
+#if !defined( OSX )
+CGLMTex::CGLMTex( GLMContext *ctx, GLMTexLayout *layout, const char *debugLabel )
+#else
 CGLMTex::CGLMTex( GLMContext *ctx, GLMTexLayout *layout, uint levels, const char *debugLabel )
+#endif
 {
 #if GLMDEBUG
 	m_pPrevTex = NULL;
@@ -747,6 +776,9 @@ CGLMTex::CGLMTex( GLMContext *ctx, GLMTexLayout *layout, uint levels, const char
 
 	m_maxActiveMip = -1;	//index of highest mip that has been written - increase as each mip arrives
 	m_minActiveMip = 999;	//index of lowest mip that has been written - lower it as each mip arrives
+#if !defined( OSX )
+	m_mipCount = m_layout->m_mipCount;
+#endif
 	
 	// note context owner
 	m_ctx = ctx;
@@ -758,15 +790,24 @@ CGLMTex::CGLMTex( GLMContext *ctx, GLMTexLayout *layout, uint levels, const char
 	m_rtAttachCount = 0;
 	
 	// come up with a GL name for this texture.
+#if !defined( OSX )
+	gGL->glGenTextures( 1, &m_texName );
+#else
 	m_texName = ctx->CreateTex( m_texGLTarget, m_layout->m_format->m_glIntFormat );
+#endif
 
 	m_pBlitSrcFBO = NULL;
 	m_pBlitDstFBO = NULL;
 
+#if !defined( OSX )
+	//sense whether to try and apply client storage upon teximage/subimage
+	m_texClientStorage = gl_texclientstorage.GetInt() != 0;
+#else
 	// Sense whether to try and apply client storage upon teximage/subimage.
 	//  This should only be true if we're running on OSX 10.6 or it was explicitly
 	//  enabled with -gl_texclientstorage on the command line.
 	m_texClientStorage = ctx->m_bTexClientStorage;
+#endif
 	
 	// flag that we have not yet been explicitly kicked into VRAM..
 	m_texPreloaded = false;
@@ -818,15 +859,32 @@ CGLMTex::CGLMTex( GLMContext *ctx, GLMTexLayout *layout, uint levels, const char
 	ctx->BindTexToTMU( this, 0 );
 
 	m_SamplingParams.SetToDefaults();
+#if !defined( OSX )
+	m_SamplingParams.SetToTargetTexture( m_texGLTarget );
+	gGL->glTexParameteri( m_texGLTarget, GL_TEXTURE_MAX_LEVEL, m_layout->m_mipCount - 1 );
+#else
 	m_SamplingParams.SetToTarget( m_texGLTarget );
+#ifdef OSX
+	gGL->glTexParameteri( m_texGLTarget, GL_TEXTURE_MAX_LEVEL, m_layout->m_mipCount - 1 );
+#endif
+#endif
 	
 	// OK, our texture now exists and is bound on the active TMU.  Not drawable yet though.
 		
 	// Create backing storage and fill it
+#if !defined( OSX )
+	m_backing = NULL;
+	if ( !(layout->m_key.m_texFlags & kGLMTexRenderable) )
+#else
 	if ( !(layout->m_key.m_texFlags & kGLMTexRenderable) && m_texClientStorage )
+#endif
 	{
+#if !defined( OSX )
+		AllocBacking();
+#else
 		m_backing = (char *)malloc( m_layout->m_storageTotalSize );
 		memset( m_backing, 0, m_layout->m_storageTotalSize );
+#endif
 		
 		// track bytes allocated for non-RT's
 		int formindex = sEncodeLayoutAsIndex( &layout->m_key );
@@ -843,7 +901,9 @@ CGLMTex::CGLMTex( GLMContext *ctx, GLMTexLayout *layout, uint levels, const char
 	}
 	else
 	{
+#if defined( OSX )
 		m_backing = NULL;
+#endif
 		
 		m_texClientStorage = false;
 	}		
@@ -926,7 +986,11 @@ CGLMTex::CGLMTex( GLMContext *ctx, GLMTexLayout *layout, uint levels, const char
 	#endif
 	
 	//if (pushRenderableSlices || pushTexSlices)
+#if !defined( OSX )
+	if (1)
+#else
 	if ( !( ( layout->m_key.m_texFlags & kGLMTexMipped ) && ( levels == ( unsigned ) m_layout->m_mipCount ) ) )
+#endif
 	{
 		for( int face=0; face <m_layout->m_faceCount; face++)
 		{
@@ -1020,7 +1084,11 @@ CGLMTex::~CGLMTex( )
 	// if all that is OK, then delete the underlying tex
 	if ( m_texName )
 	{
+#if !defined( OSX )
+		gGL->glDeleteTextures( 1, &m_texName );
+#else
 		m_ctx->DestroyTex( m_texGLTarget, m_layout, m_texName );
+#endif
 		m_texName = 0;
 	}
 		
@@ -1182,7 +1250,9 @@ void CGLMTex::ReadTexels( GLMTexLockDesc *desc, bool readWholeSlice )
 }
 
 // TexSubImage should work properly on every driver stack and GPU--enabling by default.
+#if defined( OSX )
 ConVar	gl_enabletexsubimage( "gl_enabletexsubimage", "1" );
+#endif
 
 void CGLMTex::WriteTexels( GLMTexLockDesc *desc, bool writeWholeSlice, bool noDataWrite )
 {
@@ -1271,14 +1341,18 @@ void CGLMTex::WriteTexels( GLMTexLockDesc *desc, bool writeWholeSlice, bool noDa
 	{
 		m_maxActiveMip = desc->m_req.m_mip;
 
+#if defined( OSX )
 		gGL->glTexParameteri( target, GL_TEXTURE_MAX_LEVEL, desc->m_req.m_mip);
+#endif
 	}
 	
 	if (desc->m_req.m_mip < m_minActiveMip)
 	{
 		m_minActiveMip = desc->m_req.m_mip;
 		
+#if defined( OSX )
 		gGL->glTexParameteri( target, GL_TEXTURE_BASE_LEVEL, desc->m_req.m_mip);
+#endif
 	}
 
 	if (needsExpand)
@@ -1446,7 +1520,11 @@ void CGLMTex::WriteTexels( GLMTexLockDesc *desc, bool writeWholeSlice, bool noDa
 				
 				gGL->glCompressedTexImage3D(	target,						// target
 										desc->m_req.m_mip,			// level
+#if !defined( OSX )
+										format->m_glIntFormat,		// internalformat
+#else
 										intformat,					// internalformat
+#endif
 										slice->m_xSize,				// width
 										slice->m_ySize,				// height
 										slice->m_zSize,				// depth
@@ -1460,7 +1538,11 @@ void CGLMTex::WriteTexels( GLMTexLockDesc *desc, bool writeWholeSlice, bool noDa
 				// http://www.opengl.org/sdk/docs/man/xhtml/glTexImage3D.xml
 				gGL->glTexImage3D(			target,						// target
 										desc->m_req.m_mip,			// level
+#if !defined( OSX )
+										format->m_glIntFormat,		// internalformat
+#else
 										intformat,					// internalformat
+#endif
 										slice->m_xSize,				// width
 										slice->m_ySize,				// height
 										slice->m_zSize,				// depth
@@ -1529,6 +1611,9 @@ void CGLMTex::Lock( GLMTexLockParams *params, char** addressOut, int* yStrideOut
 	// so step 1 is unambiguous.  If there's no backing storage, make some.
 	if (!m_backing)
 	{
+#if !defined( OSX )
+		AllocBacking();
+#else
 		if ( gl_pow2_tempmem.GetBool() )
 		{
 			uint32_t unStoragePow2 = m_layout->m_storageTotalSize;
@@ -1546,6 +1631,7 @@ void CGLMTex::Lock( GLMTexLockParams *params, char** addressOut, int* yStrideOut
 		{
 			m_backing = (char *)calloc( m_layout->m_storageTotalSize, 1 );
 		}
+#endif
 
 		// clear the kSliceStorageValid bit on all slices
 		for( int i=0; i<m_layout->m_sliceCount; i++)
@@ -1760,6 +1846,7 @@ void CGLMTex::Unlock( GLMTexLockParams *params )
 			m_sliceFlags[slice] &= ~( kSliceLocked | kSliceFullyDirty );
 		}
 		
+#if defined( OSX )
 		// The 3D texture upload code seems to rely on the host copy, probably
 		// because it reuploads the whole thing each slice; we only use 3D textures
 		// for the 32x32x32 colorpsace conversion lookups and debugging the problem
@@ -1769,6 +1856,7 @@ void CGLMTex::Unlock( GLMTexLockParams *params )
 			free(m_backing);
 			m_backing = NULL;
 		}
+#endif
 	}
 }
 
@@ -1860,15 +1948,6 @@ void CGLMTex::HandleSRGBMismatch( bool srgb, int &srgbFlipCount )
 		}
 #endif // GLMDEBUG
 
-#if GLMDEBUG && 0
-		//"toi" = texture of interest
-		static char s_toi[256] = "colorcorrection";
-		if (strstr( texname, s_toi ))
-		{
-			// breakpoint on this if you like
-			GLMPRINTF(( "srgb change %d for %s", m_srgbFlipCount, texname ));
-		}
-#endif
 
 		// re-submit the tex unless we're stifling it
 		static bool s_nosrgbflips = CommandLine()->FindParm( "-glmnosrgbflips" );

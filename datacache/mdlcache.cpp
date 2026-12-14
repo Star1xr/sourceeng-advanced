@@ -36,34 +36,7 @@
 #include "functors.h"
 
 // XXX remove this later. (henryg)
-#if 0 && defined(_DEBUG) && defined(_WIN32) && !defined(_X360)
-typedef struct LARGE_INTEGER { unsigned long long QuadPart; } LARGE_INTEGER;
-extern "C" void __stdcall OutputDebugStringA( const char *lpOutputString );
-extern "C" long __stdcall QueryPerformanceCounter( LARGE_INTEGER *lpPerformanceCount );
-extern "C" long __stdcall QueryPerformanceFrequency( LARGE_INTEGER *lpPerformanceCount );
-namespace {
-	class CDebugMicroTimer
-	{
-	public:
-		CDebugMicroTimer(const char* n) : name(n) { QueryPerformanceCounter(&start); }
-		~CDebugMicroTimer() {
-			LARGE_INTEGER end;
-			char outbuf[128];
-			QueryPerformanceCounter(&end);
-			if (!freq) QueryPerformanceFrequency((LARGE_INTEGER*)&freq);
-			V_snprintf(outbuf, 128, "%s %6d us\n", name, (int)((end.QuadPart - start.QuadPart) * 1000000 / freq));
-			OutputDebugStringA(outbuf);
-		}
-		LARGE_INTEGER start;
-		const char* name;
-		static long long freq;
-	};
-	long long CDebugMicroTimer::freq = 0;
-}
-#define DEBUG_SCOPE_TIMER(name) CDebugMicroTimer dbgLocalTimer(#name)
-#else
 #define DEBUG_SCOPE_TIMER(name) (void)0
-#endif
 
 #ifdef _RETAIL
 #define NO_LOG_MDLCACHE 1
@@ -185,9 +158,9 @@ private:
 //-----------------------------------------------------------------------------
 static ConVar r_rootlod( "r_rootlod", "0", FCVAR_ARCHIVE );
 static ConVar mod_forcedata( "mod_forcedata", ( AsyncMdlCache() ) ? "0" : "1",	0, "Forces all model file data into cache on model load." );
-static ConVar mod_test_not_available( "mod_test_not_available", "0", FCVAR_CHEAT );
-static ConVar mod_test_mesh_not_available( "mod_test_mesh_not_available", "0", FCVAR_CHEAT );
-static ConVar mod_test_verts_not_available( "mod_test_verts_not_available", "0", FCVAR_CHEAT );
+static ConVar mod_test_not_available( "mod_test_not_available", "0", 0 );
+static ConVar mod_test_mesh_not_available( "mod_test_mesh_not_available", "0", 0 );
+static ConVar mod_test_verts_not_available( "mod_test_verts_not_available", "0", 0 );
 static ConVar mod_load_mesh_async( "mod_load_mesh_async", ( AsyncMdlCache() ) ? "1" : "0" );
 static ConVar mod_load_anims_async( "mod_load_anims_async", ( IsX360() || AsyncMdlCache() ) ? "1" : "0" );
 static ConVar mod_load_vcollide_async( "mod_load_vcollide_async",  ( AsyncMdlCache() ) ? "1" : "0" );
@@ -235,12 +208,15 @@ struct AsyncInfo_t
 	int					iAnimBlock;
 };
 
+#if !defined( PLATFORM_64BITS )
+const int NO_ASYNC = CUtlLinkedList< AsyncInfo_t >::InvalidIndex();
+#else
 const intp NO_ASYNC = CUtlFixedLinkedList< AsyncInfo_t >::InvalidIndex();
+#endif
 
 //-------------------------------------
 
 CUtlMap<int, intp> g_AsyncInfoMap( DefLessFunc( int ) );
-CThreadFastMutex g_AsyncInfoMapMutex;
 
 inline int MakeAsyncInfoKey( MDLHandle_t hModel, MDLCacheDataType_t type, int iAnimBlock )
 {
@@ -250,7 +226,6 @@ inline int MakeAsyncInfoKey( MDLHandle_t hModel, MDLCacheDataType_t type, int iA
 
 inline intp GetAsyncInfoIndex( MDLHandle_t hModel, MDLCacheDataType_t type, int iAnimBlock = 0 )
 {
-	AUTO_LOCK( g_AsyncInfoMapMutex );
 	int key = MakeAsyncInfoKey( hModel, type, iAnimBlock );
 	int i = g_AsyncInfoMap.Find( key );
 	if ( i == g_AsyncInfoMap.InvalidIndex() )
@@ -262,7 +237,6 @@ inline intp GetAsyncInfoIndex( MDLHandle_t hModel, MDLCacheDataType_t type, int 
 
 inline intp SetAsyncInfoIndex( MDLHandle_t hModel, MDLCacheDataType_t type, int iAnimBlock, intp index )
 {
-	AUTO_LOCK( g_AsyncInfoMapMutex );
 	Assert( index == NO_ASYNC || GetAsyncInfoIndex( hModel, type, iAnimBlock ) == NO_ASYNC );
 	int key = MakeAsyncInfoKey( hModel, type, iAnimBlock );
 	if ( index == NO_ASYNC )
@@ -336,12 +310,6 @@ struct ModelParts_t
 private:
 	ModelParts_t(const ModelParts_t&); // no impl
 	ModelParts_t& operator=(const ModelParts_t&); // no impl
-};
-
-struct CleanupModelParts_t
-{
-	FileCacheHandle_t hFileCache;
-	CUtlVector< IMaterial* > Materials;
 };
 
 //-----------------------------------------------------------------------------
@@ -450,7 +418,6 @@ public:
 	void ProcessQueuedData( ModelParts_t *pModelParts, bool bHeaderOnly = false );
 	static void	QueuedLoaderCallback_MDL( void *pContext, void  *pContext2, const void *pData, int nSize, LoaderError_t loaderError );
 	static void	ProcessDynamicLoad( ModelParts_t *pModelParts );
-	static void CleanupDynamicLoad( CleanupModelParts_t *pCleanup );
 
 private:
 	// Inits, shuts downs studiodata_t
@@ -612,11 +579,8 @@ bool CMDLCache::Connect( CreateInterfaceFn factory )
 		return false;
 
 	m_bConnected = true;
-	if( g_pMaterialSystem )
-	{
-		g_pMaterialSystem->AddReleaseFunc( ::ReleaseMaterialSystemObjects );
-		g_pMaterialSystem->AddRestoreFunc( ::RestoreMaterialSystemObjects );
-	}
+	g_pMaterialSystem->AddReleaseFunc( ::ReleaseMaterialSystemObjects );
+	g_pMaterialSystem->AddRestoreFunc( ::RestoreMaterialSystemObjects );
 
 	return true;
 }
@@ -909,7 +873,7 @@ void CMDLCache::MakeFilename( MDLHandle_t handle, const char *pszExtension, char
 	Q_strncpy( pszFileName, GetActualModelName( handle ), nMaxLength );
 	Q_SetExtension( pszFileName, pszExtension, nMaxLength );
 	Q_FixSlashes( pszFileName );
-#ifdef POSIX
+#ifdef _LINUX
 	Q_strlower( pszFileName );
 #endif
 }
@@ -1238,7 +1202,7 @@ unsigned char *CMDLCache::UnserializeAnimBlock( MDLHandle_t handle, int nBlock )
 		char pFileName[MAX_PATH];
 		Q_strncpy( pFileName, pModelName, sizeof(pFileName) );
 		Q_FixSlashes( pFileName );
-#ifdef POSIX
+#ifdef _LINUX
 		Q_strlower( pFileName );
 #endif
 		if ( IsX360() )
@@ -1659,13 +1623,14 @@ bool CMDLCache::BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData
 	if ( IsX360() )
 	{
 		unsigned char *pInputData = (unsigned char *)pVtxHdr + sizeof( OptimizedModel::FileHeader_t );
-		if ( CLZMA::IsCompressed( pInputData ) )
+		CLZMA lzma;
+		if ( lzma.IsCompressed( pInputData ) )
 		{
 			// vtx arrives compressed, decode and cache the results
-			unsigned int nOriginalSize = CLZMA::GetActualSize( pInputData );
+			unsigned int nOriginalSize = lzma.GetActualSize( pInputData );
 			pOriginalData.Alloc( sizeof( OptimizedModel::FileHeader_t ) + nOriginalSize );
 			V_memcpy( pOriginalData.Get(), pVtxHdr, sizeof( OptimizedModel::FileHeader_t ) );
-			unsigned int nOutputSize = CLZMA::Uncompress( pInputData, sizeof( OptimizedModel::FileHeader_t ) + (unsigned char *)pOriginalData.Get() );
+			unsigned int nOutputSize = lzma.Uncompress( pInputData, sizeof( OptimizedModel::FileHeader_t ) + (unsigned char *)pOriginalData.Get() );
 			if ( nOutputSize != nOriginalSize )
 			{
 				// decoder failure
@@ -1679,36 +1644,6 @@ bool CMDLCache::BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData
 	MdlCacheMsg( "MDLCache: Load studiomdl %s\n", pStudioHdr->pszName() );
 
 	Assert( GetVertexData( handle ) );
-
-	if( pStudioHdr->version == 49 )
-	{
-		for( int i = 0; i < pVtxHdr->numBodyParts; i++)
-		{
-			OptimizedModel::BodyPartHeader_t *pBodyPartHdr = pVtxHdr->pBodyPart(i);
-
-			for( int j = 0; j < pBodyPartHdr->numModels; j++ )
-			{
-				OptimizedModel::ModelHeader_t *pModelHdr = pBodyPartHdr->pModel(j);
-
-				for( int k = 0; k < pModelHdr->numLODs; k++)
-				{
-					OptimizedModel::ModelLODHeader_t *pModelLODHdr = pModelHdr->pLOD(k);
-
-					for( int l = 0; l < pModelLODHdr->numMeshes; l++ )
-					{
-						OptimizedModel::MeshHeader_t *pMeshHdr = pModelLODHdr->pMesh(l);
-						pMeshHdr->flags |= OptimizedModel::MESH_IS_MDL49;
-
-						for( int m = 0; m < pMeshHdr->numStripGroups; m++ )
-						{
-							OptimizedModel::StripGroupHeader_t *pStripGroupHdr = pMeshHdr->pStripGroup(m);
-							pStripGroupHdr->flags |= OptimizedModel::STRIPGROUP_IS_MDL49;
-						}
-					}
-				}
-			}
-		}
-	}
 
 	BeginLock();
 	bool bLoaded = g_pStudioRender->LoadModel( pStudioHdr, pVtxHdr, &pStudioData->m_HardwareData );
@@ -1956,6 +1891,8 @@ bool CMDLCache::ReadFileNative( char *pFileName, const char *pPath, CUtlBuffer &
 		// Read the PC version
 		bOk = g_pFullFileSystem->ReadFile( pFileName, pPath, buf, nMaxBytes );
 
+#ifdef PLATFORM_64BITS
+		// The 64-bit studiohdr_t keeps its runtime pointers in studiohdr2_t
 		if( bOk && type == MDLCACHE_STUDIOHDR )
 		{
 			studiohdr_t* pStudioHdr = ( studiohdr_t* ) buf.PeekGet();
@@ -1981,6 +1918,7 @@ bool CMDLCache::ReadFileNative( char *pFileName, const char *pPath, CUtlBuffer &
 				pStudioHdr->length += sizeIncrease;
 			}
 		}
+#endif
 	}
 
 	return bOk;
@@ -1999,12 +1937,13 @@ studiohdr_t *CMDLCache::UnserializeMDL( MDLHandle_t handle, void *pData, int nDa
 	CTempAllocHelper pOriginalData;
 	if ( IsX360() )
 	{
-		if ( CLZMA::IsCompressed( (unsigned char *)pData ) )
+		CLZMA lzma;
+		if ( lzma.IsCompressed( (unsigned char *)pData ) )
 		{
 			// mdl arrives compressed, decode and cache the results
-			unsigned int nOriginalSize = CLZMA::GetActualSize( (unsigned char *)pData );
+			unsigned int nOriginalSize = lzma.GetActualSize( (unsigned char *)pData );
 			pOriginalData.Alloc( nOriginalSize );
-			unsigned int nOutputSize = CLZMA::Uncompress( (unsigned char *)pData, (unsigned char *)pOriginalData.Get() );
+			unsigned int nOutputSize = lzma.Uncompress( (unsigned char *)pData, (unsigned char *)pOriginalData.Get() );
 			if ( nOutputSize != nOriginalSize )
 			{
 				// decoder failure
@@ -2078,7 +2017,7 @@ bool CMDLCache::ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CUtlB
 	char pFileName[ MAX_PATH ];
 	Q_strncpy( pFileName, pMDLFileName, sizeof( pFileName ) );
 	Q_FixSlashes( pFileName );
-#ifdef POSIX
+#ifdef _LINUX
 	Q_strlower( pFileName );
 #endif
 
@@ -2095,12 +2034,13 @@ bool CMDLCache::ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CUtlB
 
 	if ( IsX360() )
 	{
-		if ( CLZMA::IsCompressed( (unsigned char *)buf.PeekGet() ) )
+		CLZMA lzma;
+		if ( lzma.IsCompressed( (unsigned char *)buf.PeekGet() ) )
 		{
 			// mdl arrives compressed, decode and cache the results
-			unsigned int nOriginalSize = CLZMA::GetActualSize( (unsigned char *)buf.PeekGet() );
+			unsigned int nOriginalSize = lzma.GetActualSize( (unsigned char *)buf.PeekGet() );
 			void *pOriginalData = malloc( nOriginalSize );
-			unsigned int nOutputSize = CLZMA::Uncompress( (unsigned char *)buf.PeekGet(), (unsigned char *)pOriginalData );
+			unsigned int nOutputSize = lzma.Uncompress( (unsigned char *)buf.PeekGet(), (unsigned char *)pOriginalData );
 			if ( nOutputSize != nOriginalSize )
 			{
 				// decoder failure
@@ -2114,12 +2054,6 @@ bool CMDLCache::ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CUtlB
 			free( pOriginalData );
 		}
 	}
-
-    if ( buf.Size() < sizeof(studiohdr_t) )
-    {
-        DevWarning( "Empty model %s\n", pMDLFileName );
-        return false;
-    }
 
 	studiohdr_t *pStudioHdr = (studiohdr_t*)buf.PeekGet();
 	if ( !pStudioHdr )
@@ -2191,7 +2125,7 @@ void CMDLCache::UnlockStudioHdr( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 studiohdr_t *CMDLCache::GetStudioHdr( MDLHandle_t handle )
 {
-	if ( handle == MDLHANDLE_INVALID )
+	if ( handle == MDLHANDLE_INVALID || !m_MDLDict.IsValidIndex( handle ) || !m_MDLDict[handle] )
 		return NULL;
 
 	// Returning a pointer to data inside the cache when it's unlocked is just a bad idea.
@@ -2199,11 +2133,6 @@ studiohdr_t *CMDLCache::GetStudioHdr( MDLHandle_t handle )
 	// Don't do that.
 	// Assert( m_pModelCacheSection->IsFrameLocking() );
 	// Assert( m_pMeshCacheSection->IsFrameLocking() );
-
-	studiodata_t *pStudioData = m_MDLDict[handle];
-
-	if( !pStudioData )
-		return NULL;
 
 #if _DEBUG
 	VPROF_INCREMENT_COUNTER( "GetStudioHdr", 1 );
@@ -2303,7 +2232,7 @@ void CMDLCache::TouchAllData( MDLHandle_t handle )
 		// ensure all sub models are cached
 		for ( int i=1; i<pVModel->m_group.Count(); ++i )
 		{
-			MDLHandle_t childHandle = VoidPtrToMDLHandle( pVModel->m_group[i].cache );
+			MDLHandle_t childHandle = (MDLHandle_t)(intp)pVModel->m_group[i].cache&0xffff;
 			if ( childHandle != MDLHANDLE_INVALID )
 			{
 				// FIXME: Should this be calling TouchAllData on the child?
@@ -2999,14 +2928,15 @@ bool CMDLCache::ProcessDataIntoCache( MDLHandle_t handle, MDLCacheDataType_t typ
 
 				if ( IsX360() )
 				{
-					if ( CLZMA::IsCompressed( (unsigned char *)pData ) )
+					CLZMA lzma;
+					if ( lzma.IsCompressed( (unsigned char *)pData ) )
 					{
 						// anim block arrives compressed, decode and cache the results
-						unsigned int nOriginalSize = CLZMA::GetActualSize( (unsigned char *)pData );
+						unsigned int nOriginalSize = lzma.GetActualSize( (unsigned char *)pData );
 
 						// get a "fake" (not really aligned) optimal read buffer, as expected by the free logic
 						void *pOriginalData = g_pFullFileSystem->AllocOptimalReadBuffer( FILESYSTEM_INVALID_HANDLE, nOriginalSize, 0 );
-						unsigned int nOutputSize = CLZMA::Uncompress( (unsigned char *)pData, (unsigned char *)pOriginalData );
+						unsigned int nOutputSize = lzma.Uncompress( (unsigned char *)pData, (unsigned char *)pOriginalData );
 						if ( nOutputSize != nOriginalSize )
 						{
 							// decoder failure
@@ -3049,12 +2979,13 @@ bool CMDLCache::ProcessDataIntoCache( MDLHandle_t handle, MDLCacheDataType_t typ
 				CTempAllocHelper pOriginalData;
 				if ( IsX360() )
 				{
-					if ( CLZMA::IsCompressed( (unsigned char *)pData ) )
+					CLZMA lzma;
+					if ( lzma.IsCompressed( (unsigned char *)pData ) )
 					{
 						// phy arrives compressed, decode and cache the results
-						unsigned int nOriginalSize = CLZMA::GetActualSize( (unsigned char *)pData );
+						unsigned int nOriginalSize = lzma.GetActualSize( (unsigned char *)pData );
 						pOriginalData.Alloc( nOriginalSize );
-						unsigned int nOutputSize = CLZMA::Uncompress( (unsigned char *)pData, (unsigned char *)pOriginalData.Get() );
+						unsigned int nOutputSize = lzma.Uncompress( (unsigned char *)pData, (unsigned char *)pOriginalData.Get() );
 						if ( nOutputSize != nOriginalSize )
 						{
 							// decoder failure
@@ -3309,7 +3240,11 @@ bool CMDLCache::SetAsyncLoad( MDLCacheDataType_t type, bool bAsync )
 //-----------------------------------------------------------------------------
 vertexFileHeader_t *CMDLCache::BuildAndCacheVertexData( studiohdr_t *pStudioHdr, vertexFileHeader_t *pRawVvdHdr  )
 {
+#if !defined( PLATFORM_64BITS )
+	MDLHandle_t	handle = (MDLHandle_t)(int)pStudioHdr->VirtualModel()&0xffff;
+#else
 	MDLHandle_t	handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
+#endif
 	vertexFileHeader_t *pVvdHdr;
 
 	MdlCacheMsg( "MDLCache: Load VVD for %s\n", pStudioHdr->pszName() );
@@ -3343,13 +3278,14 @@ vertexFileHeader_t *CMDLCache::BuildAndCacheVertexData( studiohdr_t *pStudioHdr,
 	if ( IsX360() )
 	{
 		unsigned char *pInput = (unsigned char *)pRawVvdHdr + sizeof( vertexFileHeader_t );
-		if ( CLZMA::IsCompressed( pInput ) )
+		CLZMA lzma;
+		if ( lzma.IsCompressed( pInput ) )
 		{
 			// vvd arrives compressed, decode and cache the results
-			unsigned int nOriginalSize = CLZMA::GetActualSize( pInput );
+			unsigned int nOriginalSize = lzma.GetActualSize( pInput );
 			pOriginalData.Alloc( sizeof( vertexFileHeader_t ) + nOriginalSize );
 			V_memcpy( pOriginalData.Get(), pRawVvdHdr, sizeof( vertexFileHeader_t ) );
-			unsigned int nOutputSize = CLZMA::Uncompress( pInput, sizeof( vertexFileHeader_t ) + (unsigned char *)pOriginalData.Get() );
+			unsigned int nOutputSize = lzma.Uncompress( pInput, sizeof( vertexFileHeader_t ) + (unsigned char *)pOriginalData.Get() );
 			if ( nOutputSize != nOriginalSize )
 			{
 				// decoder failure
@@ -3807,30 +3743,22 @@ void CMDLCache::ProcessDynamicLoad( ModelParts_t *pModelParts )
 	Assert( !pModelParts->bTexturesPending && !pModelParts->bMaterialsPending );
 
 	// pull out cached items we want to overlap with final processing
-	CleanupModelParts_t *pCleanup = new CleanupModelParts_t;
-	pCleanup->hFileCache = pModelParts->hFileCache;
-	pCleanup->Materials.Swap( pModelParts->Materials );
-	g_pQueuedLoader->QueueCleanupDynamicLoadFunctor( CreateFunctor( CleanupDynamicLoad, pCleanup ) );
+	CUtlVector< IMaterial* > Materials;
+	Materials.Swap( pModelParts->Materials );
+	FileCacheHandle_t hFileCache = pModelParts->hFileCache;
 
 	{
 		DEBUG_SCOPE_TIMER(processall);
 		g_MDLCache.ProcessQueuedData( pModelParts ); // pModelParts is deleted here
 	}
-}
-
-void CMDLCache::CleanupDynamicLoad( CleanupModelParts_t *pCleanup )
-{
-	Assert( IsPC() && ThreadInMainThread() );
 
 	// remove extra material refs, unload cached files
-	FOR_EACH_VEC( pCleanup->Materials, i )
+	FOR_EACH_VEC( Materials, i )
 	{
-		pCleanup->Materials[i]->DecrementReferenceCount();
+		Materials[i]->DecrementReferenceCount();
 	}
 
-	g_pFullFileSystem->DestroyFileCache( pCleanup->hFileCache );
-
-	delete pCleanup;
+	g_pFullFileSystem->DestroyFileCache( hFileCache );
 }
 
 //-----------------------------------------------------------------------------

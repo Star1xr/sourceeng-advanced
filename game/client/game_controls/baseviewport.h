@@ -70,8 +70,6 @@ public:
 
 	// virtual void ChatInputPosition( int *x, int *y );
 
-	// Check if any panel other than the scoreboard is visible
-	virtual bool IsAnyPanelVisibleExceptScores();
 
 	// Walk through all the panels. Handler should be an object taking an IViewPortPanel*
 	template<typename THandler> void ForEachPanel( THandler handler )
@@ -82,16 +80,14 @@ public:
 		}
 	}
 
-	// Check if the named panel is visible
-	virtual bool IsPanelVisible( const char* panel );
 	
 public: // IGameEventListener:
 	virtual void FireGameEvent( IGameEvent * event);
 
-
+	bool LoadHudAnimations( void );
 protected:
 
-	bool LoadHudAnimations( void );
+
 
 #ifndef _XBOX
 	class CBackGroundPanel : public vgui::Frame

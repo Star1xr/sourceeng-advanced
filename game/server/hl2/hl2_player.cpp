@@ -163,9 +163,22 @@ bool Flashlight_UseLegacyVersion( void )
 	// If this is the first run through, cache off what the answer should be (cannot change during a session)
 	if ( g_bCacheLegacyFlashlightStatus )
 	{
+#ifdef HL2_ANNIVERSARY_NOV2024
+		ConVarRef hl2_expansion( "hl2_expansion" );
+
+		char modDir[MAX_PATH];
+		UTIL_GetModDir( modDir, sizeof(modDir) );
+
+		// In hl2_complete the expansion being played decides
+		if ( hl2_expansion.IsValid() && V_strlen( hl2_expansion.GetString() ) > 0 )
+		{
+			V_snprintf( modDir, sizeof( modDir ), "%s", hl2_expansion.GetString() );
+		}
+#else
 		char modDir[MAX_PATH];
 		if ( UTIL_GetModDir( modDir, sizeof(modDir) ) == false )
 			return false;
+#endif
 
 		g_bUseLegacyFlashlight = ( !Q_strcmp( modDir, "hl2" ) ||
 					   !Q_strcmp( modDir, "episodic" ) ||
@@ -289,7 +302,32 @@ void CC_ToggleDuck( void )
 	pPlayer->ToggleDuck();
 }
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+static ConCommand toggle_duck("toggle_duck", CC_ToggleDuck, "Toggles duck." );
+#else
 static ConCommand toggle_duck("toggle_duck", CC_ToggleDuck, "Toggles duck" );
+#endif
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+void CC_CancelDuckToggle( const CCommand &args )
+{
+	CBasePlayer *pBasePlayer = UTIL_GetCommandClient();
+	if ( pBasePlayer == NULL )
+		return;
+
+	CHL2_Player *pPlayer = dynamic_cast< CHL2_Player * >( pBasePlayer );
+
+	// Optional minimum stick deflection (lateral wish speed) needed to cancel
+	float flMinSpeed = args[1] ? V_atof( args[1] ) : 0.0f;
+
+	if ( pPlayer && pPlayer->GetToggledDuckState() && pPlayer->GetStickDist() >= flMinSpeed )
+	{
+		pPlayer->ToggleDuck();
+	}
+}
+
+static ConCommand cancel_duck_toggle( "cancel_duck_toggle", CC_CancelDuckToggle, "Forces the duck toggle off. Add a value for the minimum lateral player wish speed required to also cancel (i.e. stick deflection)." );
+#endif
 
 #ifndef HL2MP
 #ifndef PORTAL
@@ -355,6 +393,7 @@ BEGIN_DATADESC( CHL2_Player )
 	DEFINE_FIELD( m_flAdmireGlovesAnimTime, FIELD_TIME ),
 	DEFINE_FIELD( m_flNextFlashlightCheckTime, FIELD_TIME ),
 	DEFINE_FIELD( m_flFlashlightPowerDrainScale, FIELD_FLOAT ),
+	NOV2024_ONLY( DEFINE_FIELD( m_flLastCombatCheckTime, FIELD_TIME ), )
 	DEFINE_FIELD( m_bFlashlightDisabled, FIELD_BOOLEAN ),
 
 	DEFINE_FIELD( m_bUseCappedPhysicsDamageTable, FIELD_BOOLEAN ),
@@ -403,17 +442,13 @@ CHL2_Player::CHL2_Player()
 #define SUITPOWER_CHARGE_RATE	12.5											// 100 units in 8 seconds
 
 #ifdef HL2MP
-	CSuitPowerDevice SuitDeviceSprint( bits_SUIT_DEVICE_SPRINT, 25.0f );				// 100 units in 4 seconds
+	CSuitPowerDevice SuitDeviceSprint( bits_SUIT_DEVICE_SPRINT, 25.0f, -1.0f );				// 100 units in 4 seconds
 #else
-	CSuitPowerDevice SuitDeviceSprint( bits_SUIT_DEVICE_SPRINT, 12.5f );				// 100 units in 8 seconds
+	CSuitPowerDevice SuitDeviceSprint( bits_SUIT_DEVICE_SPRINT, 12.5f, -1.0f );				// 100 units in 8 seconds
 #endif
 
-#ifdef HL2_EPISODIC
-	CSuitPowerDevice SuitDeviceFlashlight( bits_SUIT_DEVICE_FLASHLIGHT, 1.111 );	// 100 units in 90 second
-#else
-	CSuitPowerDevice SuitDeviceFlashlight( bits_SUIT_DEVICE_FLASHLIGHT, 2.222 );	// 100 units in 45 second
-#endif
-CSuitPowerDevice SuitDeviceBreather( bits_SUIT_DEVICE_BREATHER, 6.7f );		// 100 units in 15 seconds (plus three padded seconds)
+CSuitPowerDevice SuitDeviceFlashlight( bits_SUIT_DEVICE_FLASHLIGHT, 2.222, 1.111 );	// 100 units in 45 seconds, 90 seconds in the episodes
+CSuitPowerDevice SuitDeviceBreather( bits_SUIT_DEVICE_BREATHER, 6.7f, -1.0f );		// 100 units in 15 seconds (plus three padded seconds)
 
 
 IMPLEMENT_SERVERCLASS_ST(CHL2_Player, DT_HL2_Player)
@@ -478,6 +513,21 @@ void CHL2_Player::RemoveSuit( void )
 	m_HL2Local.m_bDisplayReticle = false;
 }
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+//-----------------------------------------------------------------------------
+// Purpose: Is there room for the standing hull where we are?
+//-----------------------------------------------------------------------------
+bool CHL2_Player::BCanStand()
+{
+	Vector vecOrigin = GetAbsOrigin();
+	Vector vecMins = VEC_HULL_MIN_SCALED( this );
+	Vector vecMaxs = VEC_HULL_MAX_SCALED( this );
+
+	trace_t tr;
+	UTIL_TraceHull( vecOrigin, vecOrigin, vecMins, vecMaxs, MASK_PLAYERSOLID, this, COLLISION_GROUP_PLAYER_MOVEMENT, &tr );
+	return !tr.startsolid && !tr.allsolid;
+}
+#endif
 void CHL2_Player::HandleSpeedChanges( void )
 {
 	int buttonsChanged = m_afButtonPressed | m_afButtonReleased;
@@ -485,6 +535,33 @@ void CHL2_Player::HandleSpeedChanges( void )
 	bool bCanSprint = CanSprint();
 	bool bIsSprinting = IsSprinting();
 	bool bWantSprint = ( bCanSprint && IsSuitEquipped() && (m_nButtons & IN_SPEED) );
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+	// Releasing duck while holding sprint goes back to sprinting
+	bool bUnduckToSprint = bWantSprint && ( buttonsChanged & IN_DUCK ) && ( m_afButtonReleased & IN_DUCK );
+	bool bChangeSprint = bIsSprinting != bWantSprint && (buttonsChanged & IN_SPEED);
+
+	if ( bChangeSprint || bUnduckToSprint )
+	{
+		// If someone wants to sprint, make sure they've pressed the button to do so. We want to prevent the
+		// case where a player can hold down the sprint key and burn tiny bursts of sprint as the suit recharges
+		// We want a full debounce of the key to resume sprinting after the suit is completely drained
+		if ( bWantSprint )
+		{
+			// Sprinting stands the player up, so there has to be room
+			if ( BCanStand() )
+			{
+				if ( sv_stickysprint.GetBool() )
+				{
+					StartAutoSprint();
+				}
+				else
+				{
+					StartSprinting();
+				}
+			}
+		}
+#else
 	if ( bIsSprinting != bWantSprint && (buttonsChanged & IN_SPEED) )
 	{
 		// If someone wants to sprint, make sure they've pressed the button to do so. We want to prevent the
@@ -501,6 +578,7 @@ void CHL2_Player::HandleSpeedChanges( void )
 				StartSprinting();
 			}
 		}
+#endif
 		else
 		{
 			if ( !sv_stickysprint.GetBool() )
@@ -571,17 +649,20 @@ void CHL2_Player::PreThink(void)
 		NDebugOverlay::Line( GetAbsOrigin(), predPos, 0, 255, 0, 0, 0.01f );
 	}
 
+
+	{
 #ifdef HL2_EPISODIC
-	if( m_hLocatorTargetEntity != NULL )
-	{
-		// Keep track of the entity here, the client will pick up the rest of the work
-		m_HL2Local.m_vecLocatorOrigin = m_hLocatorTargetEntity->WorldSpaceCenter();
+		if( m_hLocatorTargetEntity != NULL )
+		{
+			// Keep track of the entity here, the client will pick up the rest of the work
+			m_HL2Local.m_vecLocatorOrigin = m_hLocatorTargetEntity->WorldSpaceCenter();
+		}
+		else
+		{
+			m_HL2Local.m_vecLocatorOrigin = vec3_invalid; // This tells the client we have no locator target.
+		}
+#endif
 	}
-	else
-	{
-		m_HL2Local.m_vecLocatorOrigin = vec3_invalid; // This tells the client we have no locator target.
-	}
-#endif//HL2_EPISODIC
 
 	// Riding a vehicle?
 	if ( IsInAVehicle() )	
@@ -645,9 +726,12 @@ void CHL2_Player::PreThink(void)
 
 	VPROF_SCOPE_BEGIN( "CHL2_Player::PreThink-Speed" );
 	HandleSpeedChanges();
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	HandleArmorReduction();
+		HandleArmorReduction();
 #endif
+	}
 
 	if( sv_stickysprint.GetBool() && m_bIsAutoSprinting )
 	{
@@ -672,8 +756,8 @@ void CHL2_Player::PreThink(void)
 	}
 	else if ( IsSprinting() )
 	{
-		// Disable sprint while ducked unless we're in the air (jumping)
-		if ( IsDucked() && ( GetGroundEntity() != NULL ) )
+		NOV2024_ONLY( bool bHoldingDuck = ( m_nButtons & IN_DUCK ) != 0; )
+		if ( NOV2024_ONLY( bHoldingDuck && ) IsDucked() && ( GetGroundEntity() != NULL ) )
 		{
 			StopSprinting();
 		}
@@ -730,9 +814,12 @@ void CHL2_Player::PreThink(void)
 		return;
 	}
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	CheckFlashlight();
-#endif	// HL2_EPISODIC
+		CheckFlashlight();
+#endif
+	}
 
 	// So the correct flags get sent to client asap.
 	//
@@ -886,8 +973,8 @@ void CHL2_Player::PreThink(void)
 			//FIXME: Held weapons like the grenade get sad when this happens
 	#ifdef HL2_EPISODIC
 			// Episodic allows players to zoom while using a func_tank
-			CBaseCombatWeapon* pWep = GetActiveWeapon();
-			if ( !m_hUseEntity || ( pWep && pWep->IsWeaponVisible() ) )
+			bool bEpisodic = IsHL2Episodic(); CBaseCombatWeapon* pWep = bEpisodic ? GetActiveWeapon() : NULL;
+			if ( !bEpisodic || !m_hUseEntity || ( pWep && pWep->IsWeaponVisible() ) )
 	#endif
 			m_nButtons &= ~(IN_ATTACK|IN_ATTACK2);
 		}
@@ -902,6 +989,33 @@ void CHL2_Player::PostThink( void )
 	{
 		 HandleAdmireGlovesAnimation();
 	}
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+	// Tell the client once a second whether any NPC is fighting us
+	if ( gpGlobals->curtime - m_flLastCombatCheckTime > 1.0f )
+	{
+		m_flLastCombatCheckTime = gpGlobals->curtime;
+
+		bool bInCombat = false;
+		for ( int i = 0; i < g_AI_Manager.NumAIs(); i++ )
+		{
+			CAI_BaseNPC *pNPC = g_AI_Manager.AccessAIs()[i];
+			if ( pNPC->GetEnemy() && pNPC->GetEnemy() == this && pNPC->Classify() != CLASS_EARTH_FAUNA )
+			{
+				bInCombat = true;
+				break;
+			}
+		}
+
+		IGameEvent *event = gameeventmanager->CreateEvent( "combat_event" );
+		if ( event )
+		{
+			event->SetBool( "in_combat", bInCombat );
+			event->SetInt( "player", entindex() );
+			gameeventmanager->FireEvent( event );
+		}
+	}
+#endif
 }
 
 void CHL2_Player::StartAdmireGlovesAnimation( void )
@@ -952,30 +1066,33 @@ void CHL2_Player::HandleAdmireGlovesAnimation( void )
 
 void CHL2_Player::Activate( void )
 {
-	BaseClass::Activate();
+	BaseClass::Activate(); NOV2024_ONLY( g_bCacheLegacyFlashlightStatus = true; )
 	InitSprinting();
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
 
-	// Delay attacks by 1 second after loading a game.
-	if ( GetActiveWeapon() )
-	{
-		float flRemaining = GetActiveWeapon()->m_flNextPrimaryAttack - gpGlobals->curtime;
-
-		if ( flRemaining < HL2PLAYER_RELOADGAME_ATTACK_DELAY )
+		// Delay attacks by 1 second after loading a game.
+		if ( GetActiveWeapon() )
 		{
-			GetActiveWeapon()->m_flNextPrimaryAttack = gpGlobals->curtime + HL2PLAYER_RELOADGAME_ATTACK_DELAY;
-		}
+			float flRemaining = GetActiveWeapon()->m_flNextPrimaryAttack - gpGlobals->curtime;
 
-		flRemaining = GetActiveWeapon()->m_flNextSecondaryAttack - gpGlobals->curtime;
+			if ( flRemaining < HL2PLAYER_RELOADGAME_ATTACK_DELAY )
+			{
+				GetActiveWeapon()->m_flNextPrimaryAttack = gpGlobals->curtime + HL2PLAYER_RELOADGAME_ATTACK_DELAY;
+			}
 
-		if ( flRemaining < HL2PLAYER_RELOADGAME_ATTACK_DELAY )
-		{
-			GetActiveWeapon()->m_flNextSecondaryAttack = gpGlobals->curtime + HL2PLAYER_RELOADGAME_ATTACK_DELAY;
+			flRemaining = GetActiveWeapon()->m_flNextSecondaryAttack - gpGlobals->curtime;
+
+			if ( flRemaining < HL2PLAYER_RELOADGAME_ATTACK_DELAY )
+			{
+				GetActiveWeapon()->m_flNextSecondaryAttack = gpGlobals->curtime + HL2PLAYER_RELOADGAME_ATTACK_DELAY;
+			}
 		}
-	}
 
 #endif
+	}
 
 	GetPlayerProxy();
 }
@@ -1028,7 +1145,7 @@ bool CHL2_Player::HandleInteraction(int interactionType, void *data, CBaseCombat
 	else if (interactionType ==	g_interactionBarnacleVictimGrab)
 	{
 #ifdef HL2_EPISODIC
-		CNPC_Alyx *pAlyx = CNPC_Alyx::GetAlyx();
+		CNPC_Alyx_Episodic *pAlyx = CNPC_Alyx_Episodic::GetAlyx();
 		if ( pAlyx )
 		{
 			// Make Alyx totally hate this barnacle so that she saves the player.
@@ -1114,7 +1231,7 @@ void CHL2_Player::Spawn(void)
 	SetModel( "models/player.mdl" );
 #endif
 #endif
-
+	NOV2024_ONLY( g_bCacheLegacyFlashlightStatus = true; )
 	BaseClass::Spawn();
 
 	//
@@ -1164,11 +1281,16 @@ void CHL2_Player::InitSprinting( void )
 //-----------------------------------------------------------------------------
 // Purpose: Returns whether or not we are allowed to sprint now.
 //-----------------------------------------------------------------------------
+
 bool CHL2_Player::CanSprint()
 {
 	return ( m_bSprintEnabled &&										// Only if sprint is enabled 
+#ifdef HL2_ANNIVERSARY_NOV2024
+			!IsWalking() &&												// Not if we're walking
+#else
 			!IsWalking() &&												// Not if we're walking
 			!( m_Local.m_bDucked && !m_Local.m_bDucking ) &&			// Nor if we're ducking
+#endif
 			(GetWaterLevel() != 3) &&									// Certainly not underwater
 			(GlobalEntity_GetState("suit_no_sprint") != GLOBAL_ON) );	// Out of the question without the sprint module
 }
@@ -1702,13 +1824,29 @@ void CHL2_Player::CommanderMode()
 //-----------------------------------------------------------------------------
 void CHL2_Player::CheatImpulseCommands( int iImpulse )
 {
+#ifdef HL2_ANNIVERSARY_NOV2024
+	// The squad command works without cheats
+	if ( iImpulse == 50 )
+	{
+		CommanderMode();
+		return;
+	}
+
+	if ( !sv_cheats->GetBool() )
+		return;
+#else
+	if ( !sv_cheats->GetBool() )
+		return;
+#endif
 	switch( iImpulse )
 	{
+#ifndef HL2_ANNIVERSARY_NOV2024
 	case 50:
 	{
 		CommanderMode();
 		break;
 	}
+#endif
 
 	case 51:
 	{
@@ -1983,6 +2121,7 @@ bool CHL2_Player::ApplyBattery( float powerMultiplier )
 	{
 		int pct;
 		char szcharge[64];
+		int nOldArmorValue = ArmorValue();
 
 		IncrementArmorValue( sk_battery.GetFloat() * powerMultiplier, MAX_NORMAL_BATTERY );
 
@@ -2008,6 +2147,17 @@ bool CHL2_Player::ApplyBattery( float powerMultiplier )
 		
 		//UTIL_EmitSoundSuit(edict(), szcharge);
 		//SetSuitUpdate(szcharge, FALSE, SUIT_NEXT_IN_30SEC);
+
+		if ( IsPlayer() && ArmorValue() > nOldArmorValue )
+		{
+			IGameEvent *event = gameeventmanager->CreateEvent( "take_armor" );
+			if ( event )
+			{
+				event->SetInt( "amount", ArmorValue() - nOldArmorValue );
+				event->SetInt( "total", ArmorValue() );
+				gameeventmanager->FireEvent( event );
+			}
+		}
 		return true;		
 	}
 	return false;
@@ -2379,7 +2529,7 @@ int CHL2_Player::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 	}
 
 
-	if( (info.GetDamageType() & DMG_SLASH) && hl2_episodic.GetBool() )
+	if( (info.GetDamageType() & DMG_SLASH) && IsHL2Episodic() )
 	{
 		if( m_afPhysicsFlags & PFLAG_USING )
 		{
@@ -2428,7 +2578,7 @@ bool CHL2_Player::ShouldShootMissTarget( CBaseCombatCharacter *pAttacker )
 void CHL2_Player::CombineBallSocketed( CPropCombineBall *pCombineBall )
 {
 #ifdef HL2_EPISODIC
-	CNPC_Alyx *pAlyx = CNPC_Alyx::GetAlyx();
+	CNPC_Alyx_Episodic *pAlyx = CNPC_Alyx_Episodic::GetAlyx();
 	if ( pAlyx )
 	{
 		pAlyx->CombineBallSocketed( pCombineBall->NumBounces() );
@@ -2442,19 +2592,22 @@ void CHL2_Player::Event_KilledOther( CBaseEntity *pVictim, const CTakeDamageInfo
 {
 	BaseClass::Event_KilledOther( pVictim, info );
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
 
-	CAI_BaseNPC **ppAIs = g_AI_Manager.AccessAIs();
+		CAI_BaseNPC **ppAIs = g_AI_Manager.AccessAIs();
 
-	for ( int i = 0; i < g_AI_Manager.NumAIs(); i++ )
-	{
-		if ( ppAIs[i] && ppAIs[i]->IRelationType(this) == D_LI )
+		for ( int i = 0; i < g_AI_Manager.NumAIs(); i++ )
 		{
-			ppAIs[i]->OnPlayerKilledOther( pVictim, info );
+			if ( ppAIs[i] && ppAIs[i]->IRelationType(this) == D_LI )
+			{
+				ppAIs[i]->OnPlayerKilledOther( pVictim, info );
+			}
 		}
-	}
 
 #endif
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -2465,6 +2618,12 @@ void CHL2_Player::Event_Killed( const CTakeDamageInfo &info )
 
 	FirePlayerProxyOutput( "PlayerDied", variant_t(), this, this );
 	NotifyScriptsOfDeath();
+
+	IGameEvent *event = gameeventmanager->CreateEvent( "single_player_death" );
+	if ( event )
+	{
+		gameeventmanager->FireEvent( event );
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -2627,11 +2786,36 @@ int CHL2_Player::GiveAmmo( int nCount, int nAmmoIndex, bool bSuppressSound)
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
+NOV2024_ONLY( ConVar stunstick_pickupable( "stunstick_pickupable", "0", FCVAR_CHEAT ); )
+
 bool CHL2_Player::Weapon_CanUse( CBaseCombatWeapon *pWeapon )
 {
 #ifndef HL2MP	
 	if ( pWeapon->ClassMatches( "weapon_stunstick" ) )
 	{
+#ifdef HL2_ANNIVERSARY_NOV2024
+		if ( stunstick_pickupable.GetBool() )
+		{
+			// Give the player their own stunstick the first time they touch one
+			bool bHasStunstick = false;
+			for ( int i = 0; i < MAX_WEAPONS; i++ )
+			{
+				CBaseCombatWeapon *pMyWeapon = GetWeapon( i );
+				if ( pMyWeapon && pMyWeapon->ClassMatches( "weapon_stunstick_player" ) )
+				{
+					bHasStunstick = true;
+				}
+			}
+
+			if ( !bHasStunstick )
+			{
+				GiveNamedItem( "weapon_stunstick_player" );
+				UTIL_Remove( pWeapon );
+				return false;
+			}
+		}
+#endif
+
 		if ( ApplyBattery( 0.5 ) )
 			UTIL_Remove( pWeapon );
 		return false;
@@ -3166,16 +3350,19 @@ void CHL2_Player::ForceDropOfCarriedPhysObjects( CBaseEntity *pOnlyIfHoldingThis
 		return;
 	}
 
-#ifdef HL2_EPISODIC
-	if ( hl2_episodic.GetBool() )
+
 	{
-		CBaseEntity *pHeldEntity = PhysCannonGetHeldEntity( GetActiveWeapon() );
-		if( pHeldEntity && pHeldEntity->ClassMatches( "grenade_helicopter" ) )
+#ifdef HL2_EPISODIC
+		if ( IsHL2Episodic() )
 		{
-			return;
+			CBaseEntity *pHeldEntity = PhysCannonGetHeldEntity( GetActiveWeapon() );
+			if( pHeldEntity && pHeldEntity->ClassMatches( "grenade_helicopter" ) )
+			{
+				return;
+			}
 		}
-	}
 #endif
+	}
 
 	// Drop any objects being handheld.
 	ClearUseEntity();
@@ -3244,32 +3431,35 @@ void CHL2_Player::UpdateClientData( void )
 	}
 
 	// Update Flashlight
-#ifdef HL2_EPISODIC
-	if ( Flashlight_UseLegacyVersion() == false )
+	if ( HL2_EPISODIC_ACTIVE() )
 	{
-		if ( FlashlightIsOn() && sv_infinite_aux_power.GetBool() == false )
+#ifdef HL2_EPISODIC
+		if ( Flashlight_UseLegacyVersion() == false )
 		{
-			m_HL2Local.m_flFlashBattery -= FLASH_DRAIN_TIME * gpGlobals->frametime;
-			if ( m_HL2Local.m_flFlashBattery < 0.0f )
+			if ( FlashlightIsOn() && sv_infinite_aux_power.GetBool() == false )
 			{
-				FlashlightTurnOff();
-				m_HL2Local.m_flFlashBattery = 0.0f;
+				m_HL2Local.m_flFlashBattery -= FLASH_DRAIN_TIME * gpGlobals->frametime;
+				if ( m_HL2Local.m_flFlashBattery < 0.0f )
+				{
+					FlashlightTurnOff();
+					m_HL2Local.m_flFlashBattery = 0.0f;
+				}
+			}
+			else
+			{
+				m_HL2Local.m_flFlashBattery += FLASH_CHARGE_TIME * gpGlobals->frametime;
+				if ( m_HL2Local.m_flFlashBattery > 100.0f )
+				{
+					m_HL2Local.m_flFlashBattery = 100.0f;
+				}
 			}
 		}
 		else
 		{
-			m_HL2Local.m_flFlashBattery += FLASH_CHARGE_TIME * gpGlobals->frametime;
-			if ( m_HL2Local.m_flFlashBattery > 100.0f )
-			{
-				m_HL2Local.m_flFlashBattery = 100.0f;
-			}
+			m_HL2Local.m_flFlashBattery = -1.0f;
 		}
+#endif
 	}
-	else
-	{
-		m_HL2Local.m_flFlashBattery = -1.0f;
-	}
-#endif // HL2_EPISODIC
 
 	BaseClass::UpdateClientData();
 }

@@ -14,6 +14,8 @@
 
 #include "iinput.h"
 #include "mathlib/vector.h"
+#include "mathlib/vector2d.h"
+#include "tier1/convar.h"
 #include "kbutton.h"
 #include "ehandle.h"
 #include "inputsystem/AnalogCode.h"
@@ -35,6 +37,9 @@ public:
 };
 
 class ConVar;
+
+extern ConVar sc_controller_mode;
+extern ConVar sc_last_used_input;
 
 class CInput : public IInput
 {
@@ -112,6 +117,12 @@ public:
 
 	virtual	bool		EnableJoystickMode();
 
+	virtual void		SetControllerModeActive( bool bActive ) { sc_controller_mode.SetValue( bActive ); }
+	virtual bool		ControllerModeActive( void );
+	virtual void		SetLastUsedInput( int nInputType ) { sc_last_used_input.SetValue( nInputType ); }
+	virtual int			GetLastUsedInput( void ) { return sc_last_used_input.GetInt(); }
+	virtual void		SteamInput_SetSampleTime( float frametime );
+
 // Private Implementation
 private:
 	// Implementation specific initialization
@@ -144,6 +155,11 @@ private:
 	void		ControllerMove ( float frametime, CUserCmd *cmd );
 	void		JoyStickMove ( float frametime, CUserCmd *cmd );
 	float		ScaleAxisValue( const float axisValue, const float axisThreshold );
+	void		UpdateQuickTurnAndCameraReset( QAngle &viewangles, float frametime );
+	QAngle		DoAutoAimMagnetism( QAngle viewangles, int nAutoAimMode, float flMagnetism, float flScale );
+	void		ApplySteamControllerCameraMove( float flFrametime, QAngle &viewangles, CUserCmd *cmd, Vector2D vecPosition );
+	static void	UpdateSteamInputCameraAngles( uint64 controller, QAngle &angles );
+	virtual void SteamControllerMove( float frametime, CUserCmd *cmd );
 	virtual float JoyStickAdjustYaw( float flSpeed ) { return flSpeed; }
 
 	// Call this to get the cursor position. The call will be logged in the VCR file if there is one.
@@ -201,6 +217,8 @@ private:
 	bool		m_fJoystickAdvancedInit;
 	// Used to support hotplugging by reinitializing the advanced joystick system when we toggle between some/none joysticks.
 	bool		m_fHadJoysticks;
+	// Mouse movement while in controller mode; enough of it leaves controller mode
+	float		m_flMouseMoveSinceControllerMode;
 
 	// Accumulated mouse deltas
 	float		m_flAccumulatedMouseXMovement;
@@ -208,7 +226,27 @@ private:
 	float		m_flPreviousMouseXPosition;
 	float		m_flPreviousMouseYPosition;
 	float		m_flRemainingJoystickSampleTime;
+	float		m_flRemainingSteamInputSampleTime;
 	float		m_flKeyboardSampleTime;
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+	// Quick turn and camera reset (UpdateQuickTurnAndCameraReset)
+	Vector2D	m_vecQuickTurn;
+	bool		m_bQuickTurnFlip;
+	bool		m_bCameraResetWasDown;
+	bool		m_bQuickTurnWasDown;
+	// Last auto-aim target position (DoAutoAimMagnetism)
+	Vector		m_vecLastAutoAimTarget;
+#else
+	// Quick turn and camera reset: a fixed-rate turn over joy_lookspin_default seconds
+	float		m_flQuickTurnTime;
+	float		m_flQuickTurnRate;
+	float		m_flLastYawInput;
+	float		m_flCameraResetTime;
+	float		m_flCameraResetRate;
+	float		UpdateAndGetQuickTurnYaw( float frametime, float flYaw );
+	float		UpdateAndGetCameraReset( QAngle viewangles, float frametime, float flPitch );
+#endif
 
 	// Flag to restore systemparameters when exiting
 	bool		m_fRestoreSPI;
@@ -281,6 +319,8 @@ extern kbutton_t in_moveright;
 extern kbutton_t in_forward;
 extern kbutton_t in_back;
 extern kbutton_t in_joyspeed;
+extern kbutton_t in_lookspin;
+extern kbutton_t in_resetcamera;
 
 extern class ConVar in_joystick;
 extern class ConVar joy_autosprint;

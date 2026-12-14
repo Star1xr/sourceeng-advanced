@@ -571,7 +571,7 @@ bool CCvarUtilities::IsValidToggleCommand( const char *cmd )
 // Purpose: 
 // Input  : *f - 
 //-----------------------------------------------------------------------------
-void CCvarUtilities::WriteVariables( CUtlBuffer &buff, bool bAllVars )
+void CCvarUtilities::WriteVariables( CUtlBuffer &buff )
 {
 	const ConCommandBase	*var;
 
@@ -583,12 +583,7 @@ void CCvarUtilities::WriteVariables( CUtlBuffer &buff, bool bAllVars )
 		bool archive = var->IsFlagSet( IsX360() ? FCVAR_ARCHIVE_XBOX : FCVAR_ARCHIVE );
 		if ( archive )
 		{
-			const ConVar *pConvar = assert_cast<const ConVar *>( var );
-			// Only write out values that differ from the defaults.
-			if ( bAllVars || Q_strcmp( pConvar->GetString(), pConvar->GetDefault() ) != 0 )
-			{
-				buff.Printf( "%s \"%s\"\n", var->GetName(), ((ConVar *)var)->GetString() );
-			}
+			buff.Printf( "%s \"%s\"\n", var->GetName(), ((ConVar *)var)->GetString() );
 		}
 	}
 }
@@ -738,7 +733,7 @@ static void PrintCvar( const ConVar *var, bool logging, FileHandle_t& fh )
 
 
 	char valstr[ 32 ];
-	char tempbuff[512] = { 0 };
+	char tempbuff[128];
 
 	// Clean up integers
 	if ( var->GetInt() == (int)var->GetFloat() )   
@@ -761,7 +756,7 @@ static void PrintCvar( const ConVar *var, bool logging, FileHandle_t& fh )
 static void PrintCommand( const ConCommand *cmd, bool logging, FileHandle_t& f )
 {
 	// Print to console
-	char tempbuff[512] = { 0 };
+	char tempbuff[128];
 	ConMsg ("%-40s : %-8s : %-16s : %s\n",cmd->GetName(), "cmd", "", StripTabsAndReturns( cmd->GetHelpText(), tempbuff, sizeof(tempbuff) ) );
 	if ( logging )
 	{
@@ -783,6 +778,7 @@ static void PrintCommand( const ConCommand *cmd, bool logging, FileHandle_t& f )
 		{
 			Q_snprintf( name, sizeof( name ), "'%s'", cmd->GetName() );
 		}
+		char tempbuff[128];
 		g_pFileSystem->FPrintf( f, "\"%s\",\"%s\",%s,\"%s\"\n", name, "cmd", emptyflags, StripQuotes( cmd->GetHelpText(), tempbuff, sizeof(tempbuff) ) );
 	}
 }

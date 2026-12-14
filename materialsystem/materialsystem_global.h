@@ -60,6 +60,8 @@ extern uint32 g_nDebugVarsSignature;
 extern int				g_FrameNum;
 
 extern IShaderAPI*	g_pShaderAPI;
+class IShaderAPIStreaming;
+extern IShaderAPIStreaming* g_pShaderAPIStreaming;
 extern IShaderDeviceMgr* g_pShaderDeviceMgr;
 extern IShaderDevice*	g_pShaderDevice;
 extern IShaderShadow* g_pShaderShadow;
@@ -106,5 +108,7 @@ inline IColorCorrectionSystem *ColorCorrectionSystem()
 //-----------------------------------------------------------------------------
 void EnableThreadedMaterialVarAccess( bool bEnable, IMaterialVar **ppParams, int nVarCount );
 
+// Retail tier0 exports no HushAsserts().
+#define HushAsserts() ( CommandLine()->FindParm( "-hushasserts" ) != 0 )
 
 #endif // MATERIALSYSTEM_GLOBAL_H

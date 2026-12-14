@@ -39,13 +39,15 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+// retail predates the bounded copies
+#define V_strcpy_safe( dest, src )	Q_strcpy( dest, src )
 
 using namespace vgui;
 
 const int g_nPreviewImageWidth  = 128;
 const int g_nPreviewImageHeight =  96;
 
-ConVar mat_colorcorrection( "mat_colorcorrection", "0", FCVAR_ARCHIVE );
+ConVar mat_colorcorrection( "mat_colorcorrection", "0" );
 ConVar mat_colcorrection_disableentities( "mat_colcorrection_disableentities", "0" );
 
 //-----------------------------------------------------------------------------
@@ -230,7 +232,7 @@ static const char *s_pColorCorrectionToolNames[CC_TOOL_COUNT] =
 //-----------------------------------------------------------------------------
 // Converts RGB to normalized
 //-----------------------------------------------------------------------------
-static void Color24ToVector( color24 inColor, Vector *pOutVector )
+static void Color24ToVector( const color24 &inColor, Vector *pOutVector )
 {
 	pOutVector->Init( inColor.r / 255.0f, inColor.g / 255.0f, inColor.b / 255.0f ); 
 }
@@ -345,7 +347,7 @@ public:
 class CColorOperationList
 {
 public:
-	CColorOperationList() = default;
+	CColorOperationList();
 
 	// Clears the list
 	void Clear();
@@ -374,6 +376,14 @@ public:
 private:
 	CUtlVector< IColorOperation* > m_OpList;
 };
+
+
+//-----------------------------------------------------------------------------
+// Constructor
+//-----------------------------------------------------------------------------
+CColorOperationList::CColorOperationList()
+{
+}
 
 
 //-----------------------------------------------------------------------------

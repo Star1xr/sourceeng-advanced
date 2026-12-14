@@ -25,8 +25,14 @@
 #include "recording.h"
 #include "winutils.h"
 #include "tier0/vprof_telemetry.h"
+#if defined( USE_SDL )
+#include "appframework/ilaunchermgr.h"
+#ifdef PLATFORM_64BITS
+ILauncherMgr *g_pLauncherMgr = NULL;
+#endif
+#endif
 
-#if defined ( DX_TO_GL_ABSTRACTION )
+#if defined( DX_TO_GL_ABSTRACTION ) && defined( OSX )
 // Placed here so inlines placed in dxabstract.h can access gGL
 COpenGLEntryPoints *gGL = NULL;
 #endif
@@ -92,6 +98,11 @@ IDirect3DDevice *g_pD3DDevice = NULL;
 // so they do not try to specify D3DPOOL_MANAGED, which is unsupported in D3D9Ex
 bool g_ShaderDeviceUsingD3D9Ex = false;
 static ConVar mat_supports_d3d9ex( "mat_supports_d3d9ex", "0", FCVAR_HIDDEN );
+static void OnDisableD3D9ExChanged( IConVar *var, const char *pOldValue, float flOldValue )
+{
+	Warning( "mat_disable_d3d9ex changes will not take effect until application restart\n" );
+}
+static ConVar mat_disable_d3d9ex( "mat_disable_d3d9ex", "0", FCVAR_ARCHIVE, "Disables Windows Aero DirectX extensions (may positively or negatively affect performance depending on video drivers)", OnDisableD3D9ExChanged );
 #endif
 
 // hook into mat_forcedynamic from the engine.
@@ -145,14 +156,54 @@ bool CShaderDeviceMgrDx8::Connect( CreateInterfaceFn factory )
 
 #if defined ( DX_TO_GL_ABSTRACTION )
 	gGL = ToGLConnectLibraries( factory );
+#if defined( USE_SDL )
+	g_pLauncherMgr = (ILauncherMgr *)factory( "SDLMgrInterface001", NULL );
+#endif
 #endif
 
 #if defined(IS_WINDOWS_PC) && defined(SHADERAPIDX9) && !defined(RECORDING) && !defined( DX_TO_GL_ABSTRACTION )
 	m_pD3D = NULL;
 
+	char szCfgPath[MAX_PATH];
+	if ( ::GetModuleFileNameA( ::GetModuleHandleA( NULL ), szCfgPath, sizeof( szCfgPath ) ) )
+	{
+		szCfgPath[MAX_PATH - 1] = '\0';
+		V_StripFilename( szCfgPath );
+		int nLen = Q_strlen( szCfgPath );
+		Q_snprintf( szCfgPath + nLen, sizeof( szCfgPath ) - nLen, "\\%s\\cfg\\config.cfg", CommandLine()->ParmValue( "-game", "hl2" ) );
+		FileHandle_t fp = g_pFullFileSystem->Open( szCfgPath, "rt", NULL );
+		if ( fp )
+		{
+			size_t nVarLen = strlen( mat_disable_d3d9ex.GetName() );
+			char szLine[512];
+			while ( g_pFullFileSystem->ReadLine( szLine, sizeof( szLine ), fp ) )
+			{
+				char *p = szLine;
+				while ( *p && isspace( (unsigned char)*p ) )
+					++p;
+				if ( Q_strnicmp( p, mat_disable_d3d9ex.GetName(), nVarLen ) == 0 )
+				{
+					p += nVarLen;
+					if ( *p && isspace( (unsigned char)*p ) )
+					{
+						while ( *p && ( isspace( (unsigned char)*p ) || *p == '\"' ) )
+							++p;
+						if ( *p )
+						{
+							mat_disable_d3d9ex.SetValue( atoi( p ) );
+						}
+					}
+				}
+			}
+			g_pFullFileSystem->Close( fp );
+		}
+	}
+
 	// Attempt to create a D3D9Ex device (Windows Vista and later) if possible
 	bool bD3D9ExForceDisable = ( CommandLine()->FindParm( "-nod3d9ex" ) != 0 ) ||
-								( CommandLine()->ParmValue( "-dxlevel", 95 ) < 90 );
+								( CommandLine()->ParmValue( "-dxlevel", 95 ) < 90 )
+								|| ( mat_disable_d3d9ex.GetInt() == 1 )
+								;
 
 	bool bD3D9ExAvailable = false;
 	if ( HMODULE hMod = ::LoadLibraryA( "d3d9.dll" ) )
@@ -369,6 +420,14 @@ void CShaderDeviceMgrDx8::CheckBorderColorSupport( HardwareCaps_t *pCaps, int nA
 }
 
 //--------------------------------------------------------------------------------
+// Code to detect support for normal map compression
+//--------------------------------------------------------------------------------
+void CShaderDeviceMgrDx8::CheckNormalCompressionSupport( HardwareCaps_t *pCaps, int nAdapter )
+{
+	pCaps->m_bSupportsNormalMapCompression = false;
+}
+
+//--------------------------------------------------------------------------------
 // Vendor-dependent code to detect support for various flavors of shadow mapping
 //--------------------------------------------------------------------------------
 void CShaderDeviceMgrDx8::CheckVendorDependentShadowMappingSupport( HardwareCaps_t *pCaps, int nAdapter )
@@ -562,7 +621,7 @@ void CShaderDeviceMgrDx8::CheckVendorDependentAlphaToCoverage( HardwareCaps_t *p
 ConVar mat_hdr_level( "mat_hdr_level", "2", FCVAR_ARCHIVE );
 ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "16", FCVAR_CHEAT );
 #ifdef DX_TO_GL_ABSTRACTION
-ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "40", FCVAR_CHEAT );
+ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "20", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
 #else
 ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "0.0005", FCVAR_CHEAT  );
 #endif
@@ -619,8 +678,10 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 		if ( pVendorID )
 		{
 			int nVendorID = V_atoi( pVendorID );	// use V_atoi for hex support
-			if ( pVendorID )
+			if ( (uintptr_t)pVendorID > 0 )
+			{
 				ident.VendorId = nVendorID;
+			}
 		}
 	}
 
@@ -754,11 +815,6 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 	pCaps->m_bSupportsMagAnisotropicFiltering = (caps.TextureFilterCaps & D3DPTFILTERCAPS_MAGFANISOTROPIC) != 0;
 
 	// OpenGL does not support this--at least not on OSX which is the primary GL target, so just don't use that path on GL at all.
-#if !defined( DX_TO_GL_ABSTRACTION )
-	pCaps->m_bCanStretchRectFromTextures = ( ( caps.DevCaps2 & D3DDEVCAPS2_CAN_STRETCHRECT_FROM_TEXTURES ) != 0 ) && ( pCaps->m_VendorID != VENDORID_INTEL );
-#else
-	pCaps->m_bCanStretchRectFromTextures = false;
-#endif
 
 	pCaps->m_nMaxAnisotropy = pCaps->m_bSupportsAnisotropicFiltering ? caps.MaxAnisotropy : 1; 
 
@@ -1059,13 +1115,11 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 		pCaps->m_SupportsVertexShaders_2_0 &&
 		//		(caps.Caps3 & D3DCAPS3_ALPHA_FULLSCREEN_FLIP_OR_DISCARD) &&
 		//		(caps.PrimitiveMiscCaps & D3DPMISCCAPS_SEPARATEALPHABLEND) &&
-		bSupportsInteger16Textures &&
+		( bSupportsInteger16Textures || bSupportsFloat16Textures ) &&
 		pCaps->m_SupportsSRGB;
 
 	// Do we have everything necessary to run with float HDR?
-	// OpenGL/GLES can use fp16 render targets even though the legacy GL path
-	// forces SM3.0 off, so don't let that requirement block float HDR there.
-	bool bSupportsFloatHDR = ( pCaps->m_SupportsShaderModel_3_0 || IsOpenGL() ) &&
+	bool bSupportsFloatHDR = pCaps->m_SupportsShaderModel_3_0 &&
 		//		(caps.Caps3 & D3DCAPS3_ALPHA_FULLSCREEN_FLIP_OR_DISCARD) &&
 		//		(caps.PrimitiveMiscCaps & D3DPMISCCAPS_SEPARATEALPHABLEND) &&
 		bSupportsFloat16Textures &&
@@ -1080,24 +1134,17 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 		if ( bSupportsIntegerHDR )
 			pCaps->m_MaxHDRType = HDR_TYPE_INTEGER;
 
-	// Prefer integer (RGBE) HDR because it is cheaper, but fall back to fp16
-	// when the device lacks 16-bit normalized textures (common on GLES).
-	if ( bSupportsIntegerHDR )
-	{
-		pCaps->m_HDRType = HDR_TYPE_INTEGER;
-	}
-	else if ( bSupportsFloatHDR )
+	if ( bSupportsFloatHDR  && ( mat_hdr_level.GetInt() == 3 ) )
 	{
 		pCaps->m_HDRType = HDR_TYPE_FLOAT;
+	}
+	else if ( bSupportsIntegerHDR )
+	{
+		pCaps->m_HDRType = HDR_TYPE_INTEGER;
 	}
 	else
 	{
 		pCaps->m_HDRType = HDR_TYPE_NONE;
-	}
-
-	if ( bSupportsFloatHDR && ( mat_hdr_level.GetInt() == 3 ) )
-	{
-		pCaps->m_HDRType = HDR_TYPE_FLOAT;
 	}
 
 	pCaps->m_bColorOnSecondStream = caps.MaxStreams > 1;
@@ -1132,6 +1179,7 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 	}
 
 	CheckBorderColorSupport( pCaps, nAdapter );
+	CheckNormalCompressionSupport( pCaps, nAdapter );
 
 	// This may get more complex if we start using multiple flavors of compressed vertex - for now it's "on or off"
 	pCaps->m_SupportsCompressedVertices = ( pCaps->m_nDXSupportLevel >= 90 ) && ( pCaps->m_CanDoSRGBReadFromRTs ) ? VERTEX_COMPRESSION_ON : VERTEX_COMPRESSION_NONE;
@@ -1362,12 +1410,13 @@ void CShaderDeviceMgrDx8::GetCurrentModeInfo( ShaderDisplayMode_t* pInfo, int nA
 	Assert( D3D() );
 
 	HRESULT hr;
-	D3DDISPLAYMODE mode = { 0 };
-#if !defined( _X360 )
-	hr = D3D()->GetAdapterDisplayMode( nAdapter, &mode );
-	Assert( !FAILED(hr) );
-#else
-	if ( !g_pD3DDevice )
+	D3DDISPLAYMODE mode;
+#if defined( _PS3 )
+	PS3_GetVideoOutResolution( ( int *)&mode.Width, ( int *)&mode.Height, &pInfo->m_flAspectRatio );
+ 	mode.Format = D3DFMT_X8R8G8B8;
+ 	mode.RefreshRate = 60;	
+#elif defined( _X360 )
+	if ( !m_pD3DDevice )
 	{
 		// the console has no prior display or mode until its created
 		mode.Width  = GetSystemMetrics( SM_CXSCREEN );
@@ -1377,9 +1426,12 @@ void CShaderDeviceMgrDx8::GetCurrentModeInfo( ShaderDisplayMode_t* pInfo, int nA
 	}
 	else
 	{
-		hr = g_pD3DDevice->GetDisplayMode( 0, &mode );
+		hr = m_pD3DDevice->GetDisplayMode( 0, &mode );
 		Assert( !FAILED(hr) );
 	}
+#else
+	hr = D3D()->GetAdapterDisplayMode( nAdapter, &mode );
+	Assert( !FAILED(hr) );	
 #endif
 
 	pInfo->m_nWidth = mode.Width;
@@ -1895,15 +1947,10 @@ char *CShaderDeviceDx8::GetDisplayDeviceName()
 		// On Win10, this function is getting called with m_nAdapter still initialized to -1.
 		// It's failing, and m_sDisplayDeviceName has garbage, and tf2 fails to launch.
 		// To repro this, run "hl2.exe -dev -fullscreen -game tf" on Win10.
-		HRESULT hr = D3D()->GetAdapterIdentifier( Max( m_nAdapter, 0 ), 0, &ident );
-		if ( FAILED(hr) )
-		{
-			Assert( false );
-			ident.DeviceName[0] = 0;
-		}
+		D3D()->GetAdapterIdentifier( m_nAdapter, 0, &ident );
 		m_sDisplayDeviceName = ident.DeviceName;
 	}
-	return m_sDisplayDeviceName.GetForModify();
+	return const_cast< char * >( m_sDisplayDeviceName.Get() );
 }
 
 
@@ -2278,7 +2325,7 @@ IDirect3DDevice9* CShaderDeviceDx8::InvokeCreateDevice( void* hWnd, int nAdapter
 	}
 	else
 	{
-		DWarning( "init", 0, "Failed to create %s device!\nError 0x%lX.\n\nPlease see the following for more info.\n"
+		DWarning( "init", 0, "Failed to create %s device!\nError 0x%X.\n\nPlease see the following for more info.\n"
 			"http://support.steampowered.com/cgi-bin/steampowered.cfg/php/enduser/std_adp.php?p_faqid=772\n", IsOpenGL() ? "OpenGL" : "D3D", hr );
 	}
 
@@ -3415,6 +3462,8 @@ void CShaderDeviceDx8::Present()
 			RECT destRect;
 			#ifndef DX_TO_GL_ABSTRACTION
 					GetClientRect( ( HWND )m_ViewHWnd, &destRect );
+			#elif defined( TOGL_OSX ) || !defined( PLATFORM_64BITS )
+					nativeGetClientRect( m_ViewHWnd, &destRect );
 			#else
 					toglGetClientRect( (VD3DHWND)m_ViewHWnd, &destRect );
 			#endif

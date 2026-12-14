@@ -352,7 +352,7 @@ class C_OP_ContinuousEmitter : public CParticleOperatorInstance
 			//}
 		}
 		float flDeltaTime = flCurrDrawTime - flPrevDrawTime;
-		flDeltaTime = min( flDeltaTime, 4.f );
+		flDeltaTime = min( flDeltaTime, 4.0 );
 		flPrevDrawTime = flCurrDrawTime - flDeltaTime;
 		//disabled for now
 		pCtx->m_flTotalActualParticlesSoFar = flDeltaTime * flEmissionRate;
@@ -392,7 +392,7 @@ class C_OP_ContinuousEmitter : public CParticleOperatorInstance
 			pParticles->m_fl4CurTime = ReplicateX4( flPrevDrawTime );
 			for( float i = flPrevDrawTime; i < flCurrDrawTime; i += 0.1 )
 			{
-				pParticles->Simulate( .1, false );
+				pParticles->Simulate( .1 );
 			}
 		}
 	}

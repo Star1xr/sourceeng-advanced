@@ -106,22 +106,6 @@ uint32 Plat_MSTime()
 	return (uint32) ( ( CurrentTime.QuadPart - g_ClockStart.QuadPart ) * g_PerformanceCounterToMS );
 }
 
-uint64 Plat_USTime()
-{
-	if (! s_bTimeInitted )
-		InitTime();
-	if ( g_bBenchmarkMode )
-	{
-		g_FakeBenchmarkTime += g_FakeBenchmarkTimeInc;
-		return (uint64)(g_FakeBenchmarkTime * 1e6);
-	}
-
-	LARGE_INTEGER CurrentTime;
-
-	QueryPerformanceCounter( &CurrentTime );
-
-	return (uint64) ( ( CurrentTime.QuadPart - g_ClockStart.QuadPart ) * g_PerformanceCounterToUS );
-}
 
 void GetCurrentDate( int *pDay, int *pMonth, int *pYear )
 {
@@ -146,68 +130,6 @@ char *Plat_ctime( const time_t *timep, char *buf, size_t bufsize )
 		return buf;
 }
 
-void Plat_GetModuleFilename( char *pOut, int nMaxBytes )
-{
-#ifdef PLATFORM_WINDOWS_PC
-	SetLastError( ERROR_SUCCESS ); // clear the error code
-	GetModuleFileName( NULL, pOut, nMaxBytes );
-	if ( GetLastError() != ERROR_SUCCESS )
-		Error( "Plat_GetModuleFilename: The buffer given is too small (%d bytes).", nMaxBytes );
-#elif PLATFORM_X360
-	pOut[0] = 0x00;		// return null string on Xbox 360
-#else
-	// We shouldn't need this on POSIX.
-	Assert( false );
-	pOut[0] = 0x00;    // Null the returned string in release builds
-#endif
-}
-
-void Plat_ExitProcess( int nCode )
-{
-#if defined( _WIN32 ) && !defined( _X360 )
-	// We don't want global destructors in our process OR in any DLL to get executed.
-	// _exit() avoids calling global destructors in our module, but not in other DLLs.
-	const char *pchCmdLineA = Plat_GetCommandLineA();
-	if ( nCode || ( strstr( pchCmdLineA, "gc.exe" ) && strstr( pchCmdLineA, "gc.dll" ) && strstr( pchCmdLineA, "-gc" ) ) )
-	{
-		int *x = NULL; *x = 1; // cause a hard crash, GC is not allowed to exit voluntarily from gc.dll
-	}
-	TerminateProcess( GetCurrentProcess(), nCode );
-#elif defined(_PS3)
-	// We do not use this path to exit on PS3 (naturally), rather we want a clear crash:
-	int *x = NULL; *x = 1;
-#else	
-	_exit( nCode );
-#endif
-}
-
-void Plat_ExitProcessWithError( int nCode, bool bGenerateMinidump )
-{
-	//try to delegate out if they have registered a callback
-	if( g_pfnExitProcessWithErrorCB )
-	{
-		if( g_pfnExitProcessWithErrorCB( nCode ) )
-			return;
-	}
-
-	//handle default behavior
-	if( bGenerateMinidump )
-	{
-		//don't generate mini dumps in the debugger
-		if( !Plat_IsInDebugSession() )
-		{
-			WriteMiniDump();
-		}
-	}
-
-	//and exit our process
-	Plat_ExitProcess( nCode );
-}
-
-void Plat_SetExitProcessWithErrorCB( ExitProcessWithErrorCBFn pfnCB )
-{
-	g_pfnExitProcessWithErrorCB = pfnCB;	
-}
 
 // Wraps the thread-safe versions of gmtime
 struct tm *Plat_gmtime( const time_t *timep, struct tm *result )
@@ -272,7 +194,7 @@ bool vtune( bool resume )
 	return false;
 }
 
-bool Plat_IsInDebugSession()
+bool Plat_IsInDebugSession( bool bForceRecheck )
 {
 #if defined( _WIN32 ) && !defined( _X360 )
 	return (IsDebuggerPresent() != 0);
@@ -304,36 +226,6 @@ const tchar *Plat_GetCommandLine()
 #endif
 }
 
-bool GetMemoryInformation( MemoryInformation *pOutMemoryInfo )
-{
-	if ( !pOutMemoryInfo ) 
-		return false;
-
-	MEMORYSTATUSEX	memStat;
-	ZeroMemory( &memStat, sizeof( MEMORYSTATUSEX ) );
-	memStat.dwLength = sizeof( MEMORYSTATUSEX );
-
-	if ( !GlobalMemoryStatusEx( &memStat ) ) 
-		return false;
-
-	const uint cOneMb = 1024 * 1024;
-
-	switch ( pOutMemoryInfo->m_nStructVersion )
-	{
-	case 0:
-		( *pOutMemoryInfo ).m_nPhysicalRamMbTotal     = memStat.ullTotalPhys / cOneMb;
-		( *pOutMemoryInfo ).m_nPhysicalRamMbAvailable = memStat.ullAvailPhys / cOneMb;
-
-		( *pOutMemoryInfo ).m_nVirtualRamMbTotal      = memStat.ullTotalVirtual / cOneMb;
-		( *pOutMemoryInfo ).m_nVirtualRamMbAvailable  = memStat.ullAvailVirtual / cOneMb;
-		break;
-
-	default:
-		return false;
-	};
-
-	return true;
-}
 
 
 const char *Plat_GetCommandLineA()
@@ -344,19 +236,6 @@ const char *Plat_GetCommandLineA()
 //--------------------------------------------------------------------------------------------------
 // Watchdog timer
 //--------------------------------------------------------------------------------------------------
-void Plat_BeginWatchdogTimer( int nSecs )
-{
-}
-void Plat_EndWatchdogTimer( void )
-{
-}
-int Plat_GetWatchdogTime( void )
-{
-	return 0;
-}
-void Plat_SetWatchdogHandlerFunction( Plat_WatchDogHandlerFunction_t function )
-{
-}
 
 bool Is64BitOS()
 {

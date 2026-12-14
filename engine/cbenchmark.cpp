@@ -71,14 +71,11 @@ void CBenchmarkResults::StartBenchmark( const CCommand &args )
 	SetResultsFilename( pszFilename );
 
 	// set any necessary settings
-	//host_framerate.SetValue( (float)(1.0f / host_state.interval_per_tick) );
+	host_framerate.SetValue( (float)(1.0f / host_state.interval_per_tick) );
 
 	// get the current frame and time
 	m_iStartFrame = host_framecount;
 	m_flStartTime = realtime;
-
-	m_flNextSecondTime = realtime + 1.0f;
-	m_iNextSecondFrame = host_framecount;
 }
 
 //-----------------------------------------------------------------------------
@@ -89,7 +86,7 @@ void CBenchmarkResults::StopBenchmark()
 	m_bIsTestRunning = false;
 
 	// reset
-	//host_framerate.SetValue( 0 );
+	host_framerate.SetValue( 0 );
 
 	// print out some stats
 	int numticks = host_framecount - m_iStartFrame;
@@ -106,14 +103,6 @@ void CBenchmarkResults::StopBenchmark()
 	kv->SetFloat( "framerate", framerate );
 	kv->SetInt( "build", build_number() );
 
-	CUtlString str;
-	for( int i = 0; i < m_FPSInfo.Count(); i++ )
-	{
-		str += m_FPSInfo[i];
-		if( i != m_FPSInfo.Count()-1 )
-			str += ',';
-	}
-	kv->SetString( "framerates", str );
 
 	// get material system info
 	GetMaterialSystemConfigForBenchmarkUpload( kv );
@@ -121,8 +110,6 @@ void CBenchmarkResults::StopBenchmark()
 	// save
 	kv->SaveToFile( g_pFileSystem, szFilename, "MOD" );
 	kv->deleteThis();
-
-	m_FPSInfo.Purge();
 }
 
 //-----------------------------------------------------------------------------
@@ -139,45 +126,33 @@ void CBenchmarkResults::SetResultsFilename( const char *pFilename )
 //-----------------------------------------------------------------------------
 void CBenchmarkResults::Upload()
 {
-#ifndef SWDS
-	if ( !m_szFilename[0] || !Steam3Client().SteamUtils() )
-		return;
-	uint32 cserIP = 0;
-	uint16 cserPort = 0;
-	while ( cserIP == 0 )
-	{
-		Steam3Client().SteamUtils()->GetCSERIPPort( &cserIP, &cserPort );
-		if ( !cserIP )
-			Sys_Sleep( 10 );
-	}
 
-	netadr_t netadr_CserIP( cserIP, cserPort );
-	// upload
-	char szFilename[256];
-	Q_snprintf( szFilename, sizeof( szFilename ), "%s\\%s", DEFAULT_RESULTS_FOLDER, m_szFilename );
-	KeyValues *kv = new KeyValues( "benchmark" );
-	if ( kv->LoadFromFile( g_pFileSystem, szFilename, "MOD" ) )
-	{
-		// this sends the data to the Steam CSER
-		UploadData( netadr_CserIP.ToString(), "benchmark", kv );
-	}
 
-	kv->deleteThis();
-#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 }
 
-void CBenchmarkResults::Frame()
-{
-	if( !m_bIsTestRunning )
-		return;
-
-	if( m_flNextSecondTime <= realtime )
-	{
-		m_FPSInfo.AddToTail( host_framecount-m_iNextSecondFrame );
-		m_flNextSecondTime += 1.0f;
-		m_iNextSecondFrame = host_framecount;
-	}
-}
 
 
 CON_COMMAND_F( bench_start, "Starts gathering of info. Arguments: filename to write results into", FCVAR_CHEAT )
@@ -190,8 +165,4 @@ CON_COMMAND_F( bench_end, "Ends gathering of info.", FCVAR_CHEAT )
 	GetBenchResultsMgr()->StopBenchmark();
 }
 
-CON_COMMAND_F( bench_upload, "Uploads most recent benchmark stats to the Valve servers.", FCVAR_CHEAT )
-{
-	GetBenchResultsMgr()->Upload();
-}
 

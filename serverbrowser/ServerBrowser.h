@@ -56,27 +56,16 @@ public:
 	// true if the user can't play a game
 	bool IsVACBannedFromGame( int nAppID );
 
-	// Enable filtering of workshop maps, requires the game/tool loading us to feed subscription data. This is a
-	// slightly ugly workaround to TF2 not yet having native workshop UI in quickplay, once that is in place this should
-	// either be stripped back out or expanded to be directly aware of the steam workshop without being managed.
-	virtual void SetWorkshopEnabled( bool bManaged ) OVERRIDE;
-	virtual void AddWorkshopSubscribedMap( const char *pszMapName ) OVERRIDE;
-	virtual void RemoveWorkshopSubscribedMap( const char *pszMapName ) OVERRIDE;
-
-	bool IsWorkshopEnabled();
-	bool IsWorkshopSubscribedMap( const char *pszMapName );
 private:
 	vgui::DHANDLE<CServerBrowserDialog> m_hInternetDlg;
 
-	bool m_bWorkshopEnabled;
-	CUtlVector< CUtlString > m_vecWorkshopSubscribedMaps;
 };
 
 // singleton accessor
 CServerBrowser &ServerBrowser();
 
-class CSteamAPIContext;
-extern CSteamAPIContext *steamapicontext;
+
+
 
 
 #endif // SERVERBROWSER_H

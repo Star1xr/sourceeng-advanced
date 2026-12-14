@@ -35,6 +35,9 @@
 #include "vgui_baseui_interface.h"
 #endif
 #include "tier0/etwprof.h"
+#if defined( POSIX ) && !defined( PLATFORM_64BITS )
+#include "../dedicated/console/TextConsoleUnix.h"
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -72,7 +75,7 @@ static void fps_max_callback( IConVar *var, const char *pOldValue, float flOldVa
 		s_nDesiredFPSMax = ( (ConVar *)var)->GetInt();
 	}
 }
-ConVar fps_max( "fps_max", DEFAULT_FPS_MAX_S, FCVAR_NOT_CONNECTED, "Frame rate limiter, cannot be set while connected to a server.", fps_max_callback );
+ConVar fps_max( "fps_max", DEFAULT_FPS_MAX_S, 0, "Frame rate limiter, cannot be set while connected to a server.", fps_max_callback );
 
 // When set, this ConVar (typically driven from the advanced video settings) will drive fps_max (see above) to
 // half of the refresh rate, if the user hasn't otherwise set fps_max (via console, commandline etc)
@@ -104,14 +107,6 @@ extern ConVar host_timer_spin_ms;
 extern float host_nexttick;
 extern IVEngineClient *engineClient;
 
-#ifdef WIN32
-static void cpu_frequency_monitoring_callback( IConVar *var, const char *pOldValue, float flOldValue )
-{
-	// Set the specified interval for CPU frequency monitoring
-	SetCPUMonitoringInterval( (unsigned)( ( (ConVar *)var)->GetFloat() * 1000 ) );
-}
-ConVar cpu_frequency_monitoring( "cpu_frequency_monitoring", "0", 0, "Set CPU frequency monitoring interval in seconds. Zero means disabled.", true, 0.0f, true, 10.0f, cpu_frequency_monitoring_callback );
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -158,6 +153,9 @@ private:
 	float			m_flMinFrameTime; // Expected duration of a frame, or zero if it is unlimited.
 	float			m_flLastRemainder; // 'Unused' time on the last render loop.
 	bool			m_bCatchupTime;
+#if defined( POSIX ) && !defined( PLATFORM_64BITS )
+	CTextConsoleUnix m_TextConsole;
+#endif
 };
 
 static CEngine g_Engine;
@@ -201,6 +199,9 @@ void CEngine::Unload( void )
 
 	m_nDLLState			= DLL_INACTIVE;
 	m_nNextDLLState		= DLL_INACTIVE;
+#if defined( POSIX ) && !defined( PLATFORM_64BITS )
+	m_TextConsole.ShutDown();
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -225,6 +226,9 @@ bool CEngine::Load( bool bDedicated, const char *rootdir )
 
 		UpdateMaterialSystemConfig();
 	}
+#if defined( POSIX ) && !defined( PLATFORM_64BITS )
+	m_TextConsole.Init();
+#endif
 	
 	return success;
 }
@@ -297,7 +301,6 @@ void CEngine::Frame( void )
 	// focus event was missed the engine ran at ~1/engine_no_focus_sleep fps until input came in.
 	if ( IsPC() && !game->IsActiveApp() && !sv.IsDedicated() && engine_no_focus_sleep.GetInt() > 0 )
 	{
-		VPROF_BUDGET( "Sleep", VPROF_BUDGETGROUP_SLEEPING );
 #if defined( RAD_TELEMETRY_ENABLED )
 		if( !g_Telemetry.Level )
 #endif
@@ -311,15 +314,6 @@ void CEngine::Frame( void )
 		m_flPreviousTime = Sys_FloatTime() - m_flMinFrameTime;
 	}
 
-	// Watch for data from the CPU frequency monitoring system and print it to the console.
-	const CPUFrequencyResults frequency = GetCPUFrequencyResults();
-	static double s_lastFrequencyTimestamp;
-	if ( frequency.m_timeStamp > s_lastFrequencyTimestamp )
-	{
-		s_lastFrequencyTimestamp = frequency.m_timeStamp;
-		Msg( "~CPU Freq: %1.3f GHz    Percent of requested: %3.1f%%    Minimum percent seen: %3.1f%%\n",
-					frequency.m_GHz, frequency.m_percentage, frequency.m_lowestPercentage );
-	}
 
 	// Loop until it is time for our frame. Don't return early because pumping messages
 	// and processing console input is expensive (0.1 ms for each call to ProcessConsoleInput).
@@ -363,7 +357,25 @@ void CEngine::Frame( void )
 			// Calculate how long we need to wait.
 			int nSleepMS = (int)( ( m_flMinFrameTime - m_flFrameTime ) * 1000 - fBusyWaitMS );
 			if ( nSleepMS > 0 )
+			{
 				ThreadSleep( nSleepMS );
+			}
+			else
+			{
+				// On x86, busy-wait using PAUSE instruction which encourages
+				// power savings by idling for ~10 cycles (also yielding to
+				// the other logical hyperthread core if the CPU supports it)
+				for (int i = 2000; i >= 0; --i)
+				{
+#if defined( POSIX ) && defined( __aarch64__ )
+					__asm__ __volatile__( "yield" ); __asm__ __volatile__( "yield" ); __asm__ __volatile__( "yield" ); __asm__ __volatile__( "yield" );
+#elif defined( POSIX )
+					__asm( "pause" ); __asm( "pause" ); __asm( "pause" ); __asm( "pause" );
+#else
+					_asm { pause }; _asm { pause }; _asm { pause }; _asm { pause };
+#endif
+				}
+			}
 
 			// Go back to the top of the loop and see if it is time yet.
 		}
@@ -467,6 +479,17 @@ void CEngine::Frame( void )
 
 	// Remember old time
 	m_flPreviousTime = m_flCurrentTime;
+#if defined( POSIX ) && !defined( PLATFORM_64BITS )
+
+	// Process console input typed into the terminal we were launched from
+	char *pLine;
+	while ( ( pLine = m_TextConsole.GetLine() ) != NULL )
+	{
+		char szCommand[ 256 ];
+		V_snprintf( szCommand, sizeof( szCommand ), "%s\n", pLine );
+		engineClient->ClientCmd_Unrestricted( szCommand );
+	}
+#endif
 
 #if defined( VPROF_ENABLED ) && defined( _X360 )
 	UpdateVXConsoleProfile();

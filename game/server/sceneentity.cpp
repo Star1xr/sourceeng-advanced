@@ -1921,7 +1921,7 @@ void CSceneEntity::DispatchEndSequence( CChoreoScene *scene, CBaseFlex *actor, C
 //-----------------------------------------------------------------------------
 void CSceneEntity::DispatchStartPermitResponses( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
-	actor->SetPermitResponse( gpGlobals->curtime + event->GetDuration() );
+	NOV2024_ONLY( if ( actor ) ) actor->SetPermitResponse( gpGlobals->curtime + event->GetDuration() );
 }
 
 //-----------------------------------------------------------------------------
@@ -1932,7 +1932,7 @@ void CSceneEntity::DispatchStartPermitResponses( CChoreoScene *scene, CBaseFlex 
 //-----------------------------------------------------------------------------
 void CSceneEntity::DispatchEndPermitResponses( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
-	actor->SetPermitResponse( 0 );
+	NOV2024_ONLY( if ( actor ) ) actor->SetPermitResponse( 0 );
 }
 
 //-----------------------------------------------------------------------------
@@ -2306,7 +2306,7 @@ bool CSceneEntity::CheckActors()
 			if ( pActor )
 			{
 				bool bShouldWait = false;
-				if ( hl2_episodic.GetBool() )
+				if ( IsHL2Episodic() )
 				{
 					// Episodic waits until the NPC is fully finished with any .vcd with speech in it
 					if ( IsRunningScriptedSceneWithSpeech( pActor ) )
@@ -2314,17 +2314,20 @@ bool CSceneEntity::CheckActors()
 						bShouldWait = true;
 					}
 					
+				if ( HL2_EPISODIC_ACTIVE() )
+				{
 #ifdef HL2_EPISODIC
-					// HACK: Alyx cannot play scenes when she's in the middle of transitioning					
-					if ( pActor->IsInAVehicle() )
-					{
-						CNPC_Alyx *pAlyx = dynamic_cast<CNPC_Alyx *>(pActor);
-						if ( pAlyx != NULL && ( pAlyx->GetPassengerState() == PASSENGER_STATE_ENTERING || pAlyx->GetPassengerState() == PASSENGER_STATE_EXITING ) )
+						// HACK: Alyx cannot play scenes when she's in the middle of transitioning					
+						if ( pActor->IsInAVehicle() )
 						{
-							bShouldWait = true;
+							CNPC_Alyx_Episodic *pAlyx = dynamic_cast<CNPC_Alyx_Episodic *>(pActor);
+							if ( pAlyx != NULL && ( pAlyx->GetPassengerState() == PASSENGER_STATE_ENTERING || pAlyx->GetPassengerState() == PASSENGER_STATE_EXITING ) )
+							{
+								bShouldWait = true;
+							}
 						}
-					}
-#endif // HL2_EPISODIC
+#endif
+				}
 				}
 
 				if ( pActor->GetExpresser() && pActor->GetExpresser()->IsSpeaking() )
@@ -2524,6 +2527,15 @@ void CSceneEntity::StartPlayback( void )
 	{
 		return;
 	}
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+	IGameEvent *event = gameeventmanager->CreateEvent( "choreo_scene" );
+	if ( event )
+	{
+		event->SetString( "scene", STRING( m_iszSceneFile ) );
+		gameeventmanager->FireEvent( event );
+	}
+#endif
 
 	m_bCompletedEarly = false;
 	m_bWaitingForActor	= false;

@@ -19,9 +19,9 @@ def build(bld):
 	source = [
 		'inputsystem.cpp',
 		'joystick_sdl.cpp',
-		'touch_sdl.cpp',
 		'key_translation.cpp',
 		'steamcontroller.cpp',
+		'touch_sdl.cpp',
 		'../public/tier0/memoverride.cpp'
 	]
 

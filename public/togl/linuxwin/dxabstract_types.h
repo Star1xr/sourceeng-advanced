@@ -91,13 +91,21 @@ typedef void* VD3DHANDLE;
 
 	typedef int INT;
 	typedef unsigned long ULONG;
+#ifdef PLATFORM_64BITS
+	typedef int32 LONG;
+#else
 	typedef long LONG;
+#endif
 	typedef float FLOAT;
 	typedef unsigned int DWORD;
 	typedef unsigned short WORD;
 	typedef long long LONGLONG;
 	typedef unsigned int UINT;
+#ifdef PLATFORM_64BITS
+	typedef int32 HRESULT;
+#else
 	typedef long HRESULT;
+#endif
 	typedef unsigned char BYTE;
 	#define CONST const
 		
@@ -135,7 +143,11 @@ typedef void* VD3DHANDLE;
 	{
 		bool operator==( const struct _GUID &other ) const;
 
+#ifdef PLATFORM_64BITS
+		uint32         Data1;
+#else
 		unsigned long  Data1;
+#endif
 		unsigned short Data2;
 		unsigned short Data3;
 		unsigned char  Data4[ 8 ];
@@ -164,7 +176,11 @@ typedef void* VD3DHANDLE;
 	typedef DWORD   COLORREF;
 	#define RGB(r,g,b)          ((COLORREF)(((BYTE)(r)|((WORD)((BYTE)(g))<<8))|(((DWORD)(BYTE)(b))<<16)))
 
+#ifdef PLATFORM_64BITS
+	#define MAKE_HRESULT(sev,fac,code) ((HRESULT) (((uint32)(sev)<<31) | ((uint32)(fac)<<16) | ((uint32)(code))) )
+#else
 	#define MAKE_HRESULT(sev,fac,code) ((HRESULT) (((unsigned long)(sev)<<31) | ((unsigned long)(fac)<<16) | ((unsigned long)(code))) )
+#endif
 
 	#define S_FALSE ((HRESULT)0x00000001L)
 	#define S_OK 0
@@ -1042,6 +1058,22 @@ typedef enum _D3DSHADER_PARAM_REGISTER_TYPE
     D3DSPR_FORCE_DWORD  = 0x7fffffff,         // force 32-bit size enum
 } D3DSHADER_PARAM_REGISTER_TYPE;
 
+#if !defined( OSX )
+typedef struct _D3DMATRIX
+{
+    union 
+	{
+        struct 
+		{
+            float        _11, _12, _13, _14;
+            float        _21, _22, _23, _24;
+            float        _31, _32, _33, _34;
+            float        _41, _42, _43, _44;
+        };
+        float m[4][4];
+    };
+} D3DMATRIX;
+#else
 struct alignas(16) D3DMATRIX 
 {
     union 
@@ -1062,6 +1094,7 @@ struct alignas(16) D3DMATRIX
 	bool operator == ( CONST D3DMATRIX& src ) const;
 #endif
 };
+#endif
 
 
 typedef struct _D3DVERTEXBUFFER_DESC
@@ -1718,7 +1751,11 @@ struct IDirect3DDevice9Params
 	D3DPRESENT_PARAMETERS	m_presentationParameters;
 };
 
+#if !defined( OSX )
+#define	D3D_MAX_STREAMS	4
+#else
 #define	D3D_MAX_STREAMS	5 //9
+#endif
 struct D3DStreamDesc
 {
 	IDirect3DVertexBuffer9	*m_vtxBuffer;

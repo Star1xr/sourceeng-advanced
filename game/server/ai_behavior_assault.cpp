@@ -79,53 +79,58 @@ int CRallyPoint::DrawDebugTextOverlays()
 //---------------------------------------------------------
 bool CRallyPoint::IsExclusive()
 {
-#ifndef HL2_EPISODIC // IF NOT EPISODIC
-	// This 'exclusivity' concept is new to EP2. We're only willing to
-	// risk causing problems in EP1, so emulate the old behavior if 
-	// we are not EPISODIC. We must do this by setting m_sExclusivity
-	// so that ent_text will properly report the state.
-	m_sExclusivity = RALLY_EXCLUSIVE_NO;
-#else
-	if( m_sExclusivity == RALLY_EXCLUSIVE_NOT_EVALUATED )
+	if ( !HL2_EPISODIC_ACTIVE() )
 	{
-		// We need to evaluate! Walk the chain of assault points
-		// and if *ANY* assault points  on this assault chain
-		// are set to Never Time Out then set this rally point to 
-		// be exclusive to stop other NPC's walking down the chain
-		// and ending up clumped up at the infinite rally point.
-		CAssaultPoint *pAssaultEnt = (CAssaultPoint *)gEntList.FindEntityByName( NULL, m_AssaultPointName );
-
-		if( !pAssaultEnt )
-		{
-			// Well, this is awkward. Leave it up to other assault code to tattle on the missing assault point.
-			// We will just assume this assault is not exclusive.
-			m_sExclusivity = RALLY_EXCLUSIVE_NO;
-			return false;
-		}
-
-		// Otherwise, we start by assuming this assault chain is not exclusive.
+		// This 'exclusivity' concept is new to EP2. We're only willing to
+		// risk causing problems in EP1, so emulate the old behavior if 
+		// we are not EPISODIC. We must do this by setting m_sExclusivity
+		// so that ent_text will properly report the state.
 		m_sExclusivity = RALLY_EXCLUSIVE_NO;
-
-		if( pAssaultEnt )
-		{
-			CAssaultPoint *pFirstAssaultEnt = pAssaultEnt; //some assault chains are circularly linked
-
-			do
-			{
-				if( pAssaultEnt->m_bNeverTimeout )
-				{
-					// We found a never timeout assault point! That makes this whole chain exclusive.
-					m_sExclusivity = RALLY_EXCLUSIVE_YES;
-					break;
-				}
-
-				pAssaultEnt = (CAssaultPoint *)gEntList.FindEntityByName( NULL, pAssaultEnt->m_NextAssaultPointName );
-				
-			} while( (pAssaultEnt != NULL) && (pAssaultEnt != pFirstAssaultEnt) );
-
-		}
 	}
-#endif// HL2_EPISODIC 
+	else
+	{
+#ifdef HL2_EPISODIC
+		if( m_sExclusivity == RALLY_EXCLUSIVE_NOT_EVALUATED )
+		{
+			// We need to evaluate! Walk the chain of assault points
+			// and if *ANY* assault points  on this assault chain
+			// are set to Never Time Out then set this rally point to 
+			// be exclusive to stop other NPC's walking down the chain
+			// and ending up clumped up at the infinite rally point.
+			CAssaultPoint *pAssaultEnt = (CAssaultPoint *)gEntList.FindEntityByName( NULL, m_AssaultPointName );
+
+			if( !pAssaultEnt )
+			{
+				// Well, this is awkward. Leave it up to other assault code to tattle on the missing assault point.
+				// We will just assume this assault is not exclusive.
+				m_sExclusivity = RALLY_EXCLUSIVE_NO;
+				return false;
+			}
+
+			// Otherwise, we start by assuming this assault chain is not exclusive.
+			m_sExclusivity = RALLY_EXCLUSIVE_NO;
+
+			if( pAssaultEnt )
+			{
+				CAssaultPoint *pFirstAssaultEnt = pAssaultEnt; //some assault chains are circularly linked
+
+				do
+				{
+					if( pAssaultEnt->m_bNeverTimeout )
+					{
+						// We found a never timeout assault point! That makes this whole chain exclusive.
+						m_sExclusivity = RALLY_EXCLUSIVE_YES;
+						break;
+					}
+
+					pAssaultEnt = (CAssaultPoint *)gEntList.FindEntityByName( NULL, pAssaultEnt->m_NextAssaultPointName );
+				
+				} while( (pAssaultEnt != NULL) && (pAssaultEnt != pFirstAssaultEnt) );
+
+			}
+		}
+#endif
+	}
 
 	return (m_sExclusivity == RALLY_EXCLUSIVE_YES);
 }
@@ -405,7 +410,7 @@ void CAI_AssaultBehavior::GatherConditions( void )
 	//		b) Is flagged to Clear On Arrival,
 	// then hit and clear the assault point (fire all entity I/O) and move on to the next one without
 	// interrupting the NPC's schedule. This provides a more fluid movement from point to point.
-	if( IsCurSchedule( SCHED_MOVE_TO_ASSAULT_POINT ) && hl2_episodic.GetBool() )
+	if( IsCurSchedule( SCHED_MOVE_TO_ASSAULT_POINT ) && IsHL2Episodic() )
 	{
 		if( m_hAssaultPoint && m_hAssaultPoint->HasSpawnFlags(SF_ASSAULTPOINT_CLEARONARRIVAL) && m_hAssaultPoint->m_NextAssaultPointName != NULL_STRING )
 		{
@@ -692,7 +697,7 @@ void CAI_AssaultBehavior::RunTask( const Task_t *pTask )
 				NDebugOverlay::Line( WorldSpaceCenter(), GetNavigator()->GetGoalPos(), 255,0,0, true,0.1);
 				NDebugOverlay::Box( GetNavigator()->GetGoalPos(), -Vector(10,10,10), Vector(10,10,10), 255,0,0, 8, 0.1 );
 			}
-			else if ( IsCurSchedule( SCHED_MOVE_TO_RALLY_POINT ) )
+			else if ( IsCurSchedule( SCHED_MOVE_TO_RALLY_POINT ) HL2_EPISODIC_ONLY( || IsCurSchedule( SCHED_MOVE_TO_RALLY_POINT_EPISODIC ) ) )
 			{
 				NDebugOverlay::Line( WorldSpaceCenter(), GetNavigator()->GetGoalPos(), 0,255,0, true,0.1);
 				NDebugOverlay::Box( GetNavigator()->GetGoalPos(), -Vector(10,10,10), Vector(10,10,10), 0,255,0, 8, 0.1 );
@@ -1205,7 +1210,7 @@ void CAI_AssaultBehavior::EndScheduleSelection()
 		if( !m_hRallyPoint->IsExclusive() )
 			m_bHitRallyPoint = false;
 
-		if( !hl2_episodic.GetBool() || !m_hRallyPoint->IsExclusive() || !GetOuter()->IsAlive() )
+		if( !IsHL2Episodic() || !m_hRallyPoint->IsExclusive() || !GetOuter()->IsAlive() )
 		{
 			// Here we unlock the rally point if it is NOT EXCLUSIVE
 			// -OR- the Outer is DEAD. (This gives us a head-start on 
@@ -1256,8 +1261,8 @@ int CAI_AssaultBehavior::TranslateSchedule( int scheduleType )
 		}
 		break;
 
-	case SCHED_HOLD_RALLY_POINT:
-		if( HasCondition(COND_NO_PRIMARY_AMMO) || HasCondition(COND_LOW_PRIMARY_AMMO) )
+	case SCHED_HOLD_RALLY_POINT: HL2_EPISODIC_ONLY( case SCHED_HOLD_RALLY_POINT_EPISODIC: )
+		if( HasCondition(COND_NO_PRIMARY_AMMO) | HasCondition(COND_LOW_PRIMARY_AMMO) )
 		{
 			return SCHED_RELOAD;
 		}
@@ -1333,9 +1338,15 @@ void CAI_AssaultBehavior::BuildScheduleTestBits()
 	// If we're allowed to divert, add the appropriate interrupts to our movement schedules
 	if ( IsAllowedToDivert() )
 	{
+#ifdef HL2_EPISODIC
+		if ( IsCurSchedule( SCHED_MOVE_TO_ASSAULT_POINT ) ||
+			IsCurSchedule( SCHED_MOVE_TO_RALLY_POINT ) || IsCurSchedule( SCHED_MOVE_TO_RALLY_POINT_EPISODIC ) ||
+			IsCurSchedule( SCHED_HOLD_RALLY_POINT ) || IsCurSchedule( SCHED_HOLD_RALLY_POINT_EPISODIC ) )
+#else
 		if ( IsCurSchedule( SCHED_MOVE_TO_ASSAULT_POINT ) ||
 			IsCurSchedule( SCHED_MOVE_TO_RALLY_POINT ) || 
 			IsCurSchedule( SCHED_HOLD_RALLY_POINT ) )
+#endif
 		{
 			GetOuter()->SetCustomInterruptCondition( COND_NEW_ENEMY );
 			GetOuter()->SetCustomInterruptCondition( COND_SEE_ENEMY );
@@ -1395,7 +1406,7 @@ int CAI_AssaultBehavior::SelectSchedule()
 		{
 			// Someone moved me away. Get back to rally point.
 			m_bHitRallyPoint = false;
-			return SCHED_MOVE_TO_RALLY_POINT;
+			return HL2_EPISODIC_ONLY( IsHL2Episodic() ? SCHED_MOVE_TO_RALLY_POINT_EPISODIC : ) SCHED_MOVE_TO_RALLY_POINT;
 		}
 	}
 	else if( m_bHitAssaultPoint )
@@ -1416,7 +1427,7 @@ int CAI_AssaultBehavior::SelectSchedule()
 	if( !m_bHitRallyPoint && !AssaultHasBegun() )
 	{
 		GetOuter()->SpeakSentence( ASSAULT_SENTENCE_SQUAD_ADVANCE_TO_RALLY );
-		return SCHED_MOVE_TO_RALLY_POINT;
+		return HL2_EPISODIC_ONLY( IsHL2Episodic() ? SCHED_MOVE_TO_RALLY_POINT_EPISODIC : ) SCHED_MOVE_TO_RALLY_POINT;
 	}
 
 	if( !m_bHitAssaultPoint )
@@ -1453,14 +1464,14 @@ int CAI_AssaultBehavior::SelectSchedule()
 			GetOuter()->SpeakSentence( ASSAULT_SENTENCE_UNDER_ATTACK );
 			return SCHED_ALERT_FACE;
 		}
-		else if( GetOuter()->GetEnemy() && !HasCondition( COND_CAN_RANGE_ATTACK1 ) && !HasCondition( COND_CAN_RANGE_ATTACK2) && !HasCondition(COND_ENEMY_OCCLUDED) )
+		else if( GetOuter()->GetEnemy() && !HasCondition( COND_CAN_RANGE_ATTACK1 ) && !HasCondition( COND_CAN_RANGE_ATTACK2) && !HasCondition(COND_ENEMY_OCCLUDED) NOV2024_ONLY( && ( !m_hRallyPoint || m_hRallyPoint->m_RallySequenceName == NULL_STRING ) ) )
 		{
 			return SCHED_COMBAT_FACE;
 		}
 		else
 		{
 			UpdateForceCrouch();
-			return SCHED_HOLD_RALLY_POINT;
+			return HL2_EPISODIC_ONLY( IsHL2Episodic() ? SCHED_HOLD_RALLY_POINT_EPISODIC : ) SCHED_HOLD_RALLY_POINT;
 		}
 	}
 
@@ -1495,22 +1506,25 @@ int CAI_AssaultBehavior::SelectSchedule()
 		}
 	}
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
-	// This ugly patch fixes a bug where Combine Soldiers on an assault would not shoot through glass, because of the way
-	// that shooting through glass is implemented in their AI. (sjb)
-	if( HasCondition(COND_SEE_ENEMY) && HasCondition(COND_WEAPON_SIGHT_OCCLUDED) && !HasCondition(COND_LOW_PRIMARY_AMMO) )
-	{	
-		// If they are hiding behind something that we can destroy, start shooting at it.
-		CBaseEntity *pBlocker = GetOuter()->GetEnemyOccluder();
-		if ( pBlocker && pBlocker->GetHealth() > 0 )
-		{
-			if( GetOuter()->Classify() == CLASS_COMBINE && FClassnameIs(GetOuter(), "npc_combine_s") )
+		// This ugly patch fixes a bug where Combine Soldiers on an assault would not shoot through glass, because of the way
+		// that shooting through glass is implemented in their AI. (sjb)
+		if( HasCondition(COND_SEE_ENEMY) && HasCondition(COND_WEAPON_SIGHT_OCCLUDED) && !HasCondition(COND_LOW_PRIMARY_AMMO) )
+		{	
+			// If they are hiding behind something that we can destroy, start shooting at it.
+			CBaseEntity *pBlocker = GetOuter()->GetEnemyOccluder();
+			if ( pBlocker && pBlocker->GetHealth() > 0 )
 			{
-				return SCHED_SHOOT_ENEMY_COVER;
+				if( GetOuter()->Classify() == CLASS_COMBINE && FClassnameIs(GetOuter(), "npc_combine_s") )
+				{
+					return SCHED_SHOOT_ENEMY_COVER;
+				}
 			}
 		}
+#endif
 	}
-#endif//HL2_EPISODIC
 	
 	return BaseClass::SelectSchedule();
 }
@@ -1626,6 +1640,28 @@ AI_BEGIN_CUSTOM_SCHEDULE_PROVIDER(CAI_AssaultBehavior)
 	DECLARE_TASK(TASK_HIT_RALLY_POINT)
 	DECLARE_TASK(TASK_ASSAULT_DEFER_SCHEDULE_SELECTION)
 	
+#ifdef HL2_EPISODIC
+	DEFINE_SCHEDULE 
+	(
+		SCHED_MOVE_TO_RALLY_POINT_EPISODIC,
+
+		"	Tasks"
+		"		TASK_SET_FAIL_SCHEDULE					SCHEDULE:SCHED_ASSAULT_FAILED_TO_MOVE"
+		"		TASK_GET_PATH_TO_RALLY_POINT			0"
+		"		TASK_RUN_PATH							0"
+		"		TASK_WAIT_FOR_MOVEMENT					0"
+		"		TASK_STOP_MOVING						0"
+		"		TASK_FACE_RALLY_POINT					0"
+		"		TASK_HIT_RALLY_POINT					0"
+		"		TASK_SET_SCHEDULE						SCHEDULE:SCHED_HOLD_RALLY_POINT_EPISODIC"
+		"	"
+		"	Interrupts"
+		"		COND_HEAR_DANGER"
+		"		COND_PROVOKED"
+		"		COND_NO_PRIMARY_AMMO"
+		"		COND_PLAYER_PUSHING"
+	)
+#endif
 	//=========================================================
 	//=========================================================
 	DEFINE_SCHEDULE 
@@ -1682,7 +1718,7 @@ AI_BEGIN_CUSTOM_SCHEDULE_PROVIDER(CAI_AssaultBehavior)
 	//=========================================================
 	DEFINE_SCHEDULE 
 	(
-		SCHED_HOLD_RALLY_POINT,
+		SCHED_HOLD_RALLY_POINT_EPISODIC,
 
 		"	Tasks"
 		"		TASK_FACE_RALLY_POINT					0"
@@ -1700,7 +1736,7 @@ AI_BEGIN_CUSTOM_SCHEDULE_PROVIDER(CAI_AssaultBehavior)
 		"		COND_HEAR_BULLET_IMPACT"
 		"		COND_NO_PRIMARY_AMMO"
 	)
-#else
+#endif
 	//=========================================================
 	//=========================================================
 	DEFINE_SCHEDULE 
@@ -1724,7 +1760,7 @@ AI_BEGIN_CUSTOM_SCHEDULE_PROVIDER(CAI_AssaultBehavior)
 	"		COND_NO_PRIMARY_AMMO"
 	"		COND_TOO_CLOSE_TO_ATTACK"
 	)
-#endif//HL2_EPISODIC
+
 
 	//=========================================================
 	//=========================================================

@@ -93,8 +93,6 @@ IMaterial *CMaterial_QueueFriendly::GetMaterialPage( void )
 
 void CMaterial_QueueFriendly::IncrementReferenceCount( void )
 {
-	Assert( ThreadInMainThread() );
-	++m_nReferenceCount;
 	m_pRealTimeVersion->IncrementReferenceCount();
 }
 
@@ -198,10 +196,7 @@ MorphFormat_t CMaterial_QueueFriendly::GetMorphFormat() const
 
 void CMaterial_QueueFriendly::GetLowResColorSample( float s, float t, float *color ) const
 {
-	if ( m_pRealTimeVersion )
-		m_pRealTimeVersion->GetLowResColorSample( s, t, color );
-	else
-		color[ 0 ] = color[ 1 ] = color[ 2 ] = 0.0f;
+	m_pRealTimeVersion->GetLowResColorSample( s, t, color );
 }
 
 
@@ -226,18 +221,11 @@ IMaterialVar **CMaterial_QueueFriendly::GetShaderParams( void )
 
 void CMaterial_QueueFriendly::DecrementReferenceCount( void )
 {
-	Assert( ThreadInMainThread() );
-	--m_nReferenceCount;
 	QUEUE_MATERIAL_CALL( DecrementReferenceCount );
 }
 
 void CMaterial_QueueFriendly::DeleteIfUnreferenced()
 {
-	Assert( ThreadInMainThread() );
-	if ( m_nReferenceCount > 0 )
-		return;
-		
-	MaterialSystem()->RemoveMaterial( GetRealTimeVersion() );
 	QUEUE_MATERIAL_CALL( DeleteIfUnreferenced );
 }
 
@@ -387,8 +375,6 @@ void CMaterial_QueueFriendly::UpdateToRealTime( void )
 	m_pRealTimeVersion->GetColorModulation( &m_vColorModulationOnQueueCompletion.x,
 											&m_vColorModulationOnQueueCompletion.y,
 											&m_vColorModulationOnQueueCompletion.z );
-	
-	m_nReferenceCount = m_pRealTimeVersion->GetReferenceCount();
 }
 
 

@@ -705,7 +705,7 @@ bool CHLTVServer::DispatchToRelay( CHLTVClient *pClient )
 	pClient->SendNetMsg( serverInfo, true );
 
 	// tell the client to connect to this new address
-	NET_StringCmd cmdMsg( va("redirect %s\n", pszRelayAddr ) ) ;
+	NET_StringCmd cmdMsg( va("connect %s\n", pszRelayAddr ) ) ;
 	pClient->SendNetMsg( cmdMsg, true );
 
  	// increase this proxies client number in advance so this proxy isn't used again next time
@@ -1338,7 +1338,7 @@ CClientFrame *CHLTVServer::AddNewFrame( CClientFrame *clientFrame )
 
 			ConMsg("SourceTV relay active.\n" );
 
-			Steam3Server().Activate( CSteam3Server::eServerTypeTVRelay );
+			Steam3Server().Activate();
 			Steam3Server().SendUpdatedServerDetails();
 		}
 		else
@@ -1861,7 +1861,7 @@ bool CHLTVServer::StartPlayback( const char *filename, bool bAsTimeDemo )
 
 	double start = Plat_FloatTime();
 
-	ReadCompleteDemoFile();
+	ReadCompeleteDemoFile();
 
 	double diff = Plat_FloatTime() - start;
 
@@ -1873,7 +1873,7 @@ bool CHLTVServer::StartPlayback( const char *filename, bool bAsTimeDemo )
 	return true;
 }
 
-void CHLTVServer::ReadCompleteDemoFile()
+void CHLTVServer::ReadCompeleteDemoFile()
 {
 	int			tick = 0;
 	byte		cmd = dem_signon;
@@ -1920,30 +1920,13 @@ void CHLTVServer::ReadCompleteDemoFile()
 			break;
 		case dem_stringtables:
 			{
-				void *data = NULL;
-				int dataLen = 512 * 1024;
-				while ( dataLen <= DEMO_FILE_MAX_STRINGTABLE_SIZE )
+				void *data = malloc( 512 * 1024 );
+				bf_read buf( "dem_stringtables", data, 512 * 1024 );
+				m_DemoFile.ReadStringTables( &buf );
+				buf.Seek( 0 );
+				if ( !networkStringTableContainerClient->ReadStringTables( buf ) )
 				{
-					data = realloc( data, dataLen );
-					bf_read buf( "dem_stringtables", data, dataLen );
-					// did we successfully read
-					if ( m_DemoFile.ReadStringTables( &buf ) > 0 )
-					{
-						buf.Seek( 0 );
-						if ( !networkStringTableContainerClient->ReadStringTables( buf ) )
-						{
-							Host_Error( "Error parsing string tables during demo playback." );
-						}
-						break;
-					}
-
-					// Didn't fit.  Try doubling the size of the buffer
-					dataLen *= 2;
-				}
-
-				if ( dataLen > DEMO_FILE_MAX_STRINGTABLE_SIZE )
-				{
-					Warning( "ReadCompleteDemoFile failed to read string tables. Trying to read string tables that's bigger than max string table size\n" );
+					Host_Error( "Error parsing string tables during demo playback." );
 				}
 
 				free( data );
@@ -2077,7 +2060,7 @@ void CHLTVServer::ReplyInfo( const netadr_t &adr )
 	// Password?
 	buf.PutUnsignedChar( GetPassword() != NULL ? 1 : 0 );
 	buf.PutUnsignedChar( Steam3Server().BSecure() ? 1 : 0 );
-	buf.PutString( GetSteamInfIDVersionInfo().szVersionString );
+	buf.PutString( gpszVersionString );
 
 	//
 	// NEW DATA.

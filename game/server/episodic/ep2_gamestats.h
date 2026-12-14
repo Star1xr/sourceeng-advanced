@@ -14,6 +14,7 @@
 #include "tier1/utlstring.h"
 
 #include <time.h>
+typedef unsigned int Ep2SaveFileTime_t;
 
 // EP2 Game Stats
 enum Ep2GameStatsVersions_t
@@ -419,7 +420,7 @@ public:
 		{
 		}
 
-		void Latch( char const *pchSaveName, time_t uFileTime )
+		void Latch( char const *pchSaveName, Ep2SaveFileTime_t uFileTime )
 		{
 			m_pCurrentRecord = &m_Records[ m_Records.AddToTail() ];
 			m_nCurrentSaveFileTime = uFileTime;
@@ -428,7 +429,7 @@ public:
 
 		CUtlVector< SaveGameInfoRecord2_t > m_Records;
 		SaveGameInfoRecord2_t				*m_pCurrentRecord;
-		time_t							m_nCurrentSaveFileTime;
+		Ep2SaveFileTime_t					m_nCurrentSaveFileTime;
 		CUtlString							m_sCurrentSaveFile;
 	};
 

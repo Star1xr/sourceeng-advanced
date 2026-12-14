@@ -3,13 +3,10 @@ Based on nillerusr's source engine base, built to bring Android a SteamOS level 
 Mostly vibecoded, though no trash code is making it into the repo since I actually know C++. The progress is below, also with a detailed treemap.
 
 ## Features 
-- GamepadUI (`-gamepadui`) for HL2, Portal, all gamepadui assets on apk so no need for extra files
+- HL2 Anniversary (`hl2_complete`): 20th anniversary update graphics, shaders and lighting, and Half-Life 2, Episode One and Episode Two in one menu. Ported from [Yash-Singh1/source-engine-anniversary](https://github.com/Yash-Singh1/source-engine-anniversary)
+- GamepadUI (`-gamepadui`) from the HL2 Anniversary build
 - MangoHud (`-mangohud`) exact port with all features, customizable via `mangohud.conf` in your game directory (`srceng` or your custom game files path)
-- Some GamepadUI fixes (key binding fix for mouse and touch)
-- (GamepadUI) Touch menu in settings instead of steam input bs
 - Bink video and bink audio, valve intro (media/valve.bik) with sound, to close it `-novid` or `-nointro`
-- HAS TOO MUNY BUGS, CLOSE IT OFF IF YOU WANT TO ENJOY THE GAME RATHER THAN TESTING. Merged episodes: Half-Life 2, Episode One and Episode Two in one menu, switchable without restarting (`-nomerged` to turn it off)
-- (Can have little bugs, first version) 20th anniversary update fix: Fix Graphics, Shaders & Lighting from 20th anni. update
 
 ## Current tasks 
 - dxvk-native (Tested on csso-android-enhanced. Will implement it here soon and finish it up. It has some glitches, but it boots and runs fast. Needs fixes.)

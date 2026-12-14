@@ -60,7 +60,7 @@ public:
 
 private:
 
-	char m_szMapName[128];
+	char m_szMapName[64];
 
 	vgui::ImagePanel *m_pLatencyImage;
 	vgui::Label	*m_pLatencyLabel;

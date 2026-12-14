@@ -310,12 +310,6 @@ void CFPSPanel::Paint()
 			vel = player->GetLocalVelocity();
 		}
 
-		if( nShowPosMode > 1 )
-			g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * ( vgui::surface()->GetFontTall( m_hFont ) + 2 ), 
-											  255, 255, 255, 255, 
-											  "vel:  %.2f  %.2f  %.2f", 
-											  vel.x, vel.y, vel.z );
-		else
 			g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * ( vgui::surface()->GetFontTall( m_hFont ) + 2 ), 
 											  255, 255, 255, 255, 
 											  "vel:  %.2f", 
@@ -324,10 +318,10 @@ void CFPSPanel::Paint()
 
 	if ( cl_showbattery.GetInt() > 0 )
 	{
-		if ( steamapicontext && steamapicontext->SteamUtils() && 
+		if ( SteamUtils() && 
 			( m_lastBatteryPercent == -1.0f || (gpGlobals->realtime - m_lastBatteryPercent) > 10.0f ) )
 		{
-			m_BatteryPercent = steamapicontext->SteamUtils()->GetCurrentBatteryPower();
+			m_BatteryPercent = SteamUtils()->GetCurrentBatteryPower();
 			m_lastBatteryPercent = gpGlobals->realtime;
 		}
 		

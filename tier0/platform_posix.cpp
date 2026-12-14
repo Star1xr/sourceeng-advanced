@@ -106,10 +106,10 @@ From http://man7.org/linux/man-pages/man5/proc.5.html:
 	FILE *pFile = fopen( "/proc/self/statm", "r" );
 	if ( pFile )
 	{
-		size_t nSize, nResident, nShare, nText, nLib_Unused, nDataPlusStack, nDt_Unused;
-		if ( fscanf( pFile, "%zu %zu %zu %zu %zu %zu %zu", &nSize, &nResident, &nShare, &nText, &nLib_Unused, &nDataPlusStack, &nDt_Unused ) >= 2 )
+		int nSize, nResident, nShare, nText, nLib_Unused, nDataPlusStack, nDt_Unused;
+		if ( fscanf( pFile, "%d %d %d %d %d %d %d", &nSize, &nResident, &nShare, &nText, &nLib_Unused, &nDataPlusStack, &nDt_Unused ) )
 		{
-			nRet = 4096 * nResident;
+			nRet = 4096 * nSize;
 		}
 		fclose( pFile );
 	}
@@ -330,31 +330,6 @@ unsigned int Plat_MSTime()
 	}
 }
 
-uint64 Plat_USTime()
-{
-	if ( g_bBenchmarkMode )
-	{
-		g_FakeBenchmarkTime += g_FakeBenchmarkTimeInc;
-		return (unsigned int)(g_FakeBenchmarkTime * 1000000.0);
-	}
-
-#ifdef USE_RDTSC_FOR_FLOATTIME
-	if ( ! s_bTimeInitted )
-	{
-		InitTimeSystem();
-		TestTimeSystem();
-	}
-	if ( s_bUseRDTSC )
-	{
-		uint64 nTicks = Plat_Rdtsc() - s_nRDTSCBase;
-		return 1000000.0 * nTicks * s_flRDTSCScale;
-	}
-	else
-#endif // USE_RDTSC_FOR_FLOATTIME
-	{
-		return ( uint64 )( Plat_FloatTime() * 1000000 );
-	}
-}
 
 // Wraps the thread-safe versions of ctime. buf must be at least 26 bytes 
 char *Plat_ctime( const time_t *timep, char *buf, size_t bufsize )
@@ -444,62 +419,74 @@ PLATFORM_INTERFACE void Plat_SetAllocErrorFn( Plat_AllocErrorFn fn )
 #if defined( OSX ) || defined(PLATFORM_BSD)
 
 // From the Apple tech note: http://developer.apple.com/library/mac/#qa/qa1361/_index.html
-bool Plat_IsInDebugSession()
+bool Plat_IsInDebugSession( bool bForceRecheck )
 {
-	static int s_IsInDebugSession;
 	int                 junk;
+	int                 mib[4];
 	struct kinfo_proc   info;
 	size_t              size;
-	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+	static int IsInDebugSession = -1;
+
+	if ( IsInDebugSession == -1 || bForceRecheck )
+	{
+		// Initialize the flags so that, if sysctl fails for some bizarre 
+		// reason, we get a predictable result.
 #ifndef PLATFORM_BSD
-	info.kp_proc.p_flag = 0;
+		info.kp_proc.p_flag = 0;
 #endif
 
-	size = sizeof(info);
-	junk = sysctl(mib, sizeof(mib) / sizeof(*mib), &info, &size, NULL, 0);
+		// Initialize mib, which tells sysctl the info we want, in this case
+		// we're looking for information about a specific process ID.
 
-	// We're being debugged if the P_TRACED flag is set.
+		mib[0] = CTL_KERN;
+		mib[1] = KERN_PROC;
+		mib[2] = KERN_PROC_PID;
+		mib[3] = getpid();
+
+		// Call sysctl.
+
+		size = sizeof(info);
+		junk = sysctl(mib, sizeof(mib) / sizeof(*mib), &info, &size, NULL, 0);
+
+		// We're being debugged if the P_TRACED flag is set.
 #ifdef PLATFORM_BSD
-	s_IsInDebugSession = info.ki_flag & P_TRACED;
+		IsInDebugSession = ( ( info.ki_flag & P_TRACED ) != 0 );
 #else
-	s_IsInDebugSession = info.kp_proc.p_flag & P_TRACED;
+		IsInDebugSession = ( ( info.kp_proc.p_flag & P_TRACED ) != 0 );
 #endif
+	}
 
-	return !!s_IsInDebugSession;
+	return !!IsInDebugSession;
 }
 
 #elif defined( LINUX )
 
-bool Plat_IsInDebugSession()
+bool Plat_IsInDebugSession( bool bForceRecheck )
 {
-	// For linux: http://stackoverflow.com/questions/3596781/detect-if-gdb-is-running
-	// Don't use "if (ptrace(PTRACE_TRACEME, 0, NULL, 0) == -1)" as it means debuggers can't attach.
-	// 	Other solutions they mention involve forking. Ugh.
-	//
-	// Good solution from Pierre-Loup: Check TracerPid in /proc/self/status.
-	// from "man proc"
-	//     TracerPid: PID of process tracing this process (0 if not being traced).
-	int tracerpid = -1;
+	static int s_nIsInDebugSession = -1;
 
-	int fd = open( "/proc/self/status", O_RDONLY, S_IRUSR );
-	if( fd >= 0 )
+	if ( bForceRecheck || s_nIsInDebugSession == -1 )
 	{
-		char buf[ 1024 ];
-		static const char s_TracerPid[] = "TracerPid:";
-
-		int len = read( fd, buf, sizeof( buf ) - 1 );
-		if ( len > 0 )
+		s_nIsInDebugSession = 0;
+		FILE *fp = fopen( "/proc/self/status", "r" );
+		if ( fp )
 		{
-			buf[ len ] = 0;
-
-			const char *str = strstr( buf, s_TracerPid );
-			tracerpid = str ? atoi( str + sizeof( s_TracerPid ) ) : -1;
+			char buf[ 512 ];
+			while ( fgets( buf, sizeof( buf ), fp ) )
+			{
+				buf[ sizeof( buf ) - 1 ] = 0;
+				if ( !strncmp( buf, "TracerPid:", 10 ) )
+				{
+					char *pEnd = NULL;
+					s_nIsInDebugSession = ( strtol( buf + 10, &pEnd, 10 ) != 0 );
+					break;
+				}
+			}
+			fclose( fp );
 		}
-
-		close( fd );
 	}
 
-	return ( tracerpid > 0 );
+	return s_nIsInDebugSession != 0;
 }
 
 #endif // defined( LINUX )
@@ -557,14 +544,6 @@ PLATFORM_INTERFACE const char *Plat_GetCommandLineA()
 	return Plat_GetCommandLine();
 }
 
-PLATFORM_INTERFACE bool GetMemoryInformation( MemoryInformation *pOutMemoryInfo )
-{
-	#if defined( LINUX ) || defined( OSX ) || defined(PLATFORM_BSD)
-		return false;
-	#else
-		#error "Need to fill out GetMemoryInformation or at least return false for this platform"
-	#endif
-}
 
 
 PLATFORM_INTERFACE bool Is64BitOS()
@@ -593,45 +572,20 @@ PLATFORM_INTERFACE void Plat_ExitProcess( int nCode )
 }
 
 
+// Retail's watchdog has no SIGALRM handler and is not exported (Linux retail
+// libtier0.so keeps both functions, unexported; OS X dead-strips them).
 static int s_nWatchDogTimerTimeScale = 0;
 static bool s_bInittedWD = false;
-static int s_WatchdogTime = 0;
-static Plat_WatchDogHandlerFunction_t s_pWatchDogHandlerFunction;
 
 static void InitWatchDogTimer( void )
 {
 	if( !strstr( g_CmdLine, "-nowatchdog" ) )
 	{
-#ifdef _DEBUG
-		s_nWatchDogTimerTimeScale = 10;						// debug is slow
-#else
 		s_nWatchDogTimerTimeScale = 1;
-#endif
-
-	}
-
-}
-
-// SIGALRM handler. Used by Watchdog timer code.
-static void WatchDogHandler( int s )
-{
-	Plat_DebugString( "WatchDog! Server took too long to process (probably infinite loop).\n" );
-
-	DebuggerBreakIfDebugging();
-
-	if ( s_pWatchDogHandlerFunction )
-	{
-		s_pWatchDogHandlerFunction();
-	}
-	else
-	{
-		// force a crash
-		abort();
 	}
 }
 
-// watchdog timer support
-PLATFORM_INTERFACE void Plat_BeginWatchdogTimer( int nSecs )
+void Plat_BeginWatchdogTimer( int nSecs )
 {
 	if ( !s_bInittedWD )
 	{
@@ -643,27 +597,13 @@ PLATFORM_INTERFACE void Plat_BeginWatchdogTimer( int nSecs )
 	nSecs = MIN( nSecs, 5 * 60 );							// no more than 5 minutes no matter what
 	if ( nSecs )
 	{
-		s_WatchdogTime = nSecs;
-		signal( SIGALRM, WatchDogHandler );
 		alarm( nSecs );
 	}
 }
 
-PLATFORM_INTERFACE void Plat_EndWatchdogTimer( void )
+void Plat_EndWatchdogTimer( void )
 {
 	alarm( 0 );
-	signal( SIGALRM, SIG_DFL );
-	s_WatchdogTime = 0;
-}
-
-PLATFORM_INTERFACE int Plat_GetWatchdogTime( void )
-{
-	return s_WatchdogTime;
-}
-
-PLATFORM_INTERFACE void Plat_SetWatchdogHandlerFunction( Plat_WatchDogHandlerFunction_t function )
-{
-	s_pWatchDogHandlerFunction = function;
 }
 
 #ifndef NO_HOOK_MALLOC

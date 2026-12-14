@@ -124,7 +124,8 @@
 #include "sourcevr/isourcevirtualreality.h"
 #include "client_virtualreality.h"
 #include "mumble.h"
-
+#include "igamepadui.h"
+#include "steamshare.h"
 // NVNT includes
 #include "hud_macros.h"
 #include "haptics/ihaptics.h"
@@ -171,10 +172,6 @@ extern vgui::IInputInternal *g_InputInternal;
 #include "sixense/in_sixense.h"
 #endif
 
-#if defined( GAMEPADUI )
-#include "../gamepadui/igamepadui.h"
-#endif // GAMEPADUI
-
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -209,6 +206,10 @@ ISceneFileCache *scenefilecache = NULL;
 IXboxSystem *xboxsystem = NULL;	// Xbox 360 only
 IMatchmaking *matchmaking = NULL;
 IUploadGameStats *gamestatsuploader = NULL;
+#if ( !defined( OSX ) || defined( PLATFORM_64BITS ) ) && !defined( HL2_LOSTCOAST )
+#include "iworkshop.h"
+IWorkshop *workshop = NULL;
+#endif
 IClientReplayContext *g_pClientReplayContext = NULL;
 #if defined( REPLAY_ENABLED )
 IReplayManager *g_pReplayManager = NULL;
@@ -220,12 +221,8 @@ IEngineReplay *g_pEngineReplay = NULL;
 IEngineClientReplay *g_pEngineClientReplay = NULL;
 IReplaySystem *g_pReplay = NULL;
 #endif
-
+IGamepadUI *g_pGamepadUI = NULL;
 IHaptics* haptics = NULL;// NVNT haptics system interface singleton
-
-#if defined( GAMEPADUI )
-IGamepadUI* g_pGamepadUI = nullptr;
-#endif // GAMEPADUI
 
 //=============================================================================
 // HPE_BEGIN
@@ -313,7 +310,7 @@ C_BaseEntityClassList::~C_BaseEntityClassList()
 class CDataChangedEvent
 {
 public:
-	CDataChangedEvent() = default;
+	CDataChangedEvent() {}
 	CDataChangedEvent( IClientNetworkable *ent, DataUpdateType_t updateType, int *pStoredEvent )
 	{
 		m_pEntity = ent;
@@ -344,8 +341,8 @@ static ConVar s_cl_class("cl_class", "default", FCVAR_USERINFO|FCVAR_ARCHIVE, "D
 #ifdef HL1MP_CLIENT_DLL
 static ConVar s_cl_load_hl1_content("cl_load_hl1_content", "0", FCVAR_ARCHIVE, "Mount the content from Half-Life: Source if possible");
 #endif
-
-
+NOV2024_ONLY( ConVar r_lightmap_bicubic_set( "r_lightmap_bicubic_set2", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN, "Hack to get this convar to be re-set on first launch." ); )
+NOV2024_ONLY( ConVar r_modeldetail_set( "r_modeldetail_set", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN, "Hack to get this convar to re-set on first launch." ); )
 // Physics system
 bool g_bLevelInitialized;
 bool g_bTextMode = false;
@@ -946,6 +943,10 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 	if ( IsPC() && (g_pEngineClientReplay = (IEngineClientReplay *)appSystemFactory( ENGINE_REPLAY_CLIENT_INTERFACE_VERSION, NULL )) == NULL )
 		return false;
 #endif
+#if ( !defined( OSX ) || defined( PLATFORM_64BITS ) ) && !defined( HL2_LOSTCOAST )
+	if ( (workshop = (IWorkshop *)appSystemFactory( VWORKSHOP_INTERFACE_VERSION, NULL )) == NULL )
+		return false;
+#endif
 
 	if (!g_pMatSystemSurface)
 		return false;
@@ -1020,7 +1021,7 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 	IGameSystem::Add( ClientSoundscapeSystem() );
 	IGameSystem::Add( PerfVisualBenchmark() );
 	IGameSystem::Add( MumbleSystem() );
-	
+	IGameSystem::Add( SteamShareSystem() );
 	#if defined( TF_CLIENT_DLL )
 	IGameSystem::Add( CustomTextureToolCacheGameSystem() );
 	IGameSystem::Add( TFSharedContentManager() );
@@ -1150,10 +1151,10 @@ void CHLClient::PostInit()
 	g_ClientVirtualReality.StartupComplete();
 
 #ifdef HL1MP_CLIENT_DLL
-	if ( s_cl_load_hl1_content.GetBool() && steamapicontext && steamapicontext->SteamApps() )
+	if ( s_cl_load_hl1_content.GetBool() && SteamApps() )
 	{
 		char szPath[ MAX_PATH*2 ];
-		int ccFolder= steamapicontext->SteamApps()->GetAppInstallDir( 280, szPath, sizeof(szPath) );
+		int ccFolder= SteamApps()->GetAppInstallDir( 280, szPath, sizeof(szPath) );
 		if ( ccFolder > 0 )
 		{
 			V_AppendSlash( szPath, sizeof(szPath) );
@@ -1165,19 +1166,20 @@ void CHLClient::PostInit()
 	}
 #endif
 
-#if defined( GAMEPADUI )
+#define GamepadUI_Log( ... ) ConColorMsg( Color( 255, 134, 44, 255 ), "[GamepadUI] " __VA_ARGS__ )
+
 	if ( IsSteamDeck() )
 	{
-		CSysModule* pGamepadUIModule = g_pFullFileSystem->LoadModule( "gamepadui", "GAMEBIN", false );
-		if ( pGamepadUIModule != nullptr )
+		CSysModule *pGamepadUIModule = g_pFullFileSystem->LoadModule( "gamepadui", "GAMEBIN", false );
+		if ( pGamepadUIModule != NULL )
 		{
 			GamepadUI_Log( "Loaded gamepadui module.\n" );
 
 			CreateInterfaceFn gamepaduiFactory = Sys_GetFactory( pGamepadUIModule );
-			if ( gamepaduiFactory != nullptr )
+			if ( gamepaduiFactory != NULL )
 			{
-				g_pGamepadUI = (IGamepadUI*) gamepaduiFactory( GAMEPADUI_INTERFACE_VERSION, NULL );
-				if ( g_pGamepadUI != nullptr )
+				g_pGamepadUI = (IGamepadUI *)gamepaduiFactory( GAMEPADUI_INTERFACE_VERSION, NULL );
+				if ( g_pGamepadUI != NULL )
 				{
 					GamepadUI_Log( "Initializing IGamepadUI interface...\n" );
 
@@ -1200,7 +1202,30 @@ void CHLClient::PostInit()
 			GamepadUI_Log( "Unable to load gamepadui module\n" );
 		}
 	}
-#endif // GAMEPADUI
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+	if ( materials )
+	{
+		MaterialAdapterInfo_t info{};
+		materials->GetDisplayAdapterInfo( materials->GetCurrentAdapter(), info );
+
+		int nDXLevel = info.m_nMaxDXSupportLevel;
+		bool bHighEnd = nDXLevel >= 95;
+		if ( !r_lightmap_bicubic_set.GetBool() )
+		{
+			ConVarRef r_lightmap_bicubic( "r_lightmap_bicubic" );
+			r_lightmap_bicubic.SetValue( IsLinux() ? ( bHighEnd || nDXLevel >= 90 ) : bHighEnd );
+			r_lightmap_bicubic_set.SetValue( true );
+		}
+
+		if ( !r_modeldetail_set.GetBool() && bHighEnd )
+		{
+			ConVarRef r_rootlod( "r_rootlod" );
+			r_rootlod.SetValue( r_rootlod.GetDefault() );
+			r_modeldetail_set.SetValue( true );
+		}
+	}
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1208,11 +1233,6 @@ void CHLClient::PostInit()
 //-----------------------------------------------------------------------------
 void CHLClient::Shutdown( void )
 {
-#if defined( GAMEPADUI )
-	if ( g_pGamepadUI != nullptr )
-		g_pGamepadUI->Shutdown();
-#endif // GAMEPADUI
-
     if (g_pAchievementsAndStatsInterface)
     {
         g_pAchievementsAndStatsInterface->ReleasePanel();
@@ -1293,11 +1313,6 @@ int CHLClient::HudVidInit( void )
 
 	GetClientVoiceMgr()->VidInit();
 
-#if defined( GAMEPADUI )
-	if ( g_pGamepadUI != nullptr )
-		g_pGamepadUI->VidInit();
-#endif // GAMEPADUI
-
 	return 1;
 }
 
@@ -1340,7 +1355,7 @@ void CHLClient::HudUpdate( bool bActive )
 	// I don't think this is necessary any longer, but I will leave it until
 	// I can check into this further.
 	C_BaseTempEntity::CheckDynamicTempEnts();
-
+	if ( g_pGamepadUI ) g_pGamepadUI->OnUpdate( frametime );
 #ifdef SIXENSE
 	// If we're not connected, update sixense so we can move the mouse cursor when in the menus
 	if( !engine->IsConnected() || engine->IsPaused() )
@@ -1348,11 +1363,6 @@ void CHLClient::HudUpdate( bool bActive )
 		g_pSixenseInput->SixenseFrame( 0, NULL ); 
 	}
 #endif
-
-#if defined( GAMEPADUI )
-	if ( g_pGamepadUI != nullptr )
-		g_pGamepadUI->OnUpdate( frametime );
-#endif // GAMEPADUI
 }
 
 //-----------------------------------------------------------------------------
@@ -1700,11 +1710,6 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 		CReplayRagdollRecorder::Instance().Init();
 	}
 #endif
-
-#if defined( GAMEPADUI )
-	if ( g_pGamepadUI != nullptr )
-		g_pGamepadUI->OnLevelInitializePreEntity();
-#endif // GAMEPADUI
 }
 
 
@@ -1716,11 +1721,7 @@ void CHLClient::LevelInitPostEntity( )
 	IGameSystem::LevelInitPostEntityAllSystems();
 	C_PhysPropClientside::RecreateAll();
 	internalCenterPrint->Clear();
-
-#if defined( GAMEPADUI )
-	if ( g_pGamepadUI != nullptr )
-		g_pGamepadUI->OnLevelInitializePostEntity();
-#endif // GAMEPADUI
+	if ( g_pGamepadUI ) g_pGamepadUI->OnLevelInitializePostEntity();
 }
 
 //-----------------------------------------------------------------------------
@@ -1781,17 +1782,12 @@ void CHLClient::LevelShutdown( void )
 	// Now do the post-entity shutdown of all systems
 	IGameSystem::LevelShutdownPostEntityAllSystems();
 
-#if defined( GAMEPADUI )
-	if ( g_pGamepadUI != nullptr )
-		g_pGamepadUI->OnLevelShutdown();
-#endif // GAMEPADUI
-
 	view->LevelShutdown();
 	beams->ClearBeams();
 	ParticleMgr()->RemoveAllEffects();
 	
 	StopAllRumbleEffects();
-
+	if ( g_pGamepadUI ) g_pGamepadUI->OnLevelShutdown();
 	gHUD.LevelShutdown();
 
 	internalCenterPrint->Clear();
@@ -2050,10 +2046,12 @@ void SimulateEntities()
 	{
 		VPROF_("C_BaseEntity::Simulate", 1, VPROF_BUDGETGROUP_CLIENT_SIM, false, BUDGETFLAG_CLIENT);
 		C_BaseEntityIterator iterator;
-		C_BaseEntity *pEnt;
-		while ( (pEnt = iterator.Next()) != NULL )
+		C_BaseEntity *pEnt = iterator.Next();
+		while ( pEnt )
 		{
+			C_BaseEntity *pNext = iterator.Next();
 			pEnt->Simulate();
+			pEnt = pNext;
 		}
 	}
 }
@@ -2697,13 +2695,13 @@ bool CHLClient::IsConnectedUserInfoChangeAllowed( IConVar *pCvar )
 CSteamID GetSteamIDForPlayerIndex( int iPlayerIndex )
 {
 	player_info_t pi;
-	if ( steamapicontext && steamapicontext->SteamUtils() )
+	if ( SteamUtils() )
 	{
 		if ( engine->GetPlayerInfo( iPlayerIndex, &pi ) )
 		{
 			if ( pi.friendsID )
 			{
-				return CSteamID( pi.friendsID, 1, steamapicontext->SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
+				return CSteamID( pi.friendsID, 1, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
 			}
 		}
 	}

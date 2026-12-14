@@ -568,7 +568,6 @@ void ReleaseAllVertexDecl()
 	int i = s_VertexDeclDict.FirstInorder();
 	while ( i != s_VertexDeclDict.InvalidIndex() )
 	{
-		if ( s_VertexDeclDict[i].m_pDecl )
 			s_VertexDeclDict[i].m_pDecl->Release();
 		i = s_VertexDeclDict.NextInorder( i );
 	}

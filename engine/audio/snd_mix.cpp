@@ -537,7 +537,7 @@ void MIX_MixChannelsToPaintbuffer( CChannelList &list, int endtime, int flags, i
 		//  for the "soundsource" but we still need the lipsync to pause if the game is paused.  Therefore
 		//  I changed SND_IsMouth to look for any .wav on any channels which has sentence data
 		bool bIsMouth = SND_IsMouth(ch);
-		bool bShouldPause = IsX360() ? !ch->sfx->m_bIsUISound : bIsMouth; 
+		bool bShouldPause = !ch->sfx->m_bIsUISound;
 
 		// Tracker 14637:  Pausing the game pauses voice sounds, but not other sounds...
 		if ( bShouldPause && g_pSoundServices->IsGamePaused() )
@@ -2067,7 +2067,6 @@ void MIX_BuildChannelList( CChannelList &list )
 	bool bPaused = g_pSoundServices->IsGamePaused();
 #ifdef POSIX
 	bool bActive = g_pSoundServices->IsGameActive();
-	bool bStopOnFocusLoss = !bActive && snd_mute_losefocus.GetBool();
 #endif
 
 	CChannelCullList cullList;
@@ -2118,12 +2117,16 @@ void MIX_BuildChannelList( CChannelList &list )
 #ifdef POSIX
 			// If we aren't the active app and the option for background audio isn't on, mute the audio
 			// Windows has it's own system for background muting
-			if ( !bRemove && bStopOnFocusLoss )
+			if ( !bRemove && !bActive && snd_mute_losefocus.GetBool() )
 			{
 				bRemove = true;
 
 				// Free up the sound channels otherwise they start filling up
+#if !defined( PLATFORM_64BITS )
+				if ( pSource && !pSource->IsLooped() )
+#else
 				if ( pSource && ( !pSource->IsLooped() && !pSource->IsStreaming() ) )
+#endif
 				{
 					S_FreeChannel( ch );
 				}
@@ -2525,18 +2528,44 @@ bool MIX_ScaleChannelVolume( paintbuffer_t *ppaint, channel_t *pChannel, int vol
 	if ( g_bDspOff || DSP_RoomDSPIsOff() )
 		dspmix = 0.0;
 	
-	// duck all sound volumes except speaker's voice
-#if !defined( NO_VOICE )
-	int duckScale = min((int)(g_DuckScale * 256), g_SND_VoiceOverdriveInt);
-#else
-	int duckScale = (int)(g_DuckScale * 256);
-#endif
+	// duck everything but commentary and voice while commentary plays
+	int duckScale = (int)(g_DuckScaleCommentary * 256);
 	if( duckScale < 256 )
 	{
 		if( pChannel->pMixer )
 		{
 			CAudioSource *pSource = pChannel->pMixer->GetSource();
-			if( !pSource->IsVoiceSource() )
+			if( !pSource->IsCommentarySource() && !pSource->IsVoiceSource() )
+			{
+				for (i = 0; i < CCHANVOLUMES; i++)
+					volume[i] = (volume[i] * duckScale) >> 8;
+			}
+		}
+	}
+
+	// duck other players' voices while commentary plays
+	duckScale = (int)(g_DuckScaleVoice * 256);
+	if( duckScale < 256 )
+	{
+		if( pChannel->pMixer )
+		{
+			CAudioSource *pSource = pChannel->pMixer->GetSource();
+			if( pSource->IsVoiceSource() && !pSource->IsCommentarySource() )
+			{
+				for (i = 0; i < CCHANVOLUMES; i++)
+					volume[i] = (volume[i] * duckScale) >> 8;
+			}
+		}
+	}
+
+	// duck all sound volumes except speaker's voice
+	duckScale = min((int)(g_DuckScale * 256), g_SND_VoiceOverdriveInt);
+	if( duckScale < 256 )
+	{
+		if( pChannel->pMixer )
+		{
+			CAudioSource *pSource = pChannel->pMixer->GetSource();
+			if( !pSource->IsVoiceSource() && !pSource->IsCommentarySource() )
 			{
 				// Apply voice overdrive..
 				for (i = 0; i < CCHANVOLUMES; i++)

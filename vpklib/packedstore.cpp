@@ -29,7 +29,6 @@
 
 typedef uint16 PackFileIndex_t;
 #define PACKFILEINDEX_END 0xffff
-const uint16 packedfileindex_end = 0xffff;
 
 #pragma pack(1)
 struct CFilePartDescr
@@ -121,11 +120,9 @@ static int SkipFile( char const * &pData )					// returns highest file index
 	pData += 1 + V_strlen( pData );
 	pData += sizeof( uint32 );
 
-	uint16 nMetaDataSize;
-	Q_memcpy( &nMetaDataSize, pData, sizeof( uint16 ) );
-
+	int nMetaDataSize = *(reinterpret_cast<uint16 const *>( pData ) );
 	pData += sizeof( uint16 );
-	while ( Q_memcmp( pData, &packedfileindex_end, sizeof( packedfileindex_end ) ) != 0 )
+	while ( *( ( PackFileIndex_t const *) pData ) != PACKFILEINDEX_END )
 	{
 		int nIdx = reinterpret_cast<CFilePartDescr const *>(pData)->m_nFileNumber;
 
@@ -473,11 +470,11 @@ CPackedStore::~CPackedStore( void )
 	}
 
 	// Free the FindFirst cache data
-	m_directoryList.PurgeAndDeleteElementsArray();
+	m_directoryList.PurgeAndDeleteElements();
 
 	FOR_EACH_MAP( m_dirContents, i )
 	{
-		m_dirContents[i]->PurgeAndDeleteElementsArray();
+		m_dirContents[i]->PurgeAndDeleteElements();
 		delete m_dirContents[i];
 	}
 }
@@ -502,7 +499,7 @@ void SplitFileComponents( char const *pFileName, char *pDirOut, char *pBaseOut, 
 
 	if ( !pDirOut[0] )
 		strcpy( pDirOut, " " );								// blank dir name
-	V_strncpy( pBaseOut, V_UnqualifiedFileName( pFileName ), MAX_PATH );
+	V_strcpy( pBaseOut, V_UnqualifiedFileName( pFileName ) );
 	char *pDot = strrchr( pBaseOut, '.' );
 	if ( pDot )
 	{
@@ -634,10 +631,11 @@ void CPackedStore::Write( void )
 
 	// Do we plan on signing this thing and writing a signature?
 	m_Signature.Purge();
+	uint32 nExpectedSignatureSize = 0;
 	if ( m_SignaturePrivateKey.Count() > 0 && m_SignaturePublicKey.Count() > 0 )
 	{
 		#ifdef VPK_ENABLE_SIGNING
-			uint32 nExpectedSignatureSize = k_cubRSASignature;
+			nExpectedSignatureSize = k_cubRSASignature;
 			headerOut.m_nSignatureSize = sizeof(uint32) + m_SignaturePublicKey.Count() + sizeof(uint32) + nExpectedSignatureSize;
 		#else
 			Error( "VPK signing not implemented" );
@@ -881,10 +879,7 @@ bool CPackedStoreReadCache::ReadCacheLine( FileHandleTracker_t &fHandle, CachedV
 	m_pFileSystem->Seek( fHandle.m_hFileHandle, fHandle.m_nCurOfs, FILESYSTEM_SEEK_HEAD );
 #endif
 	Assert( cachedVPKRead.m_hMD5RequestHandle == 0 );
-	if ( m_pFileTracker ) // file tracker doesn't exist in the VPK command line tool
-	{
-		cachedVPKRead.m_hMD5RequestHandle = m_pFileTracker->SubmitThreadedMD5Request( cachedVPKRead.m_pubBuffer, cachedVPKRead.m_cubBuffer, m_pPackedStore->m_PackFileID, cachedVPKRead.m_nPackFileNumber, cachedVPKRead.m_nFileFraction );
-	}
+	cachedVPKRead.m_hMD5RequestHandle = m_pFileTracker->SubmitThreadedMD5Request( cachedVPKRead.m_pubBuffer, cachedVPKRead.m_cubBuffer, m_pPackedStore->m_PackFileID, cachedVPKRead.m_nPackFileNumber, cachedVPKRead.m_nFileFraction );
 	return cachedVPKRead.m_cubBuffer > 0;
 }
 

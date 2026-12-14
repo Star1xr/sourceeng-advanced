@@ -370,7 +370,7 @@ bool CNPC_BaseZombie::FindNearestPhysicsObject( int iMaxMass )
 		if ( !FVisible( pList[i] ) )
 			continue;
 
-		if ( hl2_episodic.GetBool() )
+		if ( IsHL2Episodic() )
 		{
 			// Skip things that the enemy can't see. Do we want this as a general thing? 
 			// The case for this feature is that zombies who are pursuing the player will
@@ -584,13 +584,16 @@ int CNPC_BaseZombie::MeleeAttack1Conditions ( float flDot, float flDist )
 	if( tr.fraction == 1.0 || !tr.m_pEnt )
 	{
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
 
-		// If our trace was unobstructed but we were shooting 
-		if ( GetEnemy() && GetEnemy()->Classify() == CLASS_BULLSEYE )
-			return COND_CAN_MELEE_ATTACK1;
+			// If our trace was unobstructed but we were shooting 
+			if ( GetEnemy() && GetEnemy()->Classify() == CLASS_BULLSEYE )
+				return COND_CAN_MELEE_ATTACK1;
 
-#endif // HL2_EPISODIC
+#endif
+	}
 
 		// This attack would miss completely. Trick the zombie into moving around some more.
 		return COND_TOO_FAR_TO_ATTACK;
@@ -630,19 +633,22 @@ int CNPC_BaseZombie::MeleeAttack1Conditions ( float flDot, float flDist )
 		}
 	}
 
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
 #ifdef HL2_EPISODIC
 
-	if ( !tr.m_pEnt->IsWorld() && GetEnemy() && GetEnemy()->GetGroundEntity() == tr.m_pEnt )
-	{
-		//Try to swat whatever the player is standing on instead of acting like a dill.
-		return COND_CAN_MELEE_ATTACK1;
+		if ( !tr.m_pEnt->IsWorld() && GetEnemy() && GetEnemy()->GetGroundEntity() == tr.m_pEnt )
+		{
+			//Try to swat whatever the player is standing on instead of acting like a dill.
+			return COND_CAN_MELEE_ATTACK1;
+		}
+
+		// Bullseyes are given some grace on if they can be hit
+		if ( GetEnemy() && GetEnemy()->Classify() == CLASS_BULLSEYE )
+			return COND_CAN_MELEE_ATTACK1;
+
+#endif
 	}
-
-	// Bullseyes are given some grace on if they can be hit
-	if ( GetEnemy() && GetEnemy()->Classify() == CLASS_BULLSEYE )
-		return COND_CAN_MELEE_ATTACK1;
-
-#endif // HL2_EPISODIC
 
 	// Move around some more
 	return COND_TOO_FAR_TO_ATTACK;
@@ -734,7 +740,7 @@ bool CNPC_BaseZombie::ShouldBecomeTorso( const CTakeDamageInfo &info, float flDa
 		return true;
 	}
 
-	if ( hl2_episodic.GetBool() )
+	if ( IsHL2Episodic() )
 	{
 		// Always split after a cannon hit
 		if ( info.GetAmmoType() == GetAmmoDef()->Index("CombineHeavyCannon") )
@@ -909,7 +915,7 @@ int CNPC_BaseZombie::OnTakeDamage_Alive( const CTakeDamageInfo &inputInfo )
 				}
 
 				// For Combine cannon impacts
-				if ( hl2_episodic.GetBool() )
+				if ( IsHL2Episodic() )
 				{
 					if ( bHitByCombineCannon )
 					{
@@ -1733,7 +1739,7 @@ void CNPC_BaseZombie::StartTouch( CBaseEntity *pOther )
 {
 	BaseClass::StartTouch( pOther );
 
-	if( IsSlumped() && hl2_episodic.GetBool() )
+	if( IsSlumped() && IsHL2Episodic() )
 	{
 		if( FClassnameIs( pOther, "prop_physics" ) )
 		{
@@ -1759,11 +1765,19 @@ int CNPC_BaseZombie::TranslateSchedule( int scheduleType )
 	switch( scheduleType )
 	{
 	case SCHED_CHASE_ENEMY:
+#ifdef HL2_EPISODIC
+		if ( HasCondition( COND_ZOMBIE_LOCAL_MELEE_OBSTRUCTION ) && !HasCondition(COND_TASK_FAILED) && ( IsCurSchedule( SCHED_ZOMBIE_CHASE_ENEMY, false ) || IsCurSchedule( SCHED_ZOMBIE_CHASE_ENEMY_EPISODIC, false ) ) )
+		{
+			return SCHED_COMBAT_PATROL;
+		}
+		return IsHL2Episodic() ? SCHED_ZOMBIE_CHASE_ENEMY_EPISODIC : SCHED_ZOMBIE_CHASE_ENEMY;
+#else
 		if ( HasCondition( COND_ZOMBIE_LOCAL_MELEE_OBSTRUCTION ) && !HasCondition(COND_TASK_FAILED) && IsCurSchedule( SCHED_ZOMBIE_CHASE_ENEMY, false ) )
 		{
 			return SCHED_COMBAT_PATROL;
 		}
 		return SCHED_ZOMBIE_CHASE_ENEMY;
+#endif
 		break;
 
 	case SCHED_ZOMBIE_SWATITEM:
@@ -1801,13 +1815,13 @@ void CNPC_BaseZombie::BuildScheduleTestBits( void )
 		ClearCustomInterruptCondition( COND_LIGHT_DAMAGE );
 		ClearCustomInterruptCondition( COND_HEAVY_DAMAGE );
 	}
-#ifndef HL2_EPISODIC
-	else if ( m_flNextFlinch >= gpGlobals->curtime )
+
+	else if ( !HL2_EPISODIC_ACTIVE() && m_flNextFlinch >= gpGlobals->curtime )
 	{
 		ClearCustomInterruptCondition( COND_LIGHT_DAMAGE );
 		ClearCustomInterruptCondition( COND_HEAVY_DAMAGE );
 	}
-#endif // !HL2_EPISODIC
+
 
 	// Everything should be interrupted if we get killed.
 	SetCustomInterruptCondition( COND_ZOMBIE_RELEASECRAB );
@@ -1928,7 +1942,7 @@ int CNPC_BaseZombie::SelectSchedule ( void )
 //---------------------------------------------------------
 bool CNPC_BaseZombie::IsSlumped( void )
 {
-	if( hl2_episodic.GetBool() )
+	if( IsHL2Episodic() )
 	{
 		if( m_ActBusyBehavior.IsInsideActBusy() && !m_ActBusyBehavior.IsStopBusying() )
 		{
@@ -2147,10 +2161,14 @@ void CNPC_BaseZombie::StartTask( const Task_t *pTask )
 
 	case TASK_ZOMBIE_WAIT_POST_MELEE:
 		{
-#ifndef HL2_EPISODIC
-			TaskComplete();
-			return;
-#endif
+		if ( HL2_EPISODIC_ACTIVE() )
+		{
+		}
+		else
+		{
+				TaskComplete();
+				return;
+		}
 
 			// Don't wait when attacking the player
 			if ( GetEnemy() && GetEnemy()->IsPlayer() )
@@ -2813,7 +2831,7 @@ AI_BEGIN_CUSTOM_NPC( base_zombie, CNPC_BaseZombie )
 #ifdef HL2_EPISODIC
 	DEFINE_SCHEDULE
 	(
-		SCHED_ZOMBIE_CHASE_ENEMY,
+		SCHED_ZOMBIE_CHASE_ENEMY_EPISODIC,
 
 		"	Tasks"
 		"		 TASK_SET_FAIL_SCHEDULE			SCHEDULE:SCHED_CHASE_ENEMY_FAILED"
@@ -2837,7 +2855,7 @@ AI_BEGIN_CUSTOM_NPC( base_zombie, CNPC_BaseZombie )
 		"		COND_ZOMBIE_RELEASECRAB"
 		"		COND_HEAVY_DAMAGE"
 	)
-#else 
+#endif
 	DEFINE_SCHEDULE
 	(
 		SCHED_ZOMBIE_CHASE_ENEMY,
@@ -2863,7 +2881,7 @@ AI_BEGIN_CUSTOM_NPC( base_zombie, CNPC_BaseZombie )
 		"		COND_ZOMBIE_CAN_SWAT_ATTACK"
 		"		COND_ZOMBIE_RELEASECRAB"
 	)
-#endif // HL2_EPISODIC
+
 
 
 	//=========================================================

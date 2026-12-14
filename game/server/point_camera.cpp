@@ -50,8 +50,8 @@ CPointCamera::CPointCamera()
 	m_bIsOn = false;
 	
 	m_bFogEnable = false;
-	m_bFogRadial = false;
-
+	NOV2024_ONLY( m_bFogRadial = false; )
+	NOV2024_ONLY( color32 clrFogHDR; clrFogHDR.r = clrFogHDR.g = clrFogHDR.b = clrFogHDR.a = 0; m_FogColor_HDR = clrFogHDR; )
 	g_PointCameraList.Insert( this );
 }
 
@@ -219,11 +219,17 @@ BEGIN_DATADESC( CPointCamera )
 	DEFINE_KEYFIELD( m_Resolution,	FIELD_FLOAT, "resolution" ),
 	DEFINE_KEYFIELD( m_bFogEnable,	FIELD_BOOLEAN, "fogEnable" ),
 	DEFINE_KEYFIELD( m_FogColor,	FIELD_COLOR32,	"fogColor" ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	DEFINE_KEYFIELD( m_FogColor_HDR,	FIELD_COLOR32,	"fogColor_HDR" ),
+#endif
 	DEFINE_KEYFIELD( m_flFogStart,	FIELD_FLOAT, "fogStart" ),
 	DEFINE_KEYFIELD( m_flFogEnd,	FIELD_FLOAT, "fogEnd" ),
 	DEFINE_KEYFIELD( m_flFogMaxDensity,	FIELD_FLOAT, "fogMaxDensity" ),
-	DEFINE_KEYFIELD( m_bFogRadial, FIELD_BOOLEAN, "fogRadial" ),
+	DEFINE_KEYFIELD( m_bFogRadial,	FIELD_BOOLEAN, "fogRadial" ),
 	DEFINE_KEYFIELD( m_bUseScreenAspectRatio, FIELD_BOOLEAN, "UseScreenAspectRatio" ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	DEFINE_KEYFIELD( m_bUseHDCamera, FIELD_BOOLEAN, "UseHDCamera" ),
+#endif
 	DEFINE_FIELD( m_bActive,		FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_bIsOn,			FIELD_BOOLEAN ),
 
@@ -247,10 +253,16 @@ IMPLEMENT_SERVERCLASS_ST( CPointCamera, DT_PointCamera )
 	SendPropFloat( SENDINFO( m_Resolution ), 0, SPROP_NOSCALE ),
 	SendPropInt( SENDINFO( m_bFogEnable ), 1, SPROP_UNSIGNED ),	
 	SendPropInt( SENDINFO_STRUCTELEM( m_FogColor ), 32, SPROP_UNSIGNED ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	SendPropInt( SENDINFO_STRUCTELEM( m_FogColor_HDR ), 32, SPROP_UNSIGNED ),
+#endif
 	SendPropFloat( SENDINFO( m_flFogStart ), 0, SPROP_NOSCALE ),	
 	SendPropFloat( SENDINFO( m_flFogEnd ), 0, SPROP_NOSCALE ),	
 	SendPropFloat( SENDINFO( m_flFogMaxDensity ), 0, SPROP_NOSCALE ),	
 	SendPropInt( SENDINFO( m_bFogRadial ), 1, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO( m_bActive ), 1, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO( m_bUseScreenAspectRatio ), 1, SPROP_UNSIGNED ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	SendPropInt( SENDINFO( m_bUseHDCamera ), 1, SPROP_UNSIGNED ),
+#endif
 END_SEND_TABLE()

@@ -455,14 +455,17 @@ public:
 			}
 			else
 			{
-				static ALIGN16 uint16 tempIndices[256];
+				ALIGN16 uint16 tempIndices[16];
 
-				// original method
 				int i = 0;
-
+				if ( (size_t)desc.m_pIndices % 4 == 2 )
+				{
+					desc.m_pIndices[i] = pIndexData[i] + desc.m_nFirstVertex;
+					i++;
+				}
 				while ( i < nIndices )
 				{
-					int nToCopy = min( (int)ARRAYSIZE(tempIndices), nIndices - i );
+					int nToCopy = ( ARRAYSIZE(tempIndices) < (size_t)( nIndices - i ) ) ? ARRAYSIZE(tempIndices) : nIndices - i;
 					for ( int j = 0; j < nToCopy; j++ )
 					{
 						tempIndices[j] = pIndexData[i+j] + desc.m_nFirstVertex;
@@ -890,7 +893,7 @@ void CMatQueuedRenderContext::CallQueued( bool bTermAfterCall )
 {
 	if ( mat_report_queue_status.GetBool() )
 	{
-		Msg( "%d calls queued for %llu bytes in parameters and overhead, %d bytes verts, %d bytes indices, %d bytes other\n", m_queue.Count(), (uint64)(m_queue.GetMemoryUsed()), m_Vertices.GetUsed(), m_Indices.GetUsed(), RenderDataSizeUsed() );
+		Msg( "%d calls queued for %d bytes in parameters and overhead, %d bytes verts, %d bytes indices, %d bytes other\n", m_queue.Count(), (int)(m_queue.GetMemoryUsed()), m_Vertices.GetUsed(), m_Indices.GetUsed(), RenderDataSizeUsed() );
 	}
 
 	m_queue.CallQueued();
@@ -1014,17 +1017,6 @@ void CMatQueuedRenderContext::FogMode( MaterialFogMode_t fogMode )
 	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogMode, fogMode );
 }
 
-void CMatQueuedRenderContext::FogRadial( bool bRadial )
-{
-	m_bFogRadial = bRadial;
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogRadial, bRadial );
-}
-
-bool CMatQueuedRenderContext::GetFogRadial( void )
-{
-	return m_bFogRadial;
-}
-
 void CMatQueuedRenderContext::FogStart( float fStart )
 {
 	m_flFogStart = fStart;
@@ -1041,6 +1033,17 @@ void CMatQueuedRenderContext::FogMaxDensity( float flMaxDensity )
 {
 	m_flFogMaxDensity = flMaxDensity;
 	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogMaxDensity, flMaxDensity );
+}
+
+void CMatQueuedRenderContext::FogRadial( bool bRadial )
+{
+	m_bFogRadial = bRadial;
+	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogRadial, bRadial );
+}
+
+bool CMatQueuedRenderContext::GetFogRadial()
+{
+	return m_bFogRadial;
 }
 
 void CMatQueuedRenderContext::SetFogZ( float fogZ )

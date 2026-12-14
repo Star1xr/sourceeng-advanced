@@ -781,7 +781,7 @@ static void AddSampleToBSPFile( bool bHDR, mcubemapsample_t *pSample, const char
 	Q_snprintf( textureName, sizeof( textureName ), "%s/c%d_%d_%d%s.vtf", matDir, ( int )pSample->origin[0],
 	            ( int )pSample->origin[1], ( int )pSample->origin[2], pHDRExtension );
 	char localPath[MAX_PATH] = { 0 };
-	if ( !g_pFileSystem->RelativePathToFullPath_safe( textureName, "DEFAULT_WRITE_PATH", localPath ) || !*localPath )
+	if ( !g_pFileSystem->RelativePathToFullPath_safe( textureName, "MOD", localPath ) || !*localPath )
 	{
 		Warning("vtex failed to compile cubemap!\n");
 	}
@@ -790,7 +790,7 @@ static void AddSampleToBSPFile( bool bHDR, mcubemapsample_t *pSample, const char
 		Q_FixSlashes( localPath );
 		iBSPPack->AddFileToPack( textureName, localPath );
 	}
-	g_pFileSystem->RemoveFile( textureName, "DEFAULT_WRITE_PATH" );
+	g_pFileSystem->RemoveFile( textureName, "MOD" );
 }
 
 
@@ -1012,7 +1012,7 @@ void R_BuildCubemapSamples( int numIterations )
 
 		char matDir[MAX_PATH];
 		Q_snprintf( matDir, sizeof(matDir), "materials/maps/%s", cl.m_szLevelBaseName );
-		g_pFileSystem->CreateDirHierarchy( matDir, "DEFAULT_WRITE_PATH" );
+		g_pFileSystem->CreateDirHierarchy( matDir, "MOD" );
 
 		char pTemp[MAX_PATH];
 		Q_snprintf( pTemp, sizeof(pTemp), "materialsrc/maps/%s", cl.m_szLevelBaseName );
@@ -1023,7 +1023,16 @@ void R_BuildCubemapSamples( int numIterations )
 		g_pFileSystem->CreateDirHierarchy( pMaterialSrcDir, NULL );
 
 		char gameDir[MAX_OSPATH];
-		COM_GetGameDir( gameDir, sizeof( gameDir ) );
+		if ( !g_pFullFileSystem->RelativePathToFullPath( "gameinfo.txt", "MOD", gameDir, sizeof( gameDir ) ) )
+		{
+			Error( "Couldn't find gameinfo.txt" );
+		}
+		char *pGameInfo = (char *)V_GetFileName( gameDir );
+		if ( !pGameInfo )
+		{
+			Error( "Couldn't find gameinfo.txt" );
+		}
+		*pGameInfo = 0;
 
 		model_t *pWorldModel = ( model_t *)world->GetModel();
 		int i;
@@ -1042,7 +1051,7 @@ void R_BuildCubemapSamples( int numIterations )
 			}
 		}
 
-		bool bSupportsHDR = true; //g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE;
+		bool bSupportsHDR = g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE;
 
 		for( i = 0; i < pWorldModel->brush.pShared->m_nCubemapSamples; i++ )
 		{
@@ -1080,7 +1089,7 @@ void R_BuildCubemapSamples( int numIterations )
 			return;
 		}
 
-		iBSPPack->SetHDRMode( true /*g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE*/ );
+		iBSPPack->SetHDRMode( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE );
 
 		iBSPPack->LoadBSPFile( g_pFileSystem, cl.m_szLevelFileName );
 

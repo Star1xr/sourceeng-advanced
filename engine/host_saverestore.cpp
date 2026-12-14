@@ -46,6 +46,9 @@
 #include "baseautocompletefilelist.h"
 #include "sound.h"
 #include "vgui_baseui_interface.h"
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+#include "iworkshop.h"
+#endif
 #include "gl_matsysiface.h"
 #include "cl_main.h"
 #include "pr_edict.h"
@@ -61,6 +64,8 @@
 #include "enginebugreporter.h"
 #include "tier1/memstack.h"
 #include "vstdlib/jobthread.h"
+#include "tier1/KeyValues.h"
+#include "steam/steam_api.h"
 
 #if !defined( _X360 )
 #include "xbox/xboxstubs.h"
@@ -100,6 +105,9 @@ ConVar save_spew( "save_spew", "0" );
 #define SECTION_MAGIC_NUMBER	0x54541234
 #define SECTION_VERSION_NUMBER	2
 
+// GAME_HEADER::mapCount of saves written by the anniversary engine
+#define SAVEGAME_MAPCOUNT_ANNIVERSARY	-20
+
 CCallQueue g_AsyncSaveCallQueue;
 static bool g_ConsoleInput = false;
 
@@ -114,29 +122,14 @@ IThreadPool *g_pSaveThread;
 static bool g_bSaveInProgress = false;
 
 //-----------------------------------------------------------------------------
-static bool HaveExactMap( const char *pszMapName )
-{
-	char szCanonName[64] = { 0 };
-	V_strncpy( szCanonName, pszMapName, sizeof( szCanonName ) );
-	IVEngineServer::eFindMapResult eResult = g_pVEngineServer->FindMap( szCanonName, sizeof( szCanonName ) );
-
-	switch ( eResult )
-	{
-	case IVEngineServer::eFindMap_Found:
-		return true;
-	case IVEngineServer::eFindMap_NonCanonical:
-	case IVEngineServer::eFindMap_NotFound:
-	case IVEngineServer::eFindMap_FuzzyMatch:
-	case IVEngineServer::eFindMap_PossiblyAvailable:
-		return false;
-	}
-
-	AssertMsg( false, "Unhandled engine->FindMap return value\n" );
-	return false;
-}
 
 void FinishAsyncSave()
 {
+	ISteamRemoteStorage *pRemoteStorage = SteamClient()?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
+		SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
+	if ( pRemoteStorage )
+		pRemoteStorage->EndFileWriteBatch();
+
 	LOCAL_THREAD_LOCK();
 	SaveMsg( "FinishAsyncSave() (%d/%d)\n", ThreadInMainThread(), ThreadGetCurrentId() );
 	if ( g_AsyncSaveCallQueue.Count() )
@@ -320,6 +313,8 @@ public:
 	virtual bool			StorageDeviceValid( void );
 
 	virtual bool			IsSaveInProgress();
+
+	virtual KeyValues		*GetSaveAppendix( const char *pName );
 
 private:
 	bool					SaveClientState( const char *name );
@@ -515,9 +510,7 @@ char *CSaveRestore::GetSaveDir(void)
 {
 	static char szDirectory[MAX_OSPATH];
 	Q_memset(szDirectory, 0, MAX_OSPATH);
-	// merged episodes: every game has its own save directory
-	ConVarRef merged_savedir( "merged_savedir", true );
-	Q_strncpy(szDirectory, merged_savedir.IsValid() ? merged_savedir.GetString() : "save/", sizeof( szDirectory ) );
+	Q_strncpy(szDirectory, "save/", sizeof( szDirectory ) );
 	return szDirectory;
 }
 
@@ -765,7 +758,7 @@ int CSaveRestore::SaveGameSlot( const char *pSaveName, const char *pSaveComment,
 		gameHeader.landmark[0] = 0;
 	}
 
-	gameHeader.mapCount = 0; // No longer used. The map packer will place the map count at the head of the compound files (toml 7/18/2007)
+	gameHeader.mapCount = SAVEGAME_MAPCOUNT_ANNIVERSARY; // No longer used. The map packer will place the map count at the head of the compound files (toml 7/18/2007)
 	serverGameDLL->SaveWriteFields( pSaveData, "GameHeader", &gameHeader, NULL, GAME_HEADER::m_DataMap.dataDesc, GAME_HEADER::m_DataMap.dataNumFields );
 	serverGameDLL->SaveGlobalState( pSaveData );
 
@@ -800,6 +793,11 @@ int CSaveRestore::SaveGameSlot( const char *pSaveName, const char *pSaveComment,
 		S_ExtraUpdate();
 	}
 
+	ISteamRemoteStorage *pRemoteStorage = SteamClient()?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
+		SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
+	if ( pRemoteStorage )
+		pRemoteStorage->BeginFileWriteBatch();
+
 	// If this isn't a dangerous auto save use it next
 	if ( bSetMostRecent )
 	{
@@ -808,8 +806,7 @@ int CSaveRestore::SaveGameSlot( const char *pSaveName, const char *pSaveComment,
 	m_bWaitingForSafeDangerousSave = bIsAutosaveDangerous;
 
 	int iHeaderBufferSize = 64 + tokenSize + pSaveData->GetCurPos();
-	void *pMem = new char[iHeaderBufferSize];
-
+	void *pMem = malloc(iHeaderBufferSize);
 	CUtlBuffer saveHeader( pMem, iHeaderBufferSize );
 
 	// Write the header -- THIS SHOULD NEVER CHANGE STRUCTURE, USE SAVE_HEADER FOR NEW HEADER INFORMATION
@@ -832,6 +829,34 @@ int CSaveRestore::SaveGameSlot( const char *pSaveName, const char *pSaveComment,
 	// Create the save game container before the directory copy 
 	g_AsyncSaveCallQueue.QueueCall( g_pSaveRestoreFileSystem, &ISaveRestoreFileSystem::AsyncWrite, CUtlEnvelope<const char *>(name), saveHeader.Base(), saveHeader.TellPut(), true, false, (FSAsyncControl_t *) NULL );
 	g_AsyncSaveCallQueue.QueueCall( this, &CSaveRestore::DirectoryCopy, CUtlEnvelope<const char *>(hlPath), CUtlEnvelope<const char *>(name), m_bIsXSave );
+
+	KeyValues *pSaveAppendix = new KeyValues( "SaveAppendix" );
+	char szExpansionId[64];
+	szExpansionId[0] = '\0';
+	if ( g_pFullFileSystem->GetCurrentGameExpansionId( szExpansionId, sizeof( szExpansionId ) ) )
+		pSaveAppendix->SetString( "Expansion", szExpansionId );
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+	CUtlVector< PublishedFileId_t > items;
+	PublishedFileId_t nCampaignID = 0;
+	if ( workshop ) workshop->GetCurrentCampaign( items, nCampaignID );
+	if ( nCampaignID != 0 )
+	{
+		KeyValues *pWorkshopKV = new KeyValues( "Workshop" );
+		pWorkshopKV->SetUint64( "Campaign", nCampaignID );
+		KeyValues *pAddonsKV = new KeyValues( "Addons" );
+		for ( int i = 0; i < items.Count(); ++i )
+		{
+			char szKey[256];
+			V_sprintf_safe( szKey, "%d", i );
+			pAddonsKV->SetUint64( szKey, items[i] );
+		}
+		pWorkshopKV->AddSubKey( pAddonsKV );
+		pSaveAppendix->AddSubKey( pWorkshopKV );
+	}
+	char szAppendixName[MAX_PATH];
+	V_sprintf_safe( szAppendixName, "%s.kv", name );
+	pSaveAppendix->SaveToFile( g_pFullFileSystem, szAppendixName, MOD_DIR );
+#endif
 
 	// Finish all writes and close the save game container
 	// @TODO: this async finish all writes has to go away, very expensive and will make game hitchy. switch to a wait on the last async op
@@ -887,6 +912,16 @@ void CSaveRestore::UpdateSaveGameScreenshots()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+bool IsOldHL2Save( const GAME_HEADER *pHeader )
+{
+	bool bIsOldSave = false;
+	if ( pHeader->mapCount != SAVEGAME_MAPCOUNT_ANNIVERSARY )
+	{
+		if ( !V_strnicmp( pHeader->mapName, "d1_", 3 ) || !V_strnicmp( pHeader->mapName, "d2_", 3 ) || !V_strnicmp( pHeader->mapName, "d3_", 3 ) )
+			bIsOldSave = true;
+	}
+	return bIsOldSave;
+}
 int CSaveRestore::SaveReadHeader( FileHandle_t pFile, GAME_HEADER *pHeader, int readGlobalState, bool *pbOldSave )
 {
 	int					i, tag, size, tokenCount, tokenSize;
@@ -984,17 +1019,20 @@ int CSaveRestore::SaveReadHeader( FileHandle_t pFile, GAME_HEADER *pHeader, int 
 		g_szMapLoadOverride[0] = 0;
 	}
 
-	if ( pHeader->mapCount != 0 && pbOldSave)
-		*pbOldSave = true;
+	// Pre-anniversary saves of HL2 maps need the old save handling
+	if ( pbOldSave )
+	{
+		*pbOldSave = IsOldHL2Save( pHeader );
+	}
 
-	if ( readGlobalState && pHeader->mapCount == 0 ) // Alfred: Only load save games from the OB era engine where mapCount is forced to zero
+	if ( readGlobalState && pHeader->mapCount == SAVEGAME_MAPCOUNT_ANNIVERSARY )
 	{
 		serverGameDLL->RestoreGlobalState( pSaveData );
 	}
 
 	Finish( pSaveData );
 
-	if ( pHeader->mapCount == 0 )
+	if ( pHeader->mapCount == 0 || pHeader->mapCount == SAVEGAME_MAPCOUNT_ANNIVERSARY || pHeader->mapCount == -1 )
 	{
 		if ( g_pSaveRestoreFileSystem->Read( &pHeader->mapCount, sizeof(pHeader->mapCount), pFile ) != sizeof(pHeader->mapCount) )
 			return 0;
@@ -1084,6 +1122,9 @@ bool CSaveRestore::LoadGame( const char *pName )
 		return false;
 	}
 
+	KeyValues *pSaveAppendix = GetSaveAppendix( pName );
+	KeyValues::AutoDelete autodelete_pSaveAppendix( pSaveAppendix );
+
 	// store off the most recent save
 	SetMostRecentSaveGame( pName );
 
@@ -1145,14 +1186,34 @@ bool CSaveRestore::LoadGame( const char *pName )
 		// Reset the file pointer to the start of the file
 		g_pSaveRestoreFileSystem->Seek( pFile, 0, FILESYSTEM_SEEK_HEAD );
 
-		if ( SaveReadHeader( pFile, &gameHeader, 1, &bOldSave ) )
+		validload = true;
+		if ( pSaveAppendix )
 		{
-			validload = DirectoryExtract( pFile, gameHeader.mapCount );
+			KeyValues *pWorkshop = pSaveAppendix->FindKey( "Workshop" );
+			if ( pWorkshop )
+			{
+				PublishedFileId_t nCampaignID = pWorkshop->GetUint64( "Campaign" );
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+				if ( nCampaignID != 0 && ( !workshop || !workshop->LoadCampaign( nCampaignID, false ) ) )
+				{
+					Msg( "[WorkshopSaveLoad] Failed to launch campaign: %llu\n", nCampaignID );
+					validload = false;
+				}
+#endif
+			}
 		}
 
-		if ( !HaveExactMap( gameHeader.mapName ) )
+		if ( SaveReadHeader( pFile, &gameHeader, 1, &bOldSave ) )
 		{
-			Msg( "Map '%s' missing or invalid\n", gameHeader.mapName );
+			if ( !DirectoryExtract( pFile, gameHeader.mapCount ) )
+				validload = false;
+		}
+
+		char szMapFile[ MAX_PATH ] = { 0 };
+		Host_DefaultMapFileName( gameHeader.mapName, szMapFile, sizeof( szMapFile ) );
+		if ( !g_pVEngineServer->IsMapValid( szMapFile ) )
+		{
+			Msg( "Map '%s' missing or invalid\n", szMapFile );
 			validload = false;
 		}
 
@@ -1194,6 +1255,9 @@ bool CSaveRestore::LoadGame( const char *pName )
 	}
 
 	bool bIsTransitionSave = ( gameHeader.originMapName[0] != 0 );
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+	if ( workshop ) workshop->Unknown24();
+#endif
 
 	bool retval = Host_NewGame( gameHeader.mapName, true, false, ( bIsTransitionSave ) ? gameHeader.originMapName : NULL, ( bIsTransitionSave ) ? gameHeader.landmark : NULL, bOldSave );
 
@@ -1480,8 +1544,7 @@ bool CSaveRestore::SaveGameState( bool bTransition, CSaveRestoreData **ppReturnS
 	if ( !IsXSave() )
 	{
 		Q_snprintf( name, 256, "//%s/%s%s.HL1", MOD_DIR, GetSaveDir(), GetSaveGameMapName( sv.GetMapName() ) ); // DON'T FixSlashes on this, it needs to be //MOD
-		SaveMsg( "Queue COM_CreatePath\n" );
-		g_AsyncSaveCallQueue.QueueCall( &COM_CreatePath, CUtlEnvelope<const char *>(name) );
+		g_AsyncSaveCallQueue.QueueCall( &Sys_mkdir, CUtlEnvelope<const char *>(GetSaveDir()) );
 	}
 	else
 	{
@@ -1638,14 +1701,9 @@ int CSaveRestore::LookupRestoreSpotSaveIndex( RestoreLookupTable *table, int sav
 void CSaveRestore::ReapplyDecal( bool adjacent, RestoreLookupTable *table, decallist_t *entry )
 {
 	int flags = entry->flags;
-	// NOTE: We used to tag decals reapplied across a transition with
-	// FDECAL_DONTSAVE. DecalListCreate() skips those decals, so the next
-	// transition (e.g. backtracking to the previous map) would silently drop
-	// them. Reapplied decals belong to the new map's decal pool now and must
-	// be saved again so they survive chained transitions.
 	if ( adjacent )
 	{
-		flags &= ~FDECAL_DONTSAVE;
+		flags |= FDECAL_DONTSAVE;
 	}
 
 	// unlock sting tables to allow changes, helps to find unwanted changes (bebug build only)
@@ -2079,6 +2137,35 @@ bool CSaveRestore::SaveClientState( const char *name )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: Loads the KeyValues stored next to a save game (<save>.kv); the
+//			caller owns the result
+//-----------------------------------------------------------------------------
+KeyValues *CSaveRestore::GetSaveAppendix( const char *pName )
+{
+	char name[ MAX_PATH ];
+	if ( !CalcSaveGameName( pName, name, sizeof( name ) ) )
+	{
+		DevWarning( "Loaded bad game %s\n", pName );
+		return NULL;
+	}
+
+	char szAppendixName[ MAX_PATH ];
+	V_sprintf_safe( szAppendixName, "%s.kv", name );
+
+	KeyValues *pSaveAppendix = new KeyValues( "SaveAppendix" );
+	if ( !pSaveAppendix )
+		return NULL;
+
+	if ( !pSaveAppendix->LoadFromFile( g_pFullFileSystem, szAppendixName, "MOD" ) )
+	{
+		pSaveAppendix->deleteThis();
+		return NULL;
+	}
+
+	return pSaveAppendix;
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Parses and confirms save information. Pulled from PC UI
 //-----------------------------------------------------------------------------
 int CSaveRestore::SaveReadNameAndComment( FileHandle_t f, OUT_Z_CAP(nameSize) char *name, int nameSize, OUT_Z_CAP(commentSize) char *comment, int commentSize )
@@ -2136,7 +2223,7 @@ int CSaveRestore::SaveReadNameAndComment( FileHandle_t f, OUT_Z_CAP(nameSize) ch
 	int nNumberOfFields;
 
 	char *pData;
-	short nFieldSize;
+	int nFieldSize;
 
 	pData = pSaveData;
 
@@ -2157,11 +2244,9 @@ int CSaveRestore::SaveReadNameAndComment( FileHandle_t f, OUT_Z_CAP(nameSize) ch
 
 	// short, short (size, index of field name)
 
-	Q_memcpy( &nFieldSize, pData, sizeof(short) );
+	nFieldSize = *(short *)pData;
 	pData += sizeof(short);
-	short index = 0;
-	Q_memcpy( &index, pData, sizeof(short) );
-	pFieldName = pTokenList[index];
+	pFieldName = pTokenList[ *(short *)pData ];
 
 	if ( !pFieldName || Q_stricmp( pFieldName, "GameHeader" ) )
 	{
@@ -2172,7 +2257,7 @@ int CSaveRestore::SaveReadNameAndComment( FileHandle_t f, OUT_Z_CAP(nameSize) ch
 
 	// int (fieldcount)
 	pData += sizeof(short);
-	Q_memcpy( &nNumberOfFields, pData, sizeof(int) );
+	nNumberOfFields = *(int*)pData;
 	pData += nFieldSize;
 
 	// Each field is a short (size), short (index of name), binary string of "size" bytes (data)
@@ -2183,11 +2268,10 @@ int CSaveRestore::SaveReadNameAndComment( FileHandle_t f, OUT_Z_CAP(nameSize) ch
 		// szName
 		// Actual Data
 
-		Q_memcpy( &nFieldSize, pData, sizeof(short) );
+		nFieldSize = *(short *)pData;
 		pData += sizeof(short);
 
-		Q_memcpy( &index, pData, sizeof(short) );
-		pFieldName = pTokenList[index];
+		pFieldName = pTokenList[ *(short *)pData ];
 		pData += sizeof(short);
 
 		if ( !Q_stricmp( pFieldName, "comment" ) )
@@ -2872,6 +2956,29 @@ void CSaveRestore::AutoSaveDangerousIsSafe()
 		return;
 	}
 
+	// Rename the save appendix along with it
+	if ( !IsXSave() )
+	{
+		Q_snprintf( szOldName, sizeof( szOldName ), "//%s/%sautosavedangerous%s.sav.kv", MOD_DIR, GetSaveDir(), GetPlatformExt() );
+		Q_snprintf( szNewName, sizeof( szNewName ), "//%s/%sautosave%s.sav.kv", MOD_DIR, GetSaveDir(), GetPlatformExt() );
+	}
+	else
+	{
+		Q_snprintf( szOldName, sizeof( szOldName ), "%s:\\autosavedangerous%s.sav.kv", GetCurrentMod(), GetPlatformExt() );
+		Q_snprintf( szNewName, sizeof( szNewName ), "%s:\\autosave%s.sav.kv", GetCurrentMod(), GetPlatformExt() );
+	}
+
+	// there could be an old version, remove it
+	if ( g_pFileSystem->FileExists( szNewName ) )
+	{
+		g_pFileSystem->RemoveFile( szNewName );
+	}
+
+	if ( !g_pFileSystem->RenameFile( szOldName, szNewName ) )
+	{
+		Warning( "Couldn't rename save appendix %s to %s. This is bad... probably!\n", szOldName, szNewName );
+	}
+
 	// Use this as the most recent now that it's safe
 	SetMostRecentSaveGame( "autosave" );
 
@@ -3122,6 +3229,11 @@ CON_COMMAND( autosave, "Autosave" )
 		CL_HudMessage( pchSaving );
 #endif
 		g_SaveRestore.AddDeferredCommand( "_autosave" );
+	}
+	else if ( sv.m_bLoadgame )
+	{
+		// Retry once the save game being loaded has finished restoring
+		g_SaveRestore.AddDeferredCommand( "autosave" );
 	}
 	else
 	{

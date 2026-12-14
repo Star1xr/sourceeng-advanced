@@ -460,18 +460,6 @@ public:
 	bool		m_bPaused;		// true or false, what else
 };
 
-class SVC_SetPauseTimed : public CNetMessage
-{
-	DECLARE_SVC_MESSAGE( SetPauseTimed );
-
-	SVC_SetPauseTimed() {}
-	SVC_SetPauseTimed( bool bState, float flExpireTime = -1.f ) { m_bPaused = bState; m_flExpireTime = flExpireTime; }
-
-public:
-	bool		m_bPaused;
-	float		m_flExpireTime;
-};
-
 
 class CNetworkStringTable;
 
@@ -533,38 +521,20 @@ class SVC_VoiceInit : public CNetMessage
 
 	int	GetGroup() const { return INetChannelInfo::SIGNON; }
 
-	SVC_VoiceInit()
-		: m_nSampleRate( 0 )
-	{
-		V_memset( m_szVoiceCodec, 0, sizeof( m_szVoiceCodec ) );
-	}
+	SVC_VoiceInit() {}
 
-	SVC_VoiceInit( const char * codec, int nSampleRate )
-		: m_nSampleRate( nSampleRate )
+	SVC_VoiceInit( const char * codec, int quality )
 	{
-		V_strncpy( m_szVoiceCodec, codec ? codec : "", sizeof( m_szVoiceCodec ) );
+		m_szVoiceCodec = codec;
+		m_nQuality = quality;
 	}
-
 
 public:
-	// Used voice codec for voice_init.
-	//
-	// This used to be a DLL name, then became a whitelisted list of codecs.
-	char		m_szVoiceCodec[MAX_OSPATH];
+	const char	*m_szVoiceCodec;	// used voice codec .DLL
+	int			m_nQuality;		// custom quality setting
 
-	// DEPRECATED:
-	//
-	// This field used to be a custom quality setting, but it was not honored for a long time: codecs use their own
-	// pre-configured quality settings. We never sent anything besides 5, which was then ignored for some codecs.
-	//
-	// New clients always set 255 here, old clients probably send 5. This could be re-purposed in the future, but beware
-	// that very old demos may have non-5 values. It would take more archaeology to determine how to properly interpret
-	// those packets -- they're probably using settings we simply don't support any longer.
-	//
-	// int m_nQuality;
-
-	// The sample rate we are using
-	int			m_nSampleRate;
+private:
+	char		m_szVoiceCodecBuffer[MAX_OSPATH];
 };
 
 class SVC_VoiceData : public CNetMessage

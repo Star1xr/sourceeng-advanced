@@ -156,14 +156,9 @@ public:
 	// This is the filesystem FileSystem_LoadSearchPaths is talking to.
 	IFileSystem		*m_pFileSystem;
 
-	bool m_bMountHDContent;
 	bool m_bLowViolence;
-
-	// Merged episodes: when set, nothing is mounted. The absolute locations of every
-	// "game" search path in gameinfo.txt are appended to *m_pCollectGamePaths instead,
-	// in priority order (first = highest).
-	CUtlVector< char * > *m_pCollectGamePaths;
-	CUtlVector< char * > *m_pCollectModPaths;	// optional: same for the "mod" path ID
+	// Not a member in retail (HD content is detected from game_hd.txt); static so callers that still set it compile.
+	static bool m_bMountHDContent;
 
 // Outputs.
 public:
@@ -214,6 +209,11 @@ void FileSystem_ClearSteamEnvVars();
 
 // Find the steam.cfg above you for optional stuff
 FSReturnCode_t GetSteamCfgPath( char *steamCfgPath, int steamCfgPathLen );
+
+// Setup the Steam.dll path without needing all the extra gameinfo stuff first
+// used by the CSteamApplication::Create() code to LoadModule() on the filesystem
+// before the underlying apps know specific details about the environment to load
+FSReturnCode_t FileSystem_SetupSteamInstallPath();
 
 // Returns the last error.
 const char *FileSystem_GetLastErrorString();

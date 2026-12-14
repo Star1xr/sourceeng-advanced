@@ -112,13 +112,13 @@ CDialogGameInfo::CDialogGameInfo( vgui::Panel *parent, int serverIP, int queryPo
 //-----------------------------------------------------------------------------
 CDialogGameInfo::~CDialogGameInfo()
 {
-	if ( !steamapicontext->SteamMatchmakingServers() )
+	if ( !SteamMatchmakingServers() )
 		return;
 
 	if ( m_hPingQuery != HSERVERQUERY_INVALID )
-		steamapicontext->SteamMatchmakingServers()->CancelServerQuery( m_hPingQuery );
+		SteamMatchmakingServers()->CancelServerQuery( m_hPingQuery );
 	if ( m_hPlayersQuery != HSERVERQUERY_INVALID )
-		steamapicontext->SteamMatchmakingServers()->CancelServerQuery( m_hPlayersQuery );
+		SteamMatchmakingServers()->CancelServerQuery( m_hPlayersQuery );
 }
 
 //-----------------------------------------------------------------------------
@@ -126,12 +126,12 @@ CDialogGameInfo::~CDialogGameInfo()
 //-----------------------------------------------------------------------------
 void CDialogGameInfo::SendPlayerQuery( uint32 unIP, uint16 usQueryPort )
 {
-	if ( !steamapicontext->SteamMatchmakingServers() )
+	if ( !SteamMatchmakingServers() )
 		return;
 
 	if ( m_hPlayersQuery != HSERVERQUERY_INVALID )
-		steamapicontext->SteamMatchmakingServers()->CancelServerQuery( m_hPlayersQuery );
-	m_hPlayersQuery = steamapicontext->SteamMatchmakingServers()->PlayerDetails( unIP, usQueryPort, this );
+		SteamMatchmakingServers()->CancelServerQuery( m_hPlayersQuery );
+	m_hPlayersQuery = SteamMatchmakingServers()->PlayerDetails( unIP, usQueryPort, this );
 	m_bPlayerListUpdatePending = true;
 }
 
@@ -230,17 +230,17 @@ void CDialogGameInfo::SetFriend( uint64 ulSteamIDFriend )
 {
 	// set the title to include the friends name
 	SetTitle( "#ServerBrowser_GameInfoWithNameTitle", true );
-	SetDialogVariable( "game", steamapicontext->SteamFriends()->GetFriendPersonaName( ulSteamIDFriend ) );
-	SetDialogVariable( "friend", steamapicontext->SteamFriends()->GetFriendPersonaName( ulSteamIDFriend ) );
+	SetDialogVariable( "game", SteamFriends()->GetFriendPersonaName( ulSteamIDFriend ) );
+	SetDialogVariable( "friend", SteamFriends()->GetFriendPersonaName( ulSteamIDFriend ) );
 
 	// store the friend we're associated with
 	m_SteamIDFriend = ulSteamIDFriend;
 
 	FriendGameInfo_t friendGameInfo;
-	if ( steamapicontext->SteamFriends()->GetFriendGamePlayed( ulSteamIDFriend, &friendGameInfo ) )
+	if ( SteamFriends()->GetFriendGamePlayed( ulSteamIDFriend, &friendGameInfo ) )
 	{
 		uint16 usConnPort = friendGameInfo.m_usGamePort;
-		if ( friendGameInfo.m_usQueryPort < QUERY_PORT_ERROR )
+		if ( friendGameInfo.m_usQueryPort < k_usFriendGameInfoQueryPort_Error )
 			usConnPort = friendGameInfo.m_usQueryPort;
 		ChangeGame( friendGameInfo.m_unGameIP, usConnPort, friendGameInfo.m_usGamePort );
 	}
@@ -293,13 +293,10 @@ void CDialogGameInfo::PerformLayout()
 	}
 	SetControlString("PlayersText", buf);
 
+	if ( m_Server.m_NetAdr.GetIP() && m_Server.m_NetAdr.GetQueryPort() )
+	{
 	SetControlString("ServerIPText", m_Server.m_NetAdr.GetConnectionAddressString() );
 	m_pConnectButton->SetEnabled(true);
-
-/*	if ( m_Server.m_NetAdr.GetIP() && m_Server.m_NetAdr.GetQueryPort() )
-	{
-		SetControlString("ServerIPText", m_Server.m_NetAdr.GetConnectionAddressString() );
-		m_pConnectButton->SetEnabled(true);
 		if ( m_pAutoRetry->IsSelected() )
 		{
 			m_pAutoRetryAlert->SetVisible(true);
@@ -315,7 +312,7 @@ void CDialogGameInfo::PerformLayout()
 	{
 		SetControlString("ServerIPText", "");
 		m_pConnectButton->SetEnabled(false);
-	}*/
+	}
 
 	if ( m_Server.m_bHadSuccessfulResponse )
 	{
@@ -374,7 +371,7 @@ void CDialogGameInfo::PerformLayout()
 
 void CDialogGameInfo::OnKeyCodePressed( vgui::KeyCode code )
 {
-	if ( code == KEY_XBUTTON_B || code == KEY_XBUTTON_A || code == STEAMCONTROLLER_A || code == STEAMCONTROLLER_B )
+	if ( code == KEY_XBUTTON_B || code == KEY_XBUTTON_A )
 	{
 		m_pCloseButton->DoClick();
 	}
@@ -408,11 +405,7 @@ void CDialogGameInfo::OnConnect()
 
 	// need to refresh server before attempting to connect, to make sure there is enough room on the server
 	m_iRequestRetry = 0;
-
-	ConnectToServer();
-
-	//TODO(nillerusr): restore this later
-	//RequestInfo();
+	RequestInfo();
 }
 
 //-----------------------------------------------------------------------------
@@ -492,7 +485,7 @@ void CDialogGameInfo::ShowAutoRetryOptions(bool state)
 //-----------------------------------------------------------------------------
 void CDialogGameInfo::RequestInfo()
 {
-	if ( !steamapicontext->SteamMatchmakingServers() )
+	if ( !SteamMatchmakingServers() )
 		return;
 
 	if ( m_iRequestRetry == 0 )
@@ -500,8 +493,8 @@ void CDialogGameInfo::RequestInfo()
 		// reset the time at which we auto-refresh
 		m_iRequestRetry = system()->GetTimeMillis() + RETRY_TIME;
 		if ( m_hPingQuery != HSERVERQUERY_INVALID )
-			steamapicontext->SteamMatchmakingServers()->CancelServerQuery( m_hPingQuery );
-		m_hPingQuery = steamapicontext->SteamMatchmakingServers()->PingServer( m_Server.m_NetAdr.GetIP(), m_Server.m_NetAdr.GetQueryPort(), this );
+			SteamMatchmakingServers()->CancelServerQuery( m_hPingQuery );
+		m_hPingQuery = SteamMatchmakingServers()->PingServer( m_Server.m_NetAdr.GetIP(), m_Server.m_NetAdr.GetQueryPort(), this );
 	}
 }
 
@@ -523,27 +516,15 @@ void CDialogGameInfo::OnTick()
 //-----------------------------------------------------------------------------
 void CDialogGameInfo::ServerResponded( gameserveritem_t &server )
 {
-	if( m_Server.m_NetAdr.GetQueryPort() &&
-		m_Server.m_NetAdr.GetQueryPort() != server.m_NetAdr.GetQueryPort() )
+	if( m_Server.m_NetAdr.GetConnectionPort() &&
+		m_Server.m_NetAdr.GetConnectionPort() != server.m_NetAdr.GetConnectionPort() )
 	{
 		return; // this is not the guy we talked about
 	}
 
-	uint16 connectionPort = m_Server.m_NetAdr.GetConnectionPort();
-
-	// FIXME(johns): This is a workaround for a steam bug, where it inproperly reads signed bytes out of the
-	//               message. Once the upstream fix makes it into our SteamSDK, this block can be removed.
-	server.m_nPlayers    = (uint8)(int8)server.m_nPlayers;
-	server.m_nBotPlayers = (uint8)(int8)server.m_nBotPlayers;
-	server.m_nMaxPlayers = (uint8)(int8)server.m_nMaxPlayers;
-
 	m_hPingQuery = HSERVERQUERY_INVALID;
 	m_Server = server;
 
-	// Preserve our connection port, since we may be querying the sourceTV port but getting a response for the real
-	// server. This is a limitation of the steam Matchmaking API where it doesn't properly send us a sourcetv response
-	// but instead the main server's response (unless we're connecting to a proxy, THEN we get the sourcetv response!)
-	m_Server.m_NetAdr.SetConnectionPort( connectionPort );
 
 	if ( m_bConnecting )
 	{
@@ -640,6 +621,17 @@ void CDialogGameInfo::ConnectToServer()
 {
 	m_bConnecting = false;
 
+	// check VAC status
+	if ( m_Server.m_bSecure && ServerBrowser().IsVACBannedFromGame( m_Server.m_nAppID ) )
+	{
+		// refuse the user
+		CVACBannedConnRefusedDialog *pDlg = new CVACBannedConnRefusedDialog( GetVParent(), "VACBannedConnRefusedDialog" );
+		pDlg->Activate();
+		Close();
+		return;
+	}
+
+
 	// check to see if we need a password
 	if ( m_Server.m_bPassword && !m_szPassword[0] )
 	{
@@ -650,9 +642,7 @@ void CDialogGameInfo::ConnectToServer()
 	}
 
 	// check the player count
-
-	// nillerusr
-	/*if ( m_Server.m_nPlayers >= m_Server.m_nMaxPlayers )
+	if ( m_Server.m_nPlayers >= m_Server.m_nMaxPlayers )
 	{
 		// mark why we cannot connect
 		m_bServerFull = true;
@@ -660,7 +650,7 @@ void CDialogGameInfo::ConnectToServer()
 		m_bShowAutoRetryToggle = true;
 		InvalidateLayout();
 		return;
-	}*/
+	}
 
 	// tell the engine to connect
 	const char *gameDir = m_Server.m_szGameDir;

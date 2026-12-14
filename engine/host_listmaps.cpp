@@ -157,7 +157,7 @@ public:
 	~CMapListManager( void );
 
 	// See if it's time to revisit the items in the list
-	void			RefreshList( void );
+	void			RefreshList( bool bForce = false );
 
 	// Get item count, etc
 	int				GetMapCount( void ) const;
@@ -166,11 +166,12 @@ public:
 
 	void			Think( void );
 
+	// Rebuild list from scratch
+	void			BuildList( void );
+
 private:
 	// Clear list
 	void			ClearList( void );
-	// Rebuild list from scratch
-	void			BuildList( void );
 
 private:
 	// Dictionary of items
@@ -188,6 +189,11 @@ static CMapListManager g_MapListMgr;
 void Host_UpdateMapList( void )
 {
 	g_MapListMgr.Think();
+}
+
+void Host_MapListFlush( void )
+{
+	g_MapListMgr.RefreshList( true );
 }
 
 //-----------------------------------------------------------------------------
@@ -248,9 +254,9 @@ void CMapListManager::Think( void )
 //-----------------------------------------------------------------------------
 // Purpose: FIXME:  Refresh doesn't notice maps that have been deleted... oh well
 //-----------------------------------------------------------------------------
-void CMapListManager::RefreshList( void )
+void CMapListManager::RefreshList( bool bForce )
 {
-	if ( m_flLastRefreshTime == -1.0f )
+	if ( m_flLastRefreshTime == -1.0f || bForce )
 	{
 		BuildList();
 		return;
@@ -280,26 +286,17 @@ void CMapListManager::RefreshList( void )
 			continue;
 		}
 
-		// Make full fileame (maps/foo.bsp) and map name (foo)
-		char szFileName[ MAX_QPATH ] = { 0 };
-		V_snprintf( szFileName, sizeof( szFileName ), "maps/%s", findfn );
+		char szFileName[ MAX_QPATH ];
+		Q_snprintf( szFileName, sizeof( szFileName ), "maps/%s", findfn );
 
-		char szMapName[256] = { 0 };
-		V_strncpy( szMapName, findfn, sizeof( szMapName ) );
-		char *pExt = V_stristr( szMapName, ".bsp" );
-		if ( pExt )
-		{
-			*pExt = '\0';
-		}
-
-		int idx = m_Items.Find( szMapName );
+		int idx = m_Items.Find( szFileName );
 		if ( idx == m_Items.InvalidIndex() )
 		{
 			CMapListItem item;
 			item.SetFileTimestamp( item.GetFSTimeStamp( szFileName ) );
 			item.SetValid( CMapListItem::PENDING );
 			// Insert into dictionary
-			m_Items.Insert( szMapName, item );
+			m_Items.Insert( szFileName, item );
 
 			m_bDirty = true;
 		}
@@ -399,27 +396,18 @@ void CMapListManager::BuildList( void )
 			continue;
 		}
 
-		// Make full fileame (maps/foo.bsp) and map name (foo)
-		char szFileName[ MAX_QPATH ] = { 0 };
-		V_snprintf( szFileName, sizeof( szFileName ), "maps/%s", findfn );
-
-		char szMapName[256] = { 0 };
-		V_strncpy( szMapName, findfn, sizeof( szMapName ) );
-		char *pExt = V_stristr( szMapName, ".bsp" );
-		if ( pExt )
-		{
-			*pExt = '\0';
-		}
+		char szFileName[ MAX_QPATH ];
+		Q_snprintf( szFileName, sizeof( szFileName ), "maps/%s", findfn );
 
 		CMapListItem item;
 		item.SetFileTimestamp( item.GetFSTimeStamp( szFileName ) );
 		item.SetValid( CMapListItem::PENDING );
 
 		// Insert into dictionary
-		int idx = m_Items.Find( szMapName );
+		int idx = m_Items.Find( szFileName );
 		if ( idx == m_Items.InvalidIndex() )
 		{
-			m_Items.Insert( szMapName, item );
+			m_Items.Insert( szFileName, item );
 		}
 
 		findfn = Sys_FindNext( NULL, 0 );
@@ -504,11 +492,11 @@ static int MapList_CountMaps( const char *pszSubString, bool listobsolete, int& 
 			char const *mapname = g_MapListMgr.GetMapName( i );
 			int valid = g_MapListMgr.IsMapValid( i );
 
-			if ( !substringlength || V_stristr( mapname, pszSubString ) )
+			if ( !substringlength || !Q_strnicmp( &mapname[ 5 ], pszSubString, substringlength ) )
 			{
-				if ( MapList_CheckPrintMap( "(fs)", mapname, valid, showOutdated ? true : false, false ) )
+				if ( MapList_CheckPrintMap( "(fs)", &mapname[ 5 ], valid, showOutdated ? true : false, false ) )
 				{
-					maxitemlength = max( maxitemlength, (int)( strlen( mapname ) + 1 ) );
+					maxitemlength = max( maxitemlength, (int)( strlen( &mapname[ 5 ] ) + 1 ) );
 					count++;
 				}
 			}
@@ -524,9 +512,8 @@ static int MapList_CountMaps( const char *pszSubString, bool listobsolete, int& 
 //  If the substring is empty, or "*", then lists all maps
 // Input  : *pszSubString - 
 //-----------------------------------------------------------------------------
-int MapList_ListMaps( const char *pszSubString, bool listobsolete, bool verbose, int maxcount, int maxitemlength, char maplist[][ 64 ] )
+static int MapList_ListMaps( const char *pszSubString, bool listobsolete, bool verbose, int maxcount, int maxitemlength, char maplist[][ 64 ] )
 {
-	g_MapListMgr.RefreshList();
 	int substringlength = 0;
 	if (pszSubString && pszSubString[0])
 	{
@@ -558,13 +545,13 @@ int MapList_ListMaps( const char *pszSubString, bool listobsolete, bool verbose,
 			char const *mapname = g_MapListMgr.GetMapName( i );
 			int valid = g_MapListMgr.IsMapValid( i );
 
-			if ( !substringlength || V_stristr( mapname, pszSubString ) )
+			if ( !substringlength || !Q_strnicmp( &mapname[ 5 ], pszSubString, substringlength ) )
 			{
-				if ( MapList_CheckPrintMap( "(fs)", mapname, valid, showOutdated ? true : false, verbose ) )
+				if ( MapList_CheckPrintMap( "(fs)", &mapname[ 5 ], valid, showOutdated ? true : false, verbose ) )
 				{
 					if ( maxitemlength != 0 )
 					{
-						Q_strncpy( maplist[ count ], mapname, maxitemlength );
+						Q_strncpy( maplist[ count ], &mapname[ 5 ], maxitemlength );
 					}
 					count++;
 				}
@@ -584,6 +571,7 @@ int MapList_ListMaps( const char *pszSubString, bool listobsolete, bool verbose,
 //			**commands - 
 // Output : int
 //-----------------------------------------------------------------------------
+static
 int _Host_Map_f_CompletionFunc( char const *cmdname, char const *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
 {
 	char *substring = (char *)partial;
@@ -605,6 +593,7 @@ int _Host_Map_f_CompletionFunc( char const *cmdname, char const *partial, char c
 			char old[ COMMAND_COMPLETION_ITEM_LENGTH ];
 			Q_strncpy( old, commands[ i ], sizeof( old ) );
 			Q_snprintf( commands[ i ], sizeof( commands[ i ] ), "%s%s", cmdname, old );
+			commands[ i ][ strlen( commands[ i ] ) - 4 ] = 0;	// strip off .bsp extension
 		}
 	}
 

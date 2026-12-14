@@ -52,6 +52,16 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+// retail predates V_strdup
+static char *CloneString( const char *str )
+{
+	int len = strlen( str ) + 1;
+	char *cloneStr = new char [ len ];
+	strcpy( cloneStr, str );
+	return cloneStr;
+}
+#define V_strdup( str ) CloneString( str )
+
 extern IFileSystem *g_pFileSystem;
 static const char *CacheDirectory = "cache";
 static const char *CacheFilename = "cache/DownloadCache.db";
@@ -924,14 +934,14 @@ void CDownloadManager::StartNewDownload()
 		m_lastPercent = 0;
 
 		// Start the thread
-		uintp threadID;
+		ThreadId_t threadID;
 		VCRHook_CreateThread(NULL, 0, 
 #ifdef POSIX
 			(void *)
 #endif
 			DownloadThread, m_activeRequest, 0, &threadID );
 
-		ReleaseThreadHandle( ( ThreadHandle_t )threadID );
+		ThreadDetach( ( ThreadHandle_t )threadID );
 	}
 	else
 	{
@@ -1072,14 +1082,14 @@ class CDownloadSystem : public IDownloadSystem
 public:
 	virtual uintp CreateDownloadThread( RequestContext_t *pContext )
 	{
-		uintp nThreadID;
+		ThreadId_t nThreadID;
 		VCRHook_CreateThread(NULL, 0,
 #ifdef POSIX
 		 	(void*)
 #endif
-		 	DownloadThread, pContext, 0, (uintp *)&nThreadID );
+		 	DownloadThread, pContext, 0, &nThreadID );
 
-		ReleaseThreadHandle( ( ThreadHandle_t )nThreadID );
+		ThreadDetach( ( ThreadHandle_t )nThreadID );
 		return nThreadID;
 	}
 };

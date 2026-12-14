@@ -66,6 +66,10 @@ BEGIN_SEND_TABLE_NOBASE( CPlayerLocalData, DT_Local )
 	SendPropVector( SENDINFO_STRUCTELEM(m_skybox3d.fog.dirPrimary), -1, SPROP_COORD),
 	SendPropInt( SENDINFO_STRUCTELEM( m_skybox3d.fog.colorPrimary ), 32, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO_STRUCTELEM( m_skybox3d.fog.colorSecondary ), 32, SPROP_UNSIGNED ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	SendPropInt( SENDINFO_STRUCTELEM( m_skybox3d.fog.colorPrimaryHDR ), 32, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO_STRUCTELEM( m_skybox3d.fog.colorSecondaryHDR ), 32, SPROP_UNSIGNED ),
+#endif
 	SendPropFloat( SENDINFO_STRUCTELEM( m_skybox3d.fog.start ), 0, SPROP_NOSCALE ),
 	SendPropFloat( SENDINFO_STRUCTELEM( m_skybox3d.fog.end ), 0, SPROP_NOSCALE ),
 	SendPropFloat( SENDINFO_STRUCTELEM( m_skybox3d.fog.maxdensity ), 0, SPROP_NOSCALE ),
@@ -101,10 +105,13 @@ BEGIN_SIMPLE_DATADESC( fogparams_t )
 
 	DEFINE_FIELD( enable, FIELD_BOOLEAN ),
 	DEFINE_FIELD( blend, FIELD_BOOLEAN ),
-	DEFINE_FIELD( radial, FIELD_BOOLEAN ),
 	DEFINE_FIELD( dirPrimary, FIELD_VECTOR ),
 	DEFINE_FIELD( colorPrimary, FIELD_COLOR32 ),
 	DEFINE_FIELD( colorSecondary, FIELD_COLOR32 ),
+#ifdef HL2_ANNIVERSARY_NOV2024
+	DEFINE_FIELD( colorPrimaryHDR, FIELD_COLOR32 ),
+	DEFINE_FIELD( colorSecondaryHDR, FIELD_COLOR32 ),
+#endif
 	DEFINE_FIELD( start, FIELD_FLOAT ),
 	DEFINE_FIELD( end, FIELD_FLOAT ),
 	DEFINE_FIELD( farz, FIELD_FLOAT ),
@@ -115,6 +122,7 @@ BEGIN_SIMPLE_DATADESC( fogparams_t )
 	DEFINE_FIELD( endLerpTo, FIELD_FLOAT ),
 	DEFINE_FIELD( lerptime, FIELD_TIME ),
 	DEFINE_FIELD( duration, FIELD_FLOAT ),
+	DEFINE_FIELD( radial, FIELD_BOOLEAN ),
 END_DATADESC()
 
 BEGIN_SIMPLE_DATADESC( sky3dparams_t )

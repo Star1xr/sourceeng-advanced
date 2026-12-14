@@ -425,7 +425,7 @@ DWORD __stdcall DownloadThread( void *voidPtr )
 		//Thread_DPrintf( "Requesting full download\n%s", headers );
 	}
 
-	rc.hDataResource = InternetOpenUrl(rc.hOpenResource, fullURL, headerPtr, headerLen, flags, (DWORD_PTR)(&rc) );
+	rc.hDataResource = InternetOpenUrl(rc.hOpenResource, fullURL, headerPtr, headerLen, flags,(DWORD_PTR)(&rc) );
 
 	// send the request off
 	if ( !rc.hDataResource )
@@ -484,13 +484,6 @@ DWORD __stdcall DownloadThread( void *voidPtr )
 		if ( code > 0 )
 		{
 			rc.data = new unsigned char[rc.nBytesTotal + 1];	// Extra byte for NULL terminator
-			if ( !rc.data )
-			{
-				// We're seeing crazy large numbers being returned in code (0x48e1e22), the new fails, and we crash.
-				// This should probably be a different error?
-				CleanUpDownload( rc, HTTP_ERROR, HTTP_ERROR_ZERO_LENGTH_FILE );
-				return rc.status;
-			}
 			rc.data[ rc.nBytesTotal ] = 0;
 		}
 	}
@@ -522,7 +515,7 @@ DWORD __stdcall DownloadThread( void *voidPtr )
 }
 
 
-#elif defined( POSIX ) && HAVE_CURL
+#elif defined( POSIX )
 
 #include "curl/curl.h"
 
@@ -921,7 +914,7 @@ void DownloadThread( void *voidPtr )
 	// Delete rc.data, which was allocated in this thread
 	if ( rc.data != NULL )
 	{
-		free(rc.data);
+		delete[] rc.data;
 		rc.data = NULL;
 	}
 	

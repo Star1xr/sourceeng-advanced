@@ -1152,7 +1152,7 @@ void CBaseAnimating::HandleAnimEvent( animevent_t *pEvent )
 			return;
 		}
 #ifdef HL2_EPISODIC
-		else if ( pEvent->event == AE_SV_DUSTTRAIL )
+		else if ( IsHL2Episodic() && pEvent->event == AE_SV_DUSTTRAIL )
 		{
 			char szAttachment[128];
 			float flDuration;
@@ -2743,9 +2743,8 @@ float CBaseAnimating::SetBoneController ( int iController, float flValue )
 
 	float newValue;
 	float retVal = Studio_SetController( pmodel, iController, flValue, newValue );
+	m_flEncodedController.Set( iController, newValue );
 
-	float &val = m_flEncodedController.GetForModify( iController );
-	val = newValue;
 	return retVal;
 }
 

@@ -136,6 +136,9 @@ public:
 
 	virtual void OnChangeVoiceStatus( int entity, bool status)
 	{
+		// entity -1 is the local player: show the speaking indicator in the Steam overlay
+		if ( entity == -1 && SteamFriends() && SteamUser() )
+			SteamFriends()->SetInGameVoiceSpeaking( SteamUser()->GetSteamID(), status );
 		ClientDLL_VoiceStatus(entity, status);
 	}
 
@@ -341,8 +344,7 @@ public:
 			wchar_t file[ 256 ];
 			g_pVGuiLocalize->ConvertANSIToUnicode( cachefile, file, sizeof( file ) );
 
-			g_pVGuiLocalize->ConstructString_safe( 
-				constructed, 
+			g_pVGuiLocalize->ConstructString( constructed, sizeof( constructed ), 
 				( wchar_t * )format,
 				1,
 				file );

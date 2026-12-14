@@ -135,7 +135,9 @@ void HostState_RunGameInit()
 //-----------------------------------------------------------------------------
 void HostState_NewGame( char const *pMapName, bool remember_location, bool background )
 {
-	Q_strncpy( g_HostState.m_levelName, pMapName, sizeof( g_HostState.m_levelName ) );
+	char szMapName[_MAX_PATH];
+	V_StripExtension( pMapName, szMapName, sizeof( szMapName ) );
+	Q_strncpy( g_HostState.m_levelName, szMapName, sizeof( g_HostState.m_levelName ) );
 
 	g_HostState.m_landmarkName[0] = 0;
 	g_HostState.m_bRememberLocation = remember_location;
@@ -266,10 +268,6 @@ void HostState_SetSpawnPoint(Vector &position, QAngle &angle)
 }
 
 //-----------------------------------------------------------------------------
-static void WatchDogHandler()
-{
-	Host_Error( "WatchdogHandler called - server exiting.\n" );
-}
 
 //-----------------------------------------------------------------------------
 // Class implementation
@@ -293,7 +291,6 @@ void CHostState::Init()
 
 	CCS_Init();
 
-	Plat_SetWatchdogHandlerFunction( WatchDogHandler );
 }
 
 void CHostState::SetState( HOSTSTATES newState, bool clearNext )
@@ -407,26 +404,22 @@ void CHostState::State_ChangeLevelMP()
 	{
 		Steam3Server().NotifyOfLevelChange();
 
+		g_pServerPluginHandler->LevelShutdown();
+#if !defined(SWDS)
+		audiosourcecache->LevelShutdown();
+#endif
+
 #ifndef SWDS
 		// start progress bar immediately for multiplayer level transitions
 		EngineVGui()->EnabledProgressBarForNextLoad();
 #endif
-		if ( Host_Changelevel( false, m_levelName, m_landmarkName ) )
-		{
-			SetState( HS_RUN, true );
-			return;
-		}
+		Host_Changelevel( false, m_levelName, m_landmarkName );
+		SetState( HS_RUN, true );
+		return;
 	}
 	// fail
 	ConMsg( "Unable to change level!\n" );
 	SetState( HS_RUN, true );
-
-	IGameEvent *event = g_GameEventManager.CreateEvent( "server_changelevel_failed" );
-	if ( event )
-	{
-		event->SetString( "levelname", m_levelName );
-		g_GameEventManager.FireEvent( event );
-	}
 }
 
 
@@ -473,7 +466,6 @@ static bool IsClientConnected()
 
 void CHostState::State_Run( float frameTime )
 {
-	static bool s_bFirstRunFrame = true;
 
 	if ( m_flShortFrameTime > 0 )
 	{
@@ -488,26 +480,9 @@ void CHostState::State_Run( float frameTime )
 		}
 	}
 
-	// Nice big timeout to play it safe while still ensuring that we don't get stuck in
-	// infinite loops.
-	int nTimerWaitSeconds = 60;
-	if ( s_bFirstRunFrame ) 
-	{
-		// The first frame can take a while especially during fork startup.
-		s_bFirstRunFrame = false;
-		nTimerWaitSeconds *= 2;
-	}
-	if ( sv.IsDedicated() )
-	{
-		Plat_BeginWatchdogTimer( nTimerWaitSeconds );
-	}
 
 	Host_RunFrame( frameTime );
 
-	if ( sv.IsDedicated() )
-	{
-		Plat_EndWatchdogTimer();
-	}
 
 	switch( m_nextState )
 	{

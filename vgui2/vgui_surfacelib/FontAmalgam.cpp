@@ -77,9 +77,12 @@ void CFontAmalgam::RemoveAll()
 //-----------------------------------------------------------------------------
 font_t *CFontAmalgam::GetFontForChar(int ch)
 {
+	if ( !m_Fonts.Count() )
+		return NULL;
+
 	for (int i = 0; i < m_Fonts.Count(); i++)
 	{
-#if defined(LINUX)
+#if defined(LINUX) && !defined(VGUI_FONT_INTERFACE)
         if ( ch >= m_Fonts[i].lowRange && ch <= m_Fonts[i].highRange && m_Fonts[i].font->HasChar(ch))
 #else
 		if (ch >= m_Fonts[i].lowRange && ch <= m_Fonts[i].highRange)
@@ -90,7 +93,8 @@ font_t *CFontAmalgam::GetFontForChar(int ch)
 		}
 	}
 
-	return NULL;
+	// no font claims this range, use the primary one
+	return m_Fonts[0].font;
 }
 
 //-----------------------------------------------------------------------------

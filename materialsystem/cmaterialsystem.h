@@ -339,8 +339,6 @@ public:
 	//---------------------------------------------------------
 	// Compositor Support
 	//---------------------------------------------------------
-	void									CreateCompositorMaterials();
-	void									CleanUpCompositorMaterials();
 
 	//---------------------------------------------------------
 	// Misc features
@@ -378,8 +376,6 @@ public:
 	//---------------------------------------------------------
 	// Stop attempting to stream in textures in response to usage.  Useful for phases such as loading or other explicit
 	// operations that shouldn't take usage of textures as a signal to stream them in at full rez.
-	void									SuspendTextureStreaming( );
-	void									ResumeTextureStreaming( );
 	void									UncacheAllMaterials();
 	void									UncacheUnusedMaterials( bool bRecomputeStateSnapshots );
 	void									CacheUsedMaterials();
@@ -469,22 +465,13 @@ public:
 																				unsigned int textureFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
 																				unsigned int renderTargetFlags = 0 );
 
-	virtual ITexture*			CreateTextureFromBits(int w, int h, int mips, ImageFormat fmt, int srcBufferSize, byte* srcBits);
-
-	virtual void				OverrideRenderTargetAllocation( bool rtAlloc );
-
-	virtual ITextureCompositor*	NewTextureCompositor( int w, int h, const char* pCompositeName, int nTeamNum, uint64 randomSeed, KeyValues* stageDesc, uint32 texCompositeCreateFlags ) OVERRIDE;
-	void						ScheduleTextureComposite( CTextureCompositor* _texCompositor );
 
 
 	virtual void				SetRenderTargetFrameBufferSizeOverrides( int nWidth, int nHeight ) OVERRIDE;
 	virtual void				GetRenderTargetFrameBufferDimensions( int & nWidth, int & nHeight ) OVERRIDE;
 
-	virtual void				AsyncFindTexture( const char* pFilename, const char *pTextureGroupName, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs, bool bComplain = true, int nAdditionalCreationFlags = 0 ) OVERRIDE;
-	virtual ITexture*			CreateNamedTextureFromBitsEx( const char* pName, const char *pTextureGroupName, int w, int h, int mips, ImageFormat fmt, int srcBufferSize, byte* srcBits, int nFlags ) OVERRIDE;
 
-	virtual bool				AddTextureCompositorTemplate( const char* pName, KeyValues* pTmplDesc, int nTexCompositeTemplateFlags = 0 ) OVERRIDE;
-	virtual bool				VerifyTextureCompositorTemplates() OVERRIDE;
+	virtual RenderBackend_t		GetRenderBackend() const OVERRIDE;
 
 
 
@@ -617,7 +604,7 @@ private:
 
 	CMaterialDict							m_MaterialDict;
 	CMatLightmaps							m_Lightmaps;
-	CTHREADLOCAL(IMatRenderContextInternal *) m_pRenderContext;
+	CThreadLocal<IMatRenderContextInternal *> m_pRenderContext;
 	CMatRenderContext						m_HardwareRenderContext;
 
 	CMatQueuedRenderContext					m_QueuedRenderContexts[2];
@@ -692,7 +679,6 @@ private:
     IMaterialInternal *						m_pBufferClearObeyStencil[BUFFER_CLEAR_TYPE_COUNT];
 	IMaterialInternal *						m_pDrawFlatMaterial;
 	IMaterialInternal *						m_pRenderTargetBlitMaterial;
-	CUtlVector< IMaterialInternal* >		m_pCompositorMaterials;
 
 	//---------------------------------
 
@@ -705,8 +691,9 @@ private:
 	bool									m_bInFrame;
 	bool									m_bForcedSingleThreaded;
 	bool									m_bAllowQueuedRendering;
-	volatile bool							m_bThreadHasOwnership;
+	bool									m_bThreadHasOwnership;
 	uint									m_ThreadOwnershipID;
+	RenderBackend_t							m_eRenderBackend;
 
 	//---------------------------------
 
@@ -720,8 +707,6 @@ private:
 	int										m_nRenderTargetFrameBufferWidthOverride;
 	int										m_nRenderTargetFrameBufferHeightOverride;
 
-	CUtlVector< CTextureCompositor* >		m_scheduledComposites;
-	CUtlVector< CTextureCompositor* >		m_pendingComposites;
 };
 
 //-----------------------------------------------------------------------------
@@ -732,5 +717,11 @@ inline CMaterialSystem *CMatLightmaps::GetMaterialSystem() const
 }
 
 //-----------------------------------------------------------------------------
+
+#ifdef PLATFORM_64BITS
+#define WAIT_MAT_QUEUE_JOB( pJob, pPool ) (pJob)->WaitForFinish( TT_INFINITE, (pPool) ? (pPool) : g_pThreadPool )
+#else
+#define WAIT_MAT_QUEUE_JOB( pJob, pPool ) (pJob)->WaitForFinish()
+#endif
 
 #endif // CMATERIALSYSTEM_H

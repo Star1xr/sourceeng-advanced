@@ -431,7 +431,7 @@ public:
 	bool KeyValue(  const char *szKeyName, const char *szValue );
 	void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 	virtual int	ObjectCaps( void ) { return BaseClass::ObjectCaps() | m_iCaps; }
-
+	NOV2024_ONLY( virtual float GetAutoAimRadius(); )
 	float m_flNextCharge; 
 	int		m_iReactivate ; // DeathMatch Delay until reactvated
 	int		m_iJuice;
@@ -531,6 +531,12 @@ void CNewWallHealth::Spawn(void)
 
 	m_flJuice = m_iJuice;
 	SetCycle( 1.0f - ( m_flJuice /  sk_healthcharger.GetFloat() ) );
+#ifdef HL2_ANNIVERSARY_NOV2024
+	if ( g_pGameRules->GetAutoAimMode() == AUTOAIM_ON_CONSOLE )
+	{
+		AddFlag( FL_AIMTARGET );
+	}
+#endif
 }
 
 int CNewWallHealth::DrawDebugTextOverlays(void) 
@@ -554,6 +560,13 @@ bool CNewWallHealth::CreateVPhysics(void)
 	VPhysicsInitStatic();
 	return true;
 }
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+float CNewWallHealth::GetAutoAimRadius()
+{
+	return 20.0f;
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 

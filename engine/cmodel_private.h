@@ -42,13 +42,13 @@ struct TraceInfo_t
 		m_nCheckDepth = -1;
 	}
 
-	VectorAligned m_start;
-	VectorAligned m_end;
-	VectorAligned m_mins;
-	VectorAligned m_maxs;
-	VectorAligned m_extents;
-	VectorAligned m_delta;
-	VectorAligned m_invDelta;
+	Vector m_start;
+	Vector m_end;
+	Vector m_mins;
+	Vector m_maxs;
+	Vector m_extents;
+	Vector m_delta;
+	Vector m_invDelta;
 
 	trace_t m_trace;
 	trace_t m_stabTrace;
@@ -251,7 +251,7 @@ public:
 		}
 
 		m_nCount = nCount;
-		V_strcpy_safe( m_pFilename, pFilename );
+		Q_strcpy( m_pFilename, pFilename );
 		m_nOffset = nOffset;
 
 		// can preload as required
@@ -279,11 +279,7 @@ public:
 
 	void Discard()
 	{
-		// TODO(johns): Neutered -- Tear this class out. This can no longer be discarded with transparently compressed
-		//              BSPs. This is on the range of 500k of memory, and is probably overly complex for the savings in
-		//              the current era.
-		DevMsg("TODO: Refusing to discard %u bytes\n", sizeof(T) * m_nCount);
-		// m_buf.Purge();
+		m_buf.Purge();
 	}
 
 protected:
@@ -491,6 +487,9 @@ void FASTCALL CM_RecursiveHullCheck ( TraceInfo_t *pTraceInfo, int num, const fl
 
 inline bool TraceInfo_t::Visit( cbrush_t *pBrush, int ndxBrush, TraceCounter_t cachedCount, TraceCounter_t *pCachedCounters )
 {
+	if ( !pCachedCounters )
+		return false;
+
 	TraceCounter_t * RESTRICT pCounter = pCachedCounters + ndxBrush;
 
 	if ( *pCounter == cachedCount )
@@ -504,6 +503,9 @@ inline bool TraceInfo_t::Visit( cbrush_t *pBrush, int ndxBrush, TraceCounter_t c
 
 FORCEINLINE bool TraceInfo_t::Visit( int dispCounter, TraceCounter_t cachedCount, TraceCounter_t *pCachedCounters )
 {
+	if ( dispCounter < 0 || dispCounter >= m_DispCounters[m_nCheckDepth].Count() || !pCachedCounters )
+		return false;
+
 	TraceCounter_t * RESTRICT pCounter = pCachedCounters + dispCounter;
 
 	if ( *pCounter == cachedCount )

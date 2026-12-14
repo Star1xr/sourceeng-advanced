@@ -148,9 +148,13 @@ def build(bld):
 		'vshtmp9'
 	] + bld.env.INCLUDES_SDL2
 
-	defines = []
+	# Valve's 2024/2025 combo headers match the post-Anniversary (build 19307283)
+	# compiled .vcs shaders.
+	includes.insert(1, 'include')
 
-	libs = ['tier0','shaderlib','tier1','mathlib']
+	defines = ['HL2_SHADER_COMBOS_2024']
+
+	libs = ['tier0','shaderlib','tier1','tier2','mathlib']
 
 	if bld.env.DEST_OS == 'android':
 		libs += ['ANDROID_SUPPORT']

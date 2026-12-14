@@ -23,9 +23,8 @@ using namespace vgui;
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
-CGameConsoleDialog::CGameConsoleDialog() : BaseClass( NULL, "GameConsole", false )
+CGameConsoleDialog::CGameConsoleDialog( vgui::Panel *pParent ) : BaseClass( pParent, "GameConsole", false )
 {
-	if( NeedProportional() ) SetProportional(true);
 	AddActionSignalTarget( this );
 }
 

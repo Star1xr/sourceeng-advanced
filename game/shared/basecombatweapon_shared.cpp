@@ -60,7 +60,7 @@ ConVar tf_weapon_criticals_bucket_bottom( "tf_weapon_criticals_bucket_bottom", "
 ConVar tf_weapon_criticals_bucket_default( "tf_weapon_criticals_bucket_default", "300.0", FCVAR_REPLICATED | FCVAR_CHEAT );
 #endif // TF
 
-CBaseCombatWeapon::CBaseCombatWeapon() : BASECOMBATWEAPON_DERIVED_FROM()
+CBaseCombatWeapon::CBaseCombatWeapon()
 {
 	// Constructor must call this
 	// CONSTRUCT_PREDICTABLE( CBaseCombatWeapon );
@@ -77,7 +77,6 @@ CBaseCombatWeapon::CBaseCombatWeapon() : BASECOMBATWEAPON_DERIVED_FROM()
 	m_nViewModelIndex	= 0;
 
 	m_bFlipViewModel	= false;
-	m_iSubType = 0;
 
 #if defined( CLIENT_DLL )
 	m_iState = m_iOldState = WEAPON_NOT_CARRIED;
@@ -93,6 +92,7 @@ CBaseCombatWeapon::CBaseCombatWeapon() : BASECOMBATWEAPON_DERIVED_FROM()
 #endif
 
 	m_hWeaponFileInfo = GetInvalidWeaponInfoHandle();
+
 
 #if defined( TF_DLL )
 	UseClientSideAnimation();
@@ -127,7 +127,10 @@ void CBaseCombatWeapon::Activate( void )
 
 #ifndef CLIENT_DLL
 	if ( GetOwnerEntity() )
+	{
+		NOV2024_ONLY( OnInventoryChanged(); )
 		return;
+	}
 
 	if ( g_pGameRules->IsAllowedToSpawn( this ) == false )
 	{
@@ -137,6 +140,7 @@ void CBaseCombatWeapon::Activate( void )
 #endif
 
 }
+
 void CBaseCombatWeapon::GiveDefaultAmmo( void )
 {
 	// If I use clips, set my clips to the default
@@ -455,6 +459,22 @@ int CBaseCombatWeapon::GetPosition( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+int CBaseCombatWeapon::GetSlotConsole( void ) const
+{
+	return GetWpnData().iSlotConsole;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+int CBaseCombatWeapon::GetPositionConsole( void ) const
+{
+	return GetWpnData().iPositionConsole;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
 const char *CBaseCombatWeapon::GetName( void ) const
 {
 	return GetWpnData().szClassName;
@@ -680,7 +700,7 @@ void CBaseCombatWeapon::Drop( const Vector &vecVelocity )
 	SetThink( &CBaseCombatWeapon::SetPickupTouch );
 	SetTouch(NULL);
 
-	if( hl2_episodic.GetBool() )
+	if( IsHL2Episodic() )
 	{
 		RemoveSpawnFlags( SF_WEAPON_NO_PLAYER_PICKUP );
 	}
@@ -754,6 +774,8 @@ void CBaseCombatWeapon::OnPickedUp( CBaseCombatCharacter *pNewOwner )
 		m_OnNPCPickup.FireOutput(pNewOwner, this);
 	}
 
+	NOV2024_ONLY( OnInventoryChanged(); )
+
 #ifdef HL2MP
 	HL2MPRules()->RemoveLevelDesignerPlacedObject( this );
 #endif
@@ -762,6 +784,25 @@ void CBaseCombatWeapon::OnPickedUp( CBaseCombatCharacter *pNewOwner )
 	SetRemoveable( false );
 #endif
 }
+
+#if defined( HL2_ANNIVERSARY_NOV2024 )
+//-----------------------------------------------------------------------------
+// Purpose: Notify listeners (Steam Timeline) that a player's weapon inventory changed
+//-----------------------------------------------------------------------------
+void CBaseCombatWeapon::OnInventoryChanged( void )
+{
+	CBaseCombatCharacter *pOwner = GetOwner();
+	if ( pOwner && pOwner->IsPlayer() )
+	{
+		IGameEvent *event = gameeventmanager->CreateEvent( "weapon_inventory_updated" );
+		if ( event )
+		{
+			event->SetInt( "owner", pOwner->entindex() );
+			gameeventmanager->FireEvent( event );
+		}
+	}
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2579,6 +2620,7 @@ IMPLEMENT_NETWORKCLASS_ALIASED( BaseCombatWeapon, DT_BaseCombatWeapon )
 //-----------------------------------------------------------------------------// 
 BEGIN_DATADESC( CBaseCombatWeapon )
 
+
 	DEFINE_FIELD( m_flNextPrimaryAttack, FIELD_TIME ),
 	DEFINE_FIELD( m_flNextSecondaryAttack, FIELD_TIME ),
 	DEFINE_FIELD( m_flTimeWeaponIdle, FIELD_TIME ),
@@ -2787,6 +2829,19 @@ BEGIN_NETWORK_TABLE_NOBASE( CBaseCombatWeapon, DT_LocalWeaponData )
 #endif
 END_NETWORK_TABLE()
 
+#ifdef CLIENT_DLL
+static void RecvProxy_WeaponOwner( const CRecvProxyData *pData, void *pStruct, void *pOut )
+{
+	RecvProxy_IntToEHandle( pData, pStruct, pOut );
+
+	C_BaseCombatWeapon *pWeapon = (C_BaseCombatWeapon *)pStruct;
+	if ( pWeapon )
+	{
+		pWeapon->UpdateVisibility();
+	}
+}
+#endif
+
 BEGIN_NETWORK_TABLE(CBaseCombatWeapon, DT_BaseCombatWeapon)
 #if !defined( CLIENT_DLL )
 	SendPropDataTable("LocalWeaponData", 0, &REFERENCE_SEND_TABLE(DT_LocalWeaponData), SendProxy_SendLocalWeaponDataTable ),
@@ -2801,6 +2856,6 @@ BEGIN_NETWORK_TABLE(CBaseCombatWeapon, DT_BaseCombatWeapon)
 	RecvPropInt( RECVINFO(m_iViewModelIndex)),
 	RecvPropInt( RECVINFO(m_iWorldModelIndex)),
 	RecvPropInt( RECVINFO(m_iState )),
-	RecvPropEHandle( RECVINFO(m_hOwner ) ),
+	RecvPropEHandle( RECVINFO(m_hOwner ), RecvProxy_WeaponOwner ),
 #endif
 END_NETWORK_TABLE()

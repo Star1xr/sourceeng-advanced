@@ -108,7 +108,6 @@ public: // IServerMessageHandlers
 	PROCESS_SVC_MESSAGE( GameEventList );
 	PROCESS_SVC_MESSAGE( GetCvarValue );
 	PROCESS_SVC_MESSAGE( CmdKeyValues );
-	PROCESS_SVC_MESSAGE( SetPauseTimed );
 
 	// Returns dem file protocol version, or, if not playing a demo, just returns PROTOCOL_VERSION
 	virtual int GetDemoProtocolVersion() const;
@@ -167,6 +166,9 @@ public:
 
 	static bool ConnectMethodAllowsRedirects( void );
 
+protected:
+	bool InternalProcessStringCmd( NET_StringCmd *msg, bool bIsHLTV );
+
 private:
 	bool PrepareSteamConnectResponse( uint64 unGSSteamID, bool bGSSecure, const netadr_t &adr, bf_write &msg );
 
@@ -194,13 +196,12 @@ public:
 
 	int			m_nDeltaTick;		//	last valid received snapshot (server) tick
 	bool		m_bPaused;			// send over by server
-	float		m_flPausedExpireTime;
 	int			m_nViewEntity;		// cl_entitites[cl.viewentity] == player point of view
 
 	int			m_nPlayerSlot;		// own player entity index-1. skips world. Add 1 to get cl_entitites index;
 
-	char		m_szLevelFileName[ 128 ];	// for display on solo scoreboard
-	char		m_szLevelBaseName[ 128 ]; // removes maps/ and .bsp extension
+	char		m_szLevelFileName[ MAX_PATH ];	// for display on solo scoreboard
+	char		m_szLevelBaseName[ MAX_PATH ]; // removes maps/ and .bsp extension
 
 	int			m_nMaxClients;		// max clients on server
 

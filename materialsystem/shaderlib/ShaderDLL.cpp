@@ -107,6 +107,7 @@ bool CShaderDLL::Connect( CreateInterfaceFn factory, bool bIsMaterialSystem )
 	g_pHardwareConfig =  (IMaterialSystemHardwareConfig*)factory( MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION, NULL );
 	g_pConfig = (const MaterialSystem_Config_t*)factory( MATERIALSYSTEM_CONFIG_VERSION, NULL );
 	g_pSLShaderSystem =  (IShaderSystem*)factory( SHADERSYSTEM_INTERFACE_VERSION, NULL );
+	g_pMaterialSystem = (IMaterialSystem*)factory( MATERIAL_SYSTEM_INTERFACE_VERSION, NULL );
 
 	if ( !bIsMaterialSystem )
 	{
@@ -114,7 +115,7 @@ bool CShaderDLL::Connect( CreateInterfaceFn factory, bool bIsMaterialSystem )
   		InitShaderLibCVars( factory );
 	}
 
-	return ( g_pConfig != NULL ) && (g_pHardwareConfig != NULL) && ( g_pSLShaderSystem != NULL );
+	return ( g_pConfig != NULL ) && (g_pHardwareConfig != NULL) && ( g_pSLShaderSystem != NULL ) && ( g_pMaterialSystem != NULL );
 }
 
 void CShaderDLL::Disconnect( bool bIsMaterialSystem )

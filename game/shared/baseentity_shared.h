@@ -13,6 +13,14 @@
 
 
 extern ConVar hl2_episodic;
+#ifdef HL2_EPISODIC
+bool IsHL2Episodic();
+// Former #ifdef HL2_EPISODIC code: a runtime check where the episodic code is built (HL2 and the episodes share that build).
+#define HL2_EPISODIC_ACTIVE() IsHL2Episodic()
+#else
+inline bool IsHL2Episodic() { return hl2_episodic.GetBool(); }
+#define HL2_EPISODIC_ACTIVE() false
+#endif
 
 // Simple shared header file for common base entities
 
@@ -196,7 +204,7 @@ inline void CBaseEntity::RemoveEffects( int nEffects )
 { 
 #if !defined( CLIENT_DLL )
 #ifdef HL2_EPISODIC
-	if ( nEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT) )
+	if ( IsHL2Episodic() && ( nEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT) ) )
 	{
 		// Hack for now, to avoid player emitting radius with his flashlight
 		if ( !IsPlayer() )
@@ -223,7 +231,7 @@ inline void CBaseEntity::ClearEffects( void )
 { 
 #if !defined( CLIENT_DLL )
 #ifdef HL2_EPISODIC
-	if ( m_fEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT) )
+	if ( IsHL2Episodic() && ( m_fEffects & (EF_BRIGHTLIGHT|EF_DIMLIGHT) ) )
 	{
 		// Hack for now, to avoid player emitting radius with his flashlight
 		if ( !IsPlayer() )

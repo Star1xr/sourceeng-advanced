@@ -1,83 +1,93 @@
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: Main menu & pause menu frame for HL2 Anniversary GamepadUI.
+//
+//===========================================================================//
+
 #ifndef GAMEPADUI_MAINMENU_H
 #define GAMEPADUI_MAINMENU_H
+
 #ifdef _WIN32
 #pragma once
 #endif
 
 #include "gamepadui_frame.h"
-#include "gamepadui_button.h"
-#include "gamepadui_image.h"
+#include "tier1/utlvector.h"
+#include "tier1/utlstring.h"
 
-class GamepadUIConsoleIcon;
-
-namespace GamepadUIMenuStates
-{
-    enum GamepadUIMenuState
-    {
-        InGame,
-        MainMenu,
-        Chooser,    // merged episodes: HL2 / EP1 / EP2 / EXTRAS / OPTIONS / QUIT
-
-        Count
-    };
-}
-using GamepadUIMenuState = GamepadUIMenuStates::GamepadUIMenuState;
-
+//-----------------------------------------------------------------------------
+// Purpose: HL2 Anniversary GamepadUI main / in-game pause menu
+//-----------------------------------------------------------------------------
 class GamepadUIMainMenu : public GamepadUIFrame
 {
-    DECLARE_CLASS_SIMPLE( GamepadUIMainMenu, GamepadUIFrame );
+	DECLARE_CLASS_SIMPLE( GamepadUIMainMenu, GamepadUIFrame );
 
 public:
-    GamepadUIMainMenu( vgui::Panel* pParent );
+	explicit GamepadUIMainMenu( vgui::Panel *pParent );
+	virtual ~GamepadUIMainMenu();
 
-    void ApplySchemeSettings( vgui::IScheme* pScheme ) OVERRIDE;
-    void OnCommand( char const* pCommand ) OVERRIDE;
-    void OnSetFocus() OVERRIDE;
-    void UpdateGradients() OVERRIDE;
+	// GamepadUIFrame overrides (matching retail vtable)
+	virtual void ApplySchemeSettings( vgui::IScheme *pScheme ) OVERRIDE;
+	virtual void OnCommand( const char *pszCommand ) OVERRIDE;
+	virtual void OnSetFocus() OVERRIDE;
+	virtual void OnThink() OVERRIDE;
+	virtual void OnKeyCodeReleased( vgui::KeyCode code ) OVERRIDE;
+	virtual void Paint() OVERRIDE;
+	virtual void UpdateGradients() OVERRIDE;
 
-    void OnThink() OVERRIDE;
-    void Paint() OVERRIDE;
+	// Menu state & category/expansion switching
+	void OnMenuStateChanged();
+	void SwitchCategory( const char *pszCategory );
+	void SwitchExpansion( const char *pszExpansion );
+	void UpdateMenus();
+	void UpdateLogo();
+	void LayoutButtons();
+	void PaintLogo();
 
-    void LoadMenuButtons();
-    void LayoutMainMenu();
-    void PaintLogo();
-    void OnMenuStateChanged();
+	int GetCurrentFamily() const;
+	const CUtlVector<GamepadUIButton *> &GetActiveButtons() const { return m_pActiveButtons; }
+	const char *GetCurrentCategory() const { return m_strCurrentCategory.String(); }
+	const char *GetCurrentMod() const { return m_strCurrentMod.String(); }
+	GamepadUIImage &GetLogoTexture() { return m_LogoImage; }
 
-    void OnKeyCodeReleased( vgui::KeyCode code );
+protected:
+	void LoadMainMenuScript();
+	void BuildActiveButtonList();
+	float GetButtonsOffsetY() const;
+	float GetLogoOffsetY() const;
 
-private:
+	enum MenuFamily_t
+	{
+		FAMILY_INGAME = 0,
+		FAMILY_MAINMENU = 1,
+		FAMILY_COUNT = 2,
+	};
 
-    void UpdateButtonVisibility();
-    GamepadUIMenuState GetCurrentMenuState() const;
-    CUtlVector<GamepadUIButton*>& GetCurrentButtons();
-    float GetCurrentButtonOffset();
-    float GetCurrentLogoOffset();
+	CUtlVector<GamepadUIButton *>	m_pButtons[FAMILY_COUNT];
+	CUtlVector<GamepadUIButton *>	m_pActiveButtons;
 
-    CUtlVector<GamepadUIButton*> m_Buttons[ GamepadUIMenuStates::Count ];
+	GamepadUIString					m_strDefaultLogoTitle;
+	GamepadUIString					m_strDefaultLogoSubtitle;
+	GamepadUIString					m_strLogoTitle;
+	GamepadUIString					m_strLogoSubtitle;
+	bool							m_bLogoTitleValid;
+	bool							m_bLogoSubtitleValid;
 
-    GamepadUIConsoleIcon *m_pConsoleIcon = NULL;
+	GamepadUIImage					m_LogoImage;
+	bool							m_bIsHL2Complete;
 
-    // merged episodes
-    void LoadLogoText( const char *pGame );
-    bool m_bMerged = false;
-    bool m_bMergedChooser = false;
+	CUtlString						m_strCurrentMod;
+	CUtlString						m_strCurrentCategory;
 
-    GamepadUIString m_LogoText[ 2 ];
-    GamepadUIImage  m_LogoImage;
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flButtonSpacing,  "Buttons.Space",    "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flButtonsOffsetX, "Buttons.OffsetX",  "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flButtonsOffsetYMenu,   "Buttons.OffsetY.MainMenu",  "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flButtonsOffsetYInGame, "Buttons.OffsetY.InGame",    "0", SchemeValueTypes::ProportionalFloat );
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flLogoOffsetX,       "Logo.OffsetX",          "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flLogoOffsetYMenu,   "Logo.OffsetY.MainMenu", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flLogoOffsetYInGame, "Logo.OffsetY.InGame",   "0", SchemeValueTypes::ProportionalFloat );
-
-    GAMEPADUI_PANEL_PROPERTY( Color, m_colLogoColor, "Logo", "255 255 255 255", SchemeValueTypes::Color );
-
-    vgui::HFont m_hLogoFont;
-    vgui::HFont m_hLogoFont2 = vgui::INVALID_FONT;
+	GAMEPADUI_PANEL_PROPERTY_PROPORTIONAL( m_flButtonSpacing, "Buttons.Space", "0" );
+	GAMEPADUI_PANEL_PROPERTY_PROPORTIONAL( m_flButtonsOffsetX, "Buttons.OffsetX", "0" );
+	GAMEPADUI_PANEL_PROPERTY_PROPORTIONAL( m_flButtonsOffsetYMenu, "Buttons.OffsetY.MainMenu", "0" );
+	GAMEPADUI_PANEL_PROPERTY_PROPORTIONAL( m_flButtonsOffsetYInGame, "Buttons.OffsetY.InGame", "0" );
+	GAMEPADUI_PANEL_PROPERTY_PROPORTIONAL( m_flLogoOffsetX, "Logo.OffsetX", "0" );
+	GAMEPADUI_PANEL_PROPERTY_PROPORTIONAL( m_flLogoOffsetYMenu, "Logo.OffsetY.MainMenu", "0" );
+	GAMEPADUI_PANEL_PROPERTY_PROPORTIONAL( m_flLogoOffsetYInGame, "Logo.OffsetY.InGame", "0" );
+	GAMEPADUI_PANEL_PROPERTY_COLOR( m_colLogoColor, "Logo", "255 255 255 255" );
+	vgui::HFont						m_hLogoFont;
 };
 
-#endif
+#endif // GAMEPADUI_MAINMENU_H

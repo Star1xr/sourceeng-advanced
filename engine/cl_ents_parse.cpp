@@ -300,9 +300,9 @@ void CL_CopyNewEntity(
 	int iSerialNum
 	)
 {
-	if ( u.m_nNewEntity < 0 || u.m_nNewEntity >= MAX_EDICTS )
+	if ( u.m_nNewEntity >= MAX_EDICTS )
 	{
-		Host_Error ("CL_CopyNewEntity: u.m_nNewEntity < 0 || m_nNewEntity >= MAX_EDICTS");
+		Host_Error ("CL_CopyNewEntity: m_nNewEntity >= MAX_EDICTS");
 		return;
 	}
 
@@ -431,28 +431,6 @@ void CL_CopyNewEntity(
 	}
 }
 
-void CL_PreserveExistingEntity( int nOldEntity )
-{
-	IClientNetworkable *pEnt = entitylist->GetClientNetworkable( nOldEntity );
-	if ( !pEnt )
-	{
-		// If you hit this, this is because there's a networked client entity that got released
-		// by some method other than a server update.  This can happen if client code calls
-		// release on a networked entity.
-
-#if defined( STAGING_ONLY )
-		// Try to use the cl_removeentity_backtrace_capture code in cliententitylist.cpp...
-		Msg( "%s: missing client entity %d.\n", __FUNCTION__, nOldEntity );
-		Cbuf_AddText( CFmtStr( "cl_removeentity_backtrace_dump %d\n", nOldEntity ) );
-		Cbuf_Execute();
-#endif // STAGING_ONLY
-
-		Host_Error( "CL_PreserveExistingEntity: missing client entity %d.\n", nOldEntity );
-		return;
-	}
-
-//	pEnt->OnDataUnchangedInPVS();
-}
 
 void CL_CopyExistingEntity( CEntityReadInfo &u )
 {

@@ -1,482 +1,513 @@
-#include "gamepadui_interface.h"
-#include "gamepadui_basepanel.h"
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: Main menu & pause menu frame for HL2 Anniversary GamepadUI.
+//
+//===========================================================================//
+
 #include "gamepadui_mainmenu.h"
+#include "gamepadui_interface.h"
 
-#include "vgui/ISurface.h"
-#include "vgui/ILocalize.h"
-#include "vgui/IVGui.h"
-
-#include "KeyValues.h"
-#include "convar.h"
+#include "tier0/icommandline.h"
+#include "tier1/convar.h"
+#include "tier1/fmtstr.h"
+#include "tier1/KeyValues.h"
+#include "tier1/strtools.h"
 #include "filesystem.h"
-
-#include "inputsystem/iinputsystem.h"
-#include "tier2/tier2.h"
+#include "cdll_int.h"
+#include "vgui/ISurface.h"
+#include "vgui/IScheme.h"
+#include "vgui_controls/Controls.h"
 
 #include "tier0/memdbgon.h"
 
-#define GAMEPADUI_MAINMENU_SCHEME GAMEPADUI_RESOURCE_FOLDER "schememainmenu.res"
-#define GAMEPADUI_MAINMENU_FILE GAMEPADUI_RESOURCE_FOLDER "mainmenu.res"
-
-// title2 is drawn in a plain font: upper case, and the logo font's "=" decoration becomes a single line
-static void FormatTitle2( GamepadUIString &str )
+//-----------------------------------------------------------------------------
+// Purpose: Priority comparator matching retail qsort (0xb8630):
+//          lowest priority first (drawn at bottom), highest priority last (top)
+//-----------------------------------------------------------------------------
+static int __cdecl MainMenuButtonPriorityCompare( GamepadUIButton *const *ppA, GamepadUIButton *const *ppB )
 {
-    wchar_t wsz[128];
-    wchar_t *pDst = wsz;
-    for ( const wchar_t *c = str.String(); *c && pDst < wsz + 127; c++ )
-    {
-        wchar_t ch = *c;
-        if ( ch >= L'a' && ch <= L'z' )
-            ch = ch - L'a' + L'A';
-        else if ( ch == L'=' )
-        {
-            // a run of "=" (like "==") becomes one line
-            while ( c[1] == L'=' )
-                c++;
-            ch = 0x2014;
-        }
-        *pDst++ = ch;
-    }
-    *pDst = 0;
-
-    // letter spacing (the font has no tracking): a space between letters, a wide gap between words
-    wchar_t wszSpaced[256];
-    int n = 0;
-    for ( const wchar_t *c = wsz; *c && n < 250; c++ )
-    {
-        if ( *c == L' ' )
-        {
-            wszSpaced[n++] = L' ';
-            wszSpaced[n++] = L' ';
-            continue;
-        }
-        wszSpaced[n++] = *c;
-        if ( c[1] && c[1] != L' ' )
-            wszSpaced[n++] = L' ';
-    }
-    wszSpaced[n] = 0;
-    str.SetText( wszSpaced, n );
+	int nA = ( *ppA )->GetPriority();
+	int nB = ( *ppB )->GetPriority();
+	if ( nA > nB )
+		return 1;
+	if ( nA < nB )
+		return -1;
+	return 0;
 }
 
-GamepadUIMainMenu::GamepadUIMainMenu( vgui::Panel* pParent )
-    : BaseClass( pParent, "MainMenu" )
+//-----------------------------------------------------------------------------
+// Purpose: Constructor & destructor
+//-----------------------------------------------------------------------------
+GamepadUIMainMenu::GamepadUIMainMenu( vgui::Panel *pParent )
+	: BaseClass( pParent, "MainMenu", true, true )
+	, m_bLogoTitleValid( false )
+	, m_bLogoSubtitleValid( false )
+	, m_bIsHL2Complete( false )
+	, m_flButtonSpacing( 0.0f )
+	, m_flButtonsOffsetX( 0.0f )
+	, m_flButtonsOffsetYMenu( 0.0f )
+	, m_flButtonsOffsetYInGame( 0.0f )
+	, m_flLogoOffsetX( 0.0f )
+	, m_flLogoOffsetYMenu( 0.0f )
+	, m_flLogoOffsetYInGame( 0.0f )
+	, m_colLogoColor( 255, 255, 255, 255 )
+	, m_hLogoFont( vgui::INVALID_FONT )
 {
-    vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( GAMEPADUI_MAINMENU_SCHEME, "SchemeMainMenu" );
-    SetScheme( hScheme );
+	if ( vgui::scheme() )
+	{
+		vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( "gamepadui/schememainmenu.res", "SchemeMainMenu" );
+		SetScheme( hScheme );
+	}
 
-    KeyValues* pModData = new KeyValues( "ModData" );
-    if ( pModData )
-    {
-        if ( pModData->LoadFromFile( g_pFullFileSystem, "gameinfo.txt" ) )
-        {
-            m_LogoText[ 0 ] = pModData->GetString( "gamepadui_title", pModData->GetString( "title" ) );
-            m_LogoText[ 1 ] = pModData->GetString( "gamepadui_title2", pModData->GetString( "title2" ) );
-            FormatTitle2( m_LogoText[ 1 ] );
-        }
-        pModData->deleteThis();
-    }
+	const char *pszDefaultDir = CommandLine()->ParmValue( "-defaultgamedir", "hl2" );
+	m_strCurrentMod = CommandLine()->ParmValue( "-game", pszDefaultDir );
+	m_bIsHL2Complete = ( V_stricmp( m_strCurrentMod.String(), "hl2_complete" ) == 0 );
 
-    LoadMenuButtons();
+	// Read title / title2 from gameinfo.txt for default logo text
+	if ( g_pFullFileSystem )
+	{
+		KeyValues *pModData = new KeyValues( "ModData" );
+		if ( pModData->LoadFromFile( g_pFullFileSystem, "gameinfo.txt", NULL ) ||
+			 pModData->LoadFromFile( g_pFullFileSystem, "gameinfo.txt", "MOD" ) )
+		{
+			const char *pszTitle = pModData->GetString( "title", "" );
+			const char *pszTitle2 = pModData->GetString( "title2", "" );
+			m_strDefaultLogoTitle.SetString( pszTitle );
+			m_strDefaultLogoSubtitle.SetString( pszTitle2 );
+			m_bLogoTitleValid = !m_strDefaultLogoTitle.IsEmpty();
+			m_bLogoSubtitleValid = !m_strDefaultLogoSubtitle.IsEmpty();
+		}
+		pModData->deleteThis();
+	}
 
-    SetFooterButtons( FooterButtons::Select, FooterButtons::Select );
+	LoadMainMenuScript();
+	SetFooterButtons( FooterButtons::SelectRight, FooterButtons::SelectRight );
+	SwitchCategory( "main" );
 }
 
-// Logo text (title / title2) of the given game, from its own gameinfo.txt
-void GamepadUIMainMenu::LoadLogoText( const char *pGame )
+GamepadUIMainMenu::~GamepadUIMainMenu()
 {
-    char szDir[MAX_PATH], szInfo[MAX_PATH];
-    V_strncpy( szDir, GamepadUI::GetInstance().GetEngineClient()->GetGameDirectory(), sizeof( szDir ) );
-    V_StripTrailingSlash( szDir );
-    V_StripLastDir( szDir, sizeof( szDir ) );
-    V_snprintf( szInfo, sizeof( szInfo ), "%s%s%c%s", szDir, pGame, CORRECT_PATH_SEPARATOR, "gameinfo.txt" );
-    V_FixSlashes( szInfo );
-
-    KeyValues* pModData = new KeyValues( "ModData" );
-    if ( pModData->LoadFromFile( g_pFullFileSystem, szInfo, NULL ) )
-    {
-        m_LogoText[ 0 ] = pModData->GetString( "gamepadui_title", pModData->GetString( "title" ) );
-        m_LogoText[ 1 ] = pModData->GetString( "gamepadui_title2", pModData->GetString( "title2" ) );
-            FormatTitle2( m_LogoText[ 1 ] );
-    }
-    pModData->deleteThis();
 }
 
-void GamepadUIMainMenu::UpdateGradients()
+//-----------------------------------------------------------------------------
+// Purpose: ApplySchemeSettings
+//-----------------------------------------------------------------------------
+void GamepadUIMainMenu::ApplySchemeSettings( vgui::IScheme *pScheme )
 {
-    const float flTime = GamepadUI::GetInstance().GetTime();
-    GamepadUI::GetInstance().GetGradientHelper()->ResetTargets( flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Left, { 1.0f, 0.666f }, flTime );
+	BaseClass::ApplySchemeSettings( pScheme );
+
+	if ( vgui::Panel *pParent = GetParent() )
+	{
+		int nWide = 0, nTall = 0;
+		pParent->GetSize( nWide, nTall );
+		SetBounds( 0, 0, nWide, nTall );
+	}
+
+	const char *pszLogoImage = pScheme->GetResourceString( "Logo.Image" );
+	if ( pszLogoImage && pszLogoImage[0] )
+	{
+		m_LogoImage.SetImage( pszLogoImage );
+	}
+
+	m_hLogoFont = pScheme->GetFont( "Logo.Font", true );
 }
 
-// Small ">_" icon in the bottom right corner that opens / closes the console.
-// Drawn with plain vgui primitives so it needs no material or other asset.
-// Hidden while a physical keyboard is attached: the ~ key can open the console.
-class GamepadUIConsoleIcon : public vgui::Panel
+//-----------------------------------------------------------------------------
+// Purpose: Load menu items from gamepadui/mainmenu.res
+//-----------------------------------------------------------------------------
+void GamepadUIMainMenu::LoadMainMenuScript()
 {
-    DECLARE_CLASS_SIMPLE( GamepadUIConsoleIcon, vgui::Panel );
-public:
-    GamepadUIConsoleIcon( vgui::Panel *pParent ) : BaseClass( pParent, "ConsoleIcon" )
-    {
-        SetMouseInputEnabled( true );
-        SetKeyBoardInputEnabled( false );
-        SetPaintBackgroundEnabled( false );
-        SetZPos( 200 );
-    }
+	KeyValues *pKV = new KeyValues( "MainMenuScript" );
+	if ( !pKV )
+	{
+		UpdateMenus();
+		return;
+	}
 
-    void OnThink() OVERRIDE
-    {
-        BaseClass::OnThink();
+	if ( GamepadUI_LoadKeyValues( "gamepadui/mainmenu.res", pKV ) )
+	{
+		for ( KeyValues *pSub = pKV->GetFirstSubKey(); pSub != NULL; pSub = pSub->GetNextKey() )
+		{
+			const char *pszCommand = pSub->GetString( "command", "" );
+			const char *pszText = pSub->GetString( "text", "Sample Text" );
+			const char *pszDesc = pSub->GetString( "description", "" );
 
-        int nParentW, nParentH;
-        GetParent()->GetSize( nParentW, nParentH );
-        int nSize = MAX( 48, nParentH / 12 );
-        int nMargin = nSize / 3;
-        // Keep clear of the footer button row that also lives bottom-right.
-        SetBounds( nParentW - nSize - nMargin, nParentH - nSize - nMargin - nSize * 2 / 3, nSize, nSize );
-    }
+			GamepadUIButton *pButton = new GamepadUIButton(
+				this,
+				this,
+				"gamepadui/schememainmenu.res",
+				pszCommand,
+				pszText,
+				pszDesc );
 
-    void Paint() OVERRIDE
-    {
-        int w, h;
-        GetSize( w, h );
-        const bool bHover = IsCursorOver();
+			pButton->SetPriority( V_atoi( pSub->GetString( "priority", "0" ) ) );
 
-        vgui::surface()->DrawSetColor( 0, 0, 0, bHover ? 200 : 130 );
-        vgui::surface()->DrawFilledRect( 0, 0, w, h );
+			if ( pSub->GetBool( "caps", false ) )
+			{
+				pButton->SetAllCaps( true );
+			}
 
-        const int nA = bHover ? 255 : 200;
-        vgui::surface()->DrawSetColor( 255, 255, 255, nA );
-        vgui::surface()->DrawOutlinedRect( 0, 0, w, h );
+			const char *pszCategory = pSub->GetString( "category", NULL );
+			if ( pszCategory && pszCategory[0] )
+			{
+				pButton->SetCategory( pszCategory );
+			}
 
-        // chevron ">"
-        const int t = MAX( 2, w / 16 );
-        const int x0 = w * 22 / 100, x1 = w * 46 / 100;
-        const int yc = h / 2;
-        const int dy = h * 16 / 100;
-        for ( int i = 0; i < t; i++ )
-        {
-            vgui::surface()->DrawLine( x0 + i, yc - dy, x1 + i, yc );
-            vgui::surface()->DrawLine( x0 + i, yc + dy, x1 + i, yc );
-        }
-        // cursor "_"
-        vgui::surface()->DrawFilledRect( w * 54 / 100, yc + dy - t, w * 78 / 100, yc + dy );
-    }
+			pButton->SetVisible( false );
 
-    void OnMouseReleased( vgui::MouseCode code ) OVERRIDE
-    {
-        BaseClass::OnMouseReleased( code );
-        if ( code != MOUSE_LEFT )
-            return;
+			const char *pszFamily = pSub->GetString( "family", "all" );
+			bool bInGame = ( V_strcmp( pszFamily, "ingame" ) == 0 || V_strcmp( pszFamily, "all" ) == 0 );
+			bool bMainMenu = ( V_strcmp( pszFamily, "mainmenu" ) == 0 || V_strcmp( pszFamily, "all" ) == 0 );
 
-        IGameConsole *pConsole = GamepadUI::GetInstance().GetGameConsole();
-        if ( !pConsole )
-            return;
+			if ( bInGame )
+			{
+				m_pButtons[FAMILY_INGAME].AddToTail( pButton );
+			}
+			if ( bMainMenu )
+			{
+				m_pButtons[FAMILY_MAINMENU].AddToTail( pButton );
+			}
+		}
+	}
 
-        if ( pConsole->IsConsoleVisible() )
-            pConsole->Hide();
-        else
-            pConsole->Activate();
-    }
-};
-
-void GamepadUIMainMenu::LoadMenuButtons()
-{
-    {
-        ConVarRef merged( "merged_games", true );
-        m_bMerged = merged.IsValid() && merged.GetBool();
-    }
-
-    KeyValues* pDataFile = new KeyValues( "MainMenuScript" );
-    if ( pDataFile )
-    {
-        if ( pDataFile->LoadFromFile( g_pFullFileSystem, GAMEPADUI_MAINMENU_FILE ) )
-        {
-            for ( KeyValues* pData = pDataFile->GetFirstSubKey(); pData != NULL; pData = pData->GetNextKey() )
-            {
-                GamepadUIButton* pButton = new GamepadUIButton(
-                    this, this,
-                    GAMEPADUI_MAINMENU_SCHEME,
-                    pData->GetString( "command" ),
-                    pData->GetString( "text", "Sample Text" ),
-                    pData->GetString( "description", "" ) );
-                pButton->SetPriority( V_atoi( pData->GetString( "priority", "0" ) ) );
-                pButton->SetVisible( true );
-
-                const char* pFamily = pData->GetString( "family", "all" );
-                if ( !V_strcmp( pFamily, "ingame" ) || !V_strcmp( pFamily, "all" ) )
-                    m_Buttons[ GamepadUIMenuStates::InGame ].AddToTail( pButton );
-                // Merged episodes: BACK takes the place of QUIT on a game's own menu outside of a level.
-                // The game list has the one universal QUIT; the in-game list keeps its own.
-                const bool bQuit = m_bMerged && !V_strcmp( pData->GetString( "command" ), "cmd gamepadui_openquitgamedialog" );
-                if ( ( !V_strcmp( pFamily, "mainmenu" ) || !V_strcmp( pFamily, "all" ) ) && !bQuit )
-                    m_Buttons[ GamepadUIMenuStates::MainMenu ].AddToTail( pButton );
-            }
-        }
-
-        pDataFile->deleteThis();
-    }
-
-    if ( m_bMerged )
-    {
-        // Priority is ascending from the bottom of the screen (QUIT is lowest).
-        // The page buttons live in their own lists, so switching pages is just a visibility swap.
-        struct MergedEntry_t { const char *pText; const char *pCommand; int nPriority; };
-        static const MergedEntry_t s_Chooser[] =
-        {
-            { "#GameUI_GameMenu_Quit",    "cmd gamepadui_openquitgamedialog",     1 },
-            { "#GameUI_GameMenu_Options", "cmd gamepadui_openoptionsdialog",     2 },
-            { "#Merged_Extras",           "cmd gamepadui_openachievementsdialog", 3 },
-            { "HL:2 EPISODE TWO", "merged ep2",                              4 },
-            { "HL:2 EPISODE ONE", "merged episodic",                         5 },
-            { "HALF-LIFE 2",      "merged hl2",                              6 },
-        };
-        for ( const MergedEntry_t &e : s_Chooser )
-        {
-            GamepadUIButton *pButton = new GamepadUIButton( this, this, GAMEPADUI_MAINMENU_SCHEME, e.pCommand, e.pText, "" );
-            pButton->SetPriority( e.nPriority );
-            pButton->SetVisible( false );
-            m_Buttons[ GamepadUIMenuStates::Chooser ].AddToTail( pButton );
-        }
-
-        // Back to the game list, in the place of QUIT on a game's own menu (not in a level)
-        GamepadUIButton *pBack = new GamepadUIButton( this, this, GAMEPADUI_MAINMENU_SCHEME, "mergedback", "#Merged_Back", "" );
-        pBack->SetPriority( 1 );
-        pBack->SetVisible( false );
-        m_Buttons[ GamepadUIMenuStates::MainMenu ].AddToTail( pBack );
-
-        m_bMergedChooser = true;
-    }
-
-    m_pConsoleIcon = new GamepadUIConsoleIcon( this );
-
-    UpdateButtonVisibility();
+	pKV->deleteThis();
+	UpdateMenus();
 }
 
-void GamepadUIMainMenu::ApplySchemeSettings( vgui::IScheme* pScheme )
+//-----------------------------------------------------------------------------
+// Purpose: Active menu list & vertical layout
+//-----------------------------------------------------------------------------
+int GamepadUIMainMenu::GetCurrentFamily() const
 {
-    BaseClass::ApplySchemeSettings( pScheme );
-
-    int nParentW, nParentH;
-	GetParent()->GetSize( nParentW, nParentH );
-    SetBounds( 0, 0, nParentW, nParentH );
-
-    const char *pImage = pScheme->GetResourceString( "Logo.Image" );
-    if ( pImage && *pImage )
-        m_LogoImage.SetImage( pImage );
-    m_hLogoFont = pScheme->GetFont( "Logo.Font", true );
-
-    // title2 ("Episode One"...) in Trebuchet MS, built into the engine; same height as the logo font
-    m_hLogoFont2 = vgui::INVALID_FONT;
-    if ( m_hLogoFont != vgui::INVALID_FONT )
-    {
-        vgui::HFont hFont2 = vgui::surface()->CreateFont();
-        if ( vgui::surface()->SetFontGlyphSet( hFont2, "Trebuchet MS", ( vgui::surface()->GetFontTall( m_hLogoFont ) * 65 ) / 100, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
-            m_hLogoFont2 = hFont2;
-    }
+	return GamepadUI::GetInstance().IsInLevel() ? FAMILY_INGAME : FAMILY_MAINMENU;
 }
 
-void GamepadUIMainMenu::LayoutMainMenu()
+void GamepadUIMainMenu::BuildActiveButtonList()
 {
-    int nY = GetCurrentButtonOffset();
-    CUtlVector<GamepadUIButton*>& currentButtons = GetCurrentButtons();
-    for ( GamepadUIButton *pButton : currentButtons )
-    {
-        nY += pButton->GetTall();
-        pButton->SetPos( m_flButtonsOffsetX, GetTall() - nY );
-        nY += m_flButtonSpacing;
-    }
+	m_pActiveButtons.RemoveAll();
+
+	const CUtlVector<GamepadUIButton *> &vecFamily = m_pButtons[GetCurrentFamily()];
+	const char *pszActiveCategory = m_strCurrentCategory.String();
+
+	for ( int i = 0; i < vecFamily.Count(); ++i )
+	{
+		GamepadUIButton *pButton = vecFamily[i];
+		const char *pszBtnCat = pButton->GetCategory();
+		if ( !pszBtnCat || !pszBtnCat[0] || V_stricmp( pszBtnCat, pszActiveCategory ) == 0 )
+		{
+			m_pActiveButtons.AddToTail( pButton );
+		}
+	}
+
+	if ( m_pActiveButtons.Count() > 1 )
+	{
+		m_pActiveButtons.Sort( MainMenuButtonPriorityCompare );
+	}
+}
+
+void GamepadUIMainMenu::UpdateMenus()
+{
+	for ( int f = 0; f < FAMILY_COUNT; ++f )
+	{
+		for ( int i = 0; i < m_pButtons[f].Count(); ++i )
+		{
+			m_pButtons[f][i]->NavigateFrom();
+			m_pButtons[f][i]->SetVisible( false );
+		}
+	}
+
+	BuildActiveButtonList();
+
+	int nCount = m_pActiveButtons.Count();
+	if ( nCount == 0 )
+		return;
+
+	for ( int i = 1; i < nCount; ++i )
+	{
+		m_pActiveButtons[i]->SetNavDown( m_pActiveButtons[i - 1] );
+		m_pActiveButtons[i - 1]->SetNavUp( m_pActiveButtons[i] );
+	}
+
+	for ( int i = 0; i < nCount; ++i )
+	{
+		m_pActiveButtons[i]->SetVisible( true );
+	}
+
+	// Focus the top-most (highest priority) button
+	m_pActiveButtons[nCount - 1]->NavigateTo();
+}
+
+float GamepadUIMainMenu::GetButtonsOffsetY() const
+{
+	return GamepadUI::GetInstance().IsInLevel() ? m_flButtonsOffsetYInGame : m_flButtonsOffsetYMenu;
+}
+
+float GamepadUIMainMenu::GetLogoOffsetY() const
+{
+	return GamepadUI::GetInstance().IsInLevel() ? m_flLogoOffsetYInGame : m_flLogoOffsetYMenu;
+}
+
+void GamepadUIMainMenu::LayoutButtons()
+{
+	int nOffsetY = static_cast<int>( GetButtonsOffsetY() );
+	int nPanelTall = GetTall();
+	int nPosX = static_cast<int>( m_flButtonsOffsetX );
+
+	for ( int i = 0; i < m_pActiveButtons.Count(); ++i )
+	{
+		GamepadUIButton *pButton = m_pActiveButtons[i];
+		if ( !pButton || !pButton->IsVisible() )
+			continue;
+
+		nOffsetY += pButton->GetTall();
+		pButton->SetPos( nPosX, nPanelTall - nOffsetY );
+		nOffsetY = static_cast<int>( static_cast<float>( nOffsetY ) + m_flButtonSpacing );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Logo state & rendering
+//-----------------------------------------------------------------------------
+void GamepadUIMainMenu::UpdateLogo()
+{
+	m_strLogoTitle = m_strDefaultLogoTitle;
+	m_strLogoSubtitle = m_strDefaultLogoSubtitle;
+
+	char szExpansion[16] = "";
+	if ( !g_pFullFileSystem || !g_pFullFileSystem->GetCurrentGameExpansionId( szExpansion, sizeof( szExpansion ) ) )
+		return;
+
+	m_bLogoTitleValid = true;
+	m_bLogoSubtitleValid = true;
+
+	const char *pszCategory = m_strCurrentCategory.String();
+	if ( !pszCategory || !pszCategory[0] || V_stricmp( pszCategory, "main" ) == 0 )
+		return;
+
+	if ( V_stricmp( pszCategory, "episodic" ) == 0 )
+	{
+		m_strLogoTitle.SetString( "HALF-LIFE'" );
+		m_strLogoSubtitle.SetString( "== episode one ==" );
+	}
+	else if ( V_stricmp( pszCategory, "ep2" ) == 0 )
+	{
+		m_strLogoTitle.SetString( "HALF-LIFE'" );
+		m_strLogoSubtitle.SetString( "== episode two ==" );
+	}
+	else
+	{
+		m_strLogoTitle.SetString( "HALF-LIFE'" );
+		m_strLogoSubtitle.Clear();
+	}
 }
 
 void GamepadUIMainMenu::PaintLogo()
 {
-    vgui::surface()->DrawSetTextColor( m_colLogoColor );
-    vgui::surface()->DrawSetTextFont( m_hLogoFont );
+	if ( !vgui::surface() )
+		return;
 
-    int nMaxLogosW = 0, nTotalLogosH = 0;
-    int nLogoW[ 2 ], nLogoH[ 2 ];
-    for ( int i = 0; i < 2; i++ )
-    {
-        nLogoW[ i ] = 0;
-        nLogoH[ i ] = 0;
-        if ( !m_LogoText[ i ].IsEmpty() )
-            vgui::surface()->GetTextSize( ( i == 1 && m_hLogoFont2 != vgui::INVALID_FONT ) ? m_hLogoFont2 : m_hLogoFont, m_LogoText[ i ].String(), nLogoW[ i ], nLogoH[ i ] );
-        nMaxLogosW = Max( nLogoW[ i ], nMaxLogosW );
-        nTotalLogosH += nLogoH[ i ];
-    }
+	vgui::surface()->DrawSetTextColor( m_colLogoColor );
+	vgui::surface()->DrawSetTextFont( m_hLogoFont );
 
-    int nLogoY = GetTall() - ( GetCurrentLogoOffset() + nTotalLogosH );
+	int nTitleW = 0, nTitleH = 0;
+	int nSubW = 0, nSubH = 0;
 
-    if ( m_LogoImage.IsValid() )
-    {
-        int nY1 = nLogoY;
-        int nY2 = nY1 + nLogoH[ 0 ];
-        int nX1 = m_flLogoOffsetX;
-        int nX2 = nX1 + ( nLogoH[ 0 ] * 3 );
-        vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
-        vgui::surface()->DrawSetTexture( m_LogoImage );
-        vgui::surface()->DrawTexturedRect( nX1, nY1, nX2, nY2 );
-        vgui::surface()->DrawSetTexture( 0 );
-    }
-    else
-    {
-        // title on top, title2 directly under it (the block ends where it always did)
-        for ( int i = 0; i < 2; i++ )
-        {
-            vgui::surface()->DrawSetTextFont( ( i == 1 && m_hLogoFont2 != vgui::INVALID_FONT ) ? m_hLogoFont2 : m_hLogoFont );
-            // title2 is centered under the title text
-            int nLogoX = m_flLogoOffsetX;
-            if ( i == 1 && nLogoW[ 0 ] > 0 )
-                nLogoX += ( nLogoW[ 0 ] - nLogoW[ 1 ] ) / 2;
-            vgui::surface()->DrawSetTextPos( nLogoX, nLogoY );
-            vgui::surface()->DrawPrintText( m_LogoText[ i ].String(), m_LogoText[ i ].Length() );
+	if ( !m_strLogoTitle.IsEmpty() )
+	{
+		vgui::surface()->GetTextSize( m_hLogoFont, m_strLogoTitle.String(), nTitleW, nTitleH );
+	}
+	else if ( m_bLogoTitleValid )
+	{
+		vgui::surface()->GetTextSize( m_hLogoFont, L"A", nTitleW, nTitleH );
+	}
 
-            nLogoY += nLogoH[ i ];
-        }
-    }
+	int nTotalH = nTitleH;
+
+	if ( !m_strLogoSubtitle.IsEmpty() )
+	{
+		vgui::surface()->GetTextSize( m_hLogoFont, m_strLogoSubtitle.String(), nSubW, nSubH );
+		nTotalH += nSubH;
+	}
+	else if ( m_bLogoSubtitleValid )
+	{
+		vgui::surface()->GetTextSize( m_hLogoFont, L"A", nSubW, nSubH );
+		nTotalH += nSubH;
+	}
+
+	int nLogoY = static_cast<int>( static_cast<float>( GetTall() ) - GetLogoOffsetY() - static_cast<float>( nTotalH ) );
+	int nLogoX = static_cast<int>( m_flLogoOffsetX );
+
+	int nTexId = m_LogoImage.GetTextureId();
+	if ( nTexId > 0 )
+	{
+		vgui::surface()->DrawSetColor( Color( 255, 255, 255, 255 ) );
+		vgui::surface()->DrawSetTexture( nTexId );
+		vgui::surface()->DrawTexturedRect( nLogoX, nLogoY, nLogoX + ( nTitleH * 3 ), nLogoY + nTitleH );
+		vgui::surface()->DrawSetTexture( 0 );
+		return;
+	}
+
+	// Draw subtitle line and title line
+	vgui::surface()->DrawSetTextPos( nLogoX, nLogoY );
+	if ( !m_strLogoSubtitle.IsEmpty() )
+	{
+		vgui::surface()->DrawPrintText( m_strLogoSubtitle.String(), m_strLogoSubtitle.Length() );
+	}
+
+	vgui::surface()->DrawSetTextPos( nLogoX, nLogoY - nSubH );
+	if ( !m_strLogoTitle.IsEmpty() )
+	{
+		vgui::surface()->DrawPrintText( m_strLogoTitle.String(), m_strLogoTitle.Length() );
+	}
 }
 
-void GamepadUIMainMenu::OnThink()
+//-----------------------------------------------------------------------------
+// Purpose: Category & expansion switching (retail commands)
+//-----------------------------------------------------------------------------
+void GamepadUIMainMenu::SwitchCategory( const char *pszCategory )
 {
-    BaseClass::OnThink();
+	if ( pszCategory && V_stricmp( m_strCurrentCategory.String(), pszCategory ) != 0 )
+	{
+		m_strCurrentCategory = pszCategory;
+		UpdateMenus();
 
-    // The icon is hidden while a physical keyboard is attached. Update it from
-    // the menu, because a hidden child does not get Think() called.
-    if ( m_pConsoleIcon )
-        m_pConsoleIcon->SetVisible( !g_pInputSystem || !g_pInputSystem->IsPhysicalKeyboardConnected() );
+		int nFocusIdx = -1;
+		for ( int i = m_pActiveButtons.Count() - 1; i >= 0; --i )
+		{
+			GamepadUIButton *pBtn = m_pActiveButtons[i];
+			pBtn->NavigateFrom();
+			if ( !pBtn->IsVisible() )
+				continue;
 
-    LayoutMainMenu();
+			if ( nFocusIdx == -1 )
+			{
+				const char *pszBtnCat = pBtn->GetCategory();
+				if ( !pszBtnCat || V_stricmp( pszBtnCat, pszCategory ) == 0 )
+				{
+					nFocusIdx = i;
+				}
+			}
+		}
+
+		if ( nFocusIdx != -1 )
+		{
+			m_pActiveButtons[nFocusIdx]->NavigateTo();
+		}
+	}
+
+	UpdateLogo();
 }
 
-void GamepadUIMainMenu::Paint()
+void GamepadUIMainMenu::SwitchExpansion( const char *pszExpansion )
 {
-    BaseClass::Paint();
+	if ( !pszExpansion )
+		return;
 
-    PaintLogo();
+	const char *pszMod = ( V_stricmp( pszExpansion, "main" ) == 0 ) ? "hl2" : pszExpansion;
+	CFmtStr fmtCmd( "launchmod %s\nstartupmenu force", pszMod );
+
+	if ( IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient() )
+	{
+		pEngine->ClientCmd_Unrestricted( fmtCmd.String() );
+	}
+
+	SwitchCategory( pszExpansion );
 }
 
-void GamepadUIMainMenu::OnCommand( char const* pCommand )
+//-----------------------------------------------------------------------------
+// Purpose: Panel event overrides
+//-----------------------------------------------------------------------------
+void GamepadUIMainMenu::OnCommand( const char *pszCommand )
 {
-    if ( StringHasPrefixCaseSensitive( pCommand, "cmd " ) )
-    {
-        const char* pszClientCmd = &pCommand[ 4 ];
-        if ( *pszClientCmd )
-            GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( pszClientCmd );
-    }
-    else if ( m_bMerged && StringHasPrefixCaseSensitive( pCommand, "merged " ) )
-    {
-        // Switch the mounted content (no restart, no map load) and show that game's own menu
-        char szCmd[96];
-        V_snprintf( szCmd, sizeof( szCmd ), "merged_switch %s", &pCommand[ 7 ] );
-        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( szCmd );
-        LoadLogoText( &pCommand[ 7 ] );
-        m_bMergedChooser = false;
-        OnMenuStateChanged();
-    }
-    else if ( m_bMerged && !V_strcmp( pCommand, "mergedback" ) )
-    {
-        LoadLogoText( "hl2" );
-        m_bMergedChooser = true;
-        OnMenuStateChanged();
-    }
-    else
-    {
-        BaseClass::OnCommand( pCommand );
-    }
-}
+	if ( pszCommand && StringHasPrefix( pszCommand, "cmd " ) )
+	{
+		if ( pszCommand[4] != '\0' )
+		{
+			if ( IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient() )
+			{
+				pEngine->ClientCmd_Unrestricted( pszCommand + 4 );
+			}
+		}
+		return;
+	}
 
-void GamepadUIMainMenu::OnSetFocus()
-{
-    BaseClass::OnSetFocus();
-    OnMenuStateChanged();
-}
-
-void GamepadUIMainMenu::OnMenuStateChanged()
-{
-    UpdateGradients();
-    UpdateButtonVisibility();
-}
-
-void GamepadUIMainMenu::UpdateButtonVisibility()
-{
-    for ( CUtlVector<GamepadUIButton*>& buttons : m_Buttons )
-    {
-        for ( GamepadUIButton* pButton : buttons )
-        {
-            pButton->NavigateFrom();
-            pButton->SetVisible( false );
-        }
-    }
-
-    CUtlVector<GamepadUIButton*>& currentButtons = GetCurrentButtons();
-    currentButtons.Sort( []( GamepadUIButton* const* a, GamepadUIButton* const* b ) -> int
-    {
-        return ( ( *a )->GetPriority() > ( *b )->GetPriority() );
-    });
-
-    for ( int i = 1; i < currentButtons.Count(); i++ )
-    {
-        currentButtons[i]->SetNavDown( currentButtons[i - 1] );
-        currentButtons[i - 1]->SetNavUp( currentButtons[i] );
-    }
-
-    for ( GamepadUIButton* pButton : currentButtons )
-        pButton->SetVisible( true );
-
-    if ( !currentButtons.IsEmpty() )
-        currentButtons[ currentButtons.Count() - 1 ]->NavigateTo();
+	BaseClass::OnCommand( pszCommand );
 }
 
 void GamepadUIMainMenu::OnKeyCodeReleased( vgui::KeyCode code )
 {
-    ButtonCode_t buttonCode = GetBaseButtonCode( code );
-    switch (buttonCode)
-    {
-#ifdef HL2_RETAIL // Steam input and Steam Controller are not supported in SDK2013 (Madi)
-    case STEAMCONTROLLER_B:
-#endif
+	ButtonCode_t norm = GamepadUI_NormalizeJoystickCode( code );
+	if ( norm == KEY_XBUTTON_B || norm == STEAMCONTROLLER_B )
+	{
+		if ( GamepadUI::GetInstance().IsInLevel() )
+		{
+			if ( IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient() )
+			{
+				pEngine->ClientCmd_Unrestricted( "gamemenucommand resumegame" );
+			}
+		}
+		return;
+	}
 
-    case KEY_XBUTTON_B:
-        if ( GamepadUI::GetInstance().IsInLevel() )
-        {
-            GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "gamemenucommand resumegame" );
-            // I tried it and didn't like it.
-            // Oh well.
-            //vgui::surface()->PlaySound( "UI/buttonclickrelease.wav" );
-        }
-        break;
-    default:
-        BaseClass::OnKeyCodeReleased( code );
-        break;
-    }
+	BaseClass::OnKeyCodeReleased( code );
 }
 
-GamepadUIMenuState GamepadUIMainMenu::GetCurrentMenuState() const
+void GamepadUIMainMenu::OnSetFocus()
 {
-    if ( GamepadUI::GetInstance().IsInLevel() )
-        return GamepadUIMenuStates::InGame;
-    if ( m_bMerged && m_bMergedChooser )
-        return GamepadUIMenuStates::Chooser;
-    return GamepadUIMenuStates::MainMenu;
+	BaseClass::OnSetFocus();
+	UpdateGradients();
+	UpdateMenus();
 }
 
-CUtlVector<GamepadUIButton*>& GamepadUIMainMenu::GetCurrentButtons()
+void GamepadUIMainMenu::OnMenuStateChanged()
 {
-    return m_Buttons[ GetCurrentMenuState() ];
+	UpdateGradients();
+	UpdateMenus();
 }
 
-float GamepadUIMainMenu::GetCurrentButtonOffset()
+void GamepadUIMainMenu::OnThink()
 {
-    return GetCurrentMenuState() == GamepadUIMenuStates::InGame ? m_flButtonsOffsetYInGame : m_flButtonsOffsetYMenu;
+	BaseClass::OnThink();
+	LayoutButtons();
 }
 
-float GamepadUIMainMenu::GetCurrentLogoOffset()
+void GamepadUIMainMenu::Paint()
 {
-    const GamepadUIMenuState state = GetCurrentMenuState();
-    if ( state == GamepadUIMenuStates::Chooser )
-    {
-        // The game list is the longest page: lift the logo above it. It drops back to its
-        // normal place on a game's own menu.
-        return m_flLogoOffsetYMenu + vgui::scheme()->GetProportionalScaledValue( 40 );
-    }
-    return state == GamepadUIMenuStates::InGame ? m_flLogoOffsetYInGame : m_flLogoOffsetYMenu;
+	BaseClass::Paint();
+	PaintLogo();
+}
+
+void GamepadUIMainMenu::UpdateGradients()
+{
+	GamepadUI &ui = GamepadUI::GetInstance();
+	float flTime = ui.GetTime();
+	GamepadUIGradientHelper &grad = ui.GetGradientHelper();
+
+	grad.ResetTargets( flTime );
+	grad.SetTargetGradient( GamepadUIGradientSides::Left, { 1.0f, 0.666f }, flTime );
+}
+
+//-----------------------------------------------------------------------------
+// Retail ConCommands for category & expansion switching
+//-----------------------------------------------------------------------------
+CON_COMMAND( gamepadui_switchcategory, "" )
+{
+	if ( args.ArgC() <= 1 )
+		return;
+
+	if ( GamepadUIMainMenu *pMainMenu = GamepadUI::GetInstance().GetMainMenu() )
+	{
+		pMainMenu->SwitchCategory( args.Arg( 1 ) );
+	}
+}
+
+CON_COMMAND( gamepadui_switchexpansion, "" )
+{
+	if ( args.ArgC() <= 1 )
+		return;
+
+	if ( GamepadUIMainMenu *pMainMenu = GamepadUI::GetInstance().GetMainMenu() )
+	{
+		pMainMenu->SwitchExpansion( args.Arg( 1 ) );
+	}
 }

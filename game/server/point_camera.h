@@ -46,11 +46,17 @@ private:
 	CNetworkVar( float, m_Resolution );
 	CNetworkVar( bool, m_bFogEnable );
 	CNetworkColor32( m_FogColor );
+#ifdef HL2_ANNIVERSARY_NOV2024
+	CNetworkColor32( m_FogColor_HDR );
+#endif
 	CNetworkVar( float, m_flFogStart );
 	CNetworkVar( float, m_flFogEnd );
 	CNetworkVar( float, m_flFogMaxDensity );
 	CNetworkVar( bool, m_bFogRadial );
 	CNetworkVar( bool, m_bActive );
+#ifdef HL2_ANNIVERSARY_NOV2024
+	CNetworkVar( bool, m_bUseHDCamera );
+#endif
 	CNetworkVar( bool, m_bUseScreenAspectRatio );
 
 	// Allows the mapmaker to control whether a camera is active or not

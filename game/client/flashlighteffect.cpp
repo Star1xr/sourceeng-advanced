@@ -49,7 +49,11 @@ static ConVar r_flashlightambient( "r_flashlightambient", "0.0", FCVAR_CHEAT );
 static ConVar r_flashlightshadowatten( "r_flashlightshadowatten", "0.35", FCVAR_CHEAT );
 static ConVar r_flashlightladderdist( "r_flashlightladderdist", "40.0", FCVAR_CHEAT );
 static ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "16", FCVAR_CHEAT );
+#ifdef OSX
+static ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "20", FCVAR_CHEAT  );
+#else
 static ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "0.0005", FCVAR_CHEAT  );
+#endif
 
 
 void r_newflashlightCallback_f( IConVar *pConVar, const char *pOldString, float flOldValue )
@@ -265,53 +269,56 @@ void CFlashlightEffect::UpdateLightNew(const Vector &vecPos, const Vector &vecFo
 
 	bool bFlicker = false;
 
-#ifdef HL2_EPISODIC
-	C_BaseHLPlayer *pPlayer = (C_BaseHLPlayer *)C_BasePlayer::GetLocalPlayer();
-	if ( pPlayer )
+	if ( HL2_EPISODIC_ACTIVE() )
 	{
-		float flBatteryPower = ( pPlayer->m_HL2Local.m_flFlashBattery >= 0.0f ) ? ( pPlayer->m_HL2Local.m_flFlashBattery ) : pPlayer->m_HL2Local.m_flSuitPower;
-		if ( flBatteryPower <= 10.0f )
+#ifdef HL2_EPISODIC
+		C_BaseHLPlayer *pPlayer = (C_BaseHLPlayer *)C_BasePlayer::GetLocalPlayer();
+		if ( pPlayer )
 		{
-			float flScale;
-			if ( flBatteryPower >= 0.0f )
-			{	
-				flScale = ( flBatteryPower <= 4.5f ) ? SimpleSplineRemapVal( flBatteryPower, 4.5f, 0.0f, 1.0f, 0.0f ) : 1.0f;
-			}
-			else
+			float flBatteryPower = ( pPlayer->m_HL2Local.m_flFlashBattery >= 0.0f ) ? ( pPlayer->m_HL2Local.m_flFlashBattery ) : pPlayer->m_HL2Local.m_flSuitPower;
+			if ( flBatteryPower <= 10.0f )
 			{
-				flScale = SimpleSplineRemapVal( flBatteryPower, 10.0f, 4.8f, 1.0f, 0.0f );
-			}
-			
-			flScale = clamp( flScale, 0.0f, 1.0f );
-
-			if ( flScale < 0.35f )
-			{
-				float flFlicker = cosf( gpGlobals->curtime * 6.0f ) * sinf( gpGlobals->curtime * 15.0f );
-				
-				if ( flFlicker > 0.25f && flFlicker < 0.75f )
-				{
-					// On
-					state.m_fLinearAtten = r_flashlightlinear.GetFloat() * flScale;
+				float flScale;
+				if ( flBatteryPower >= 0.0f )
+				{	
+					flScale = ( flBatteryPower <= 4.5f ) ? SimpleSplineRemapVal( flBatteryPower, 4.5f, 0.0f, 1.0f, 0.0f ) : 1.0f;
 				}
 				else
 				{
-					// Off
-					state.m_fLinearAtten = 0.0f;
+					flScale = SimpleSplineRemapVal( flBatteryPower, 10.0f, 4.8f, 1.0f, 0.0f );
 				}
-			}
-			else
-			{
-				float flNoise = cosf( gpGlobals->curtime * 7.0f ) * sinf( gpGlobals->curtime * 25.0f );
-				state.m_fLinearAtten = r_flashlightlinear.GetFloat() * flScale + 1.5f * flNoise;
-			}
-
-			state.m_fHorizontalFOVDegrees = r_flashlightfov.GetFloat() - ( 16.0f * (1.0f-flScale) );
-			state.m_fVerticalFOVDegrees = r_flashlightfov.GetFloat() - ( 16.0f * (1.0f-flScale) );
 			
-			bFlicker = true;
+				flScale = clamp( flScale, 0.0f, 1.0f );
+
+				if ( flScale < 0.35f )
+				{
+					float flFlicker = cosf( gpGlobals->curtime * 6.0f ) * sinf( gpGlobals->curtime * 15.0f );
+				
+					if ( flFlicker > 0.25f && flFlicker < 0.75f )
+					{
+						// On
+						state.m_fLinearAtten = r_flashlightlinear.GetFloat() * flScale;
+					}
+					else
+					{
+						// Off
+						state.m_fLinearAtten = 0.0f;
+					}
+				}
+				else
+				{
+					float flNoise = cosf( gpGlobals->curtime * 7.0f ) * sinf( gpGlobals->curtime * 25.0f );
+					state.m_fLinearAtten = r_flashlightlinear.GetFloat() * flScale + 1.5f * flNoise;
+				}
+
+				state.m_fHorizontalFOVDegrees = r_flashlightfov.GetFloat() - ( 16.0f * (1.0f-flScale) );
+				state.m_fVerticalFOVDegrees = r_flashlightfov.GetFloat() - ( 16.0f * (1.0f-flScale) );
+			
+				bFlicker = true;
+			}
 		}
+#endif
 	}
-#endif // HL2_EPISODIC
 
 	if ( bFlicker == false )
 	{

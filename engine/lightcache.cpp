@@ -37,6 +37,7 @@
 #include "gl_matsysiface.h"
 #include "materialsystem/materialsystem_config.h"
 #include "tier2/tier2.h"
+#include "modelloader.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -2990,20 +2991,37 @@ void MarkDLightsOnStaticProps( void )
 
 float g_flMinLightingValue = 1.0f;
 
+// Anniversary LUMP_MAP_FLAGS bits choosing the light level treated as black
+#define LVLFLAGS_MINLIGHT_LEGACY	0x00000100	// HL2's 20/256
+#define LVLFLAGS_MINLIGHT_LOW		0x00000200	// 5/256
+
 void InitDLightGlobals( int nMapVersion )
 {
-	if( nMapVersion >= 20 )
+	if ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE )
 	{
-		// The light level at which we are close enough to black to treat as black for 
-		// culling purposes.
 		g_flMinLightingValue = 1.0f / 256.0f;
 	}
-	else
+	else if ( nMapVersion < 20 )
 	{
-		// This is the broken value from HL2.  It is supposed to be
-		// the light level at which we are close enough to black to treat as black for 
-		// culling purposes.  We leave it at the broken value here for old bsp files
-		// Since HL2 maps were compiled with this bsp version.
+		// HL2's broken value, kept for old bsp files
 		g_flMinLightingValue = 20.0f / 256.0f;
+	}
+	else if ( CMapLoadHelper::LumpSize( LUMP_MAP_FLAGS ) > 0 )
+	{
+		CMapLoadHelper lh( LUMP_MAP_FLAGS );
+		dflagslump_t flags_lump = *( (dflagslump_t *)( lh.LumpBase() ) );
+
+		if ( flags_lump.m_LevelFlags & LVLFLAGS_MINLIGHT_LEGACY )
+		{
+			g_flMinLightingValue = 20.0f / 256.0f;
+		}
+		else if ( flags_lump.m_LevelFlags & LVLFLAGS_MINLIGHT_LOW )
+		{
+			g_flMinLightingValue = 5.0f / 256.0f;
+		}
+		else
+		{
+			g_flMinLightingValue = 1.0f / 256.0f;
+		}
 	}
 }

@@ -1171,6 +1171,19 @@ FORCEINLINE void StoreLittleDWord( uint32 *base, unsigned int dwordIndex, uint32
 	{
 		base[dwordIndex] = LittleDWord(dword);
 	}
+
+#ifndef PLATFORM_64BITS
+// The SDK 2013 signatures; on 32-bit targets unsigned long is a distinct 32-bit type.
+FORCEINLINE unsigned long LoadLittleDWord( const unsigned long *base, unsigned int dwordIndex )
+	{
+		return LittleDWord( base[dwordIndex] );
+	}
+
+FORCEINLINE void StoreLittleDWord( unsigned long *base, unsigned int dwordIndex, unsigned long dword )
+	{
+		base[dwordIndex] = LittleDWord(dword);
+	}
+#endif
 #endif
 
 
@@ -1308,10 +1321,7 @@ struct CPUInformation
 
 	tchar* m_szProcessorID;				// Processor vendor Identification.
 
-	uint32 m_nModel;
-	uint32 m_nFeatures[3];
-
-	CPUInformation() = default;
+	CPUInformation(): m_Size(0){}
 };
 
 // Have to return a pointer, not a reference, because references are not compatible with the
@@ -1409,7 +1419,7 @@ PLATFORM_INTERFACE void* Plat_SimpleLog( const tchar* file, int line );
 // Returns true if debugger attached, false otherwise
 //-----------------------------------------------------------------------------
 #if defined(_WIN32) || defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
-PLATFORM_INTERFACE bool Plat_IsInDebugSession();
+PLATFORM_INTERFACE bool Plat_IsInDebugSession( bool bForceRecheck = false );
 PLATFORM_INTERFACE void Plat_DebugString( const char * );
 #else
 #warning "Plat_IsInDebugSession isn't working properly"
@@ -1746,13 +1756,8 @@ private:
 // sure that hung dedicated servers abort (and restart) instead of staying hung. Calling
 // Plat_EndWatchdogTimer more than once or when there is no active watchdog is fine. Only does anything
 // under linux right now. It should be possible to implement this functionality in windows via a
-// thread, if desired.
-PLATFORM_INTERFACE void Plat_BeginWatchdogTimer( int nSecs );
-PLATFORM_INTERFACE void Plat_EndWatchdogTimer( void );
-PLATFORM_INTERFACE int Plat_GetWatchdogTime( void );
-
+// thread, if desired. Retail exports none of these (SDK 2013 doesn't declare them).
 typedef void (*Plat_WatchDogHandlerFunction_t)(void);
-PLATFORM_INTERFACE void Plat_SetWatchdogHandlerFunction( Plat_WatchDogHandlerFunction_t function );
 
 
 //-----------------------------------------------------------------------------

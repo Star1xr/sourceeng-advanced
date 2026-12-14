@@ -56,7 +56,6 @@ public:
 	void SetMaterial( const char *pFileName );
 	void SetMaterial( IMaterial *pMaterial );
 
-	void SetTexture( ITexture *pTexture ) { SafeAssign( &m_pOverrideTexture, pTexture ); }
 
 	// This is used when we want different rendering state sharing the same procedural texture (fonts)
 	void ReferenceOtherProcedural( CMatSystemTexture *pTexture, IMaterial *pMaterial );
@@ -70,7 +69,7 @@ public:
 
  	bool IsReference() const { return m_Flags & TEXTURE_IS_REFERENCE; }
 
-	void SetTextureRGBA( const char* rgba, int wide, int tall, ImageFormat format, bool bFixupTextCoordsForDimensions );
+	void SetTextureRGBA( const char* rgba, int wide, int tall, ImageFormat format, bool bFixupTextCoordsForDimensions, bool bNoPointSample, bool bAdditive );
 	void SetSubTextureRGBA( int drawX, int drawY, unsigned const char *rgba, int subTextureWide, int subTextureTall );
 	void SetSubTextureRGBAEx( int drawX, int drawY, unsigned const char *rgba, int subTextureWide, int subTextureTall, ImageFormat imageFormat );
 	void UpdateSubTextureRGBA( int drawX, int drawY, unsigned const char *rgba, int subTextureWide, int subTextureTall, ImageFormat imageFormat );
@@ -94,7 +93,6 @@ private:
 	CRC32_t				m_crcFile;
 	IMaterial			*m_pMaterial;
 	ITexture			*m_pTexture;
-	ITexture			*m_pOverrideTexture;
 
 	int					m_iWide;
 	int					m_iTall;
@@ -116,7 +114,6 @@ public:
 
 	// Create, destroy textures
 	int	CreateTexture( bool procedural = false );
-	int CreateTextureByTexture( ITexture *pTexture, bool procedural = true ) OVERRIDE;
 	void DestroyTexture( int id );
 	void DestroyAllTextures();
 
@@ -135,6 +132,7 @@ public:
 
 	void SetTextureRGBA( int id, const char* rgba, int wide, int tall );
 	void SetTextureRGBAEx( int id, const char* rgba, int wide, int tall, ImageFormat format, bool bFixupTextCoordsForDimensions );
+	void SetTextureRGBAEx2( int id, const char* rgba, int wide, int tall, ImageFormat format, bool bFixupTextCoordsForDimensions, bool bNoPointSample, bool bAdditive );
 	void SetSubTextureRGBA( int id, int drawX, int drawY, unsigned const char *rgba, int subTextureWide, int subTextureTall );
 	void SetSubTextureRGBAEx( int id, int drawX, int drawY, unsigned const char *rgba, int subTextureWide, int subTextureTall, ImageFormat imageFormat );
 	void UpdateSubTextureRGBA( int id, int drawX, int drawY, unsigned const char *rgba, int subTextureWide, int subTextureTall, ImageFormat imageFormat );
@@ -316,7 +314,6 @@ CMatSystemTexture::CMatSystemTexture( void )
 {
 	m_pMaterial = NULL;
 	m_pTexture = NULL;
-	m_pOverrideTexture = NULL;
 	m_crcFile = (CRC32_t)0;
 	m_iWide = m_iTall = 0;
 	m_s0 = m_t0 = 0;
@@ -331,12 +328,6 @@ CMatSystemTexture::CMatSystemTexture( void )
 //-----------------------------------------------------------------------------
 CMatSystemTexture::~CMatSystemTexture( void )
 {
-	if ( m_pOverrideTexture )
-	{
-		m_pOverrideTexture->Release();
-		m_pOverrideTexture->DeleteIfUnreferenced();
-		m_pOverrideTexture = NULL;
-	}
 
 	CleanUpMaterial();
 }
@@ -402,7 +393,7 @@ void CMatSystemTexture::ReleaseRegen( void )
 	}
 }
 
-void CMatSystemTexture::SetTextureRGBA( const char *rgba, int wide, int tall, ImageFormat format, bool bFixupTextCoords )
+void CMatSystemTexture::SetTextureRGBA( const char *rgba, int wide, int tall, ImageFormat format, bool bFixupTextCoords, bool bNoPointSample, bool bAdditive )
 {
 	Assert( IsProcedural() );
 	if ( !IsProcedural() )
@@ -447,7 +438,11 @@ void CMatSystemTexture::SetTextureRGBA( const char *rgba, int wide, int tall, Im
 			format,
 			TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT |
 			TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD |
+#if !( defined( OSX ) && defined( PLATFORM_64BITS ) )
+			TEXTUREFLAGS_PROCEDURAL | TEXTUREFLAGS_SINGLECOPY | ( bNoPointSample ? 0 : TEXTUREFLAGS_POINTSAMPLE ) );
+#else
 			TEXTUREFLAGS_PROCEDURAL | TEXTUREFLAGS_SINGLECOPY );
+#endif
 
 		KeyValues *pVMTKeyValues = new KeyValues( "UnlitGeneric" );
 		pVMTKeyValues->SetInt( "$vertexcolor", 1 );
@@ -455,6 +450,7 @@ void CMatSystemTexture::SetTextureRGBA( const char *rgba, int wide, int tall, Im
 		pVMTKeyValues->SetInt( "$ignorez", 1 );
 		pVMTKeyValues->SetInt( "$no_fullbright", 1 );
 		pVMTKeyValues->SetInt( "$translucent", 1 );
+		pVMTKeyValues->SetInt( "$additive", bAdditive ? 1 : 0 );
 		pVMTKeyValues->SetString( "$basetexture", pTextureName );
 
 		IMaterial *pMaterial = g_pMaterialSystem->CreateMaterial( pTextureName, pVMTKeyValues );
@@ -492,8 +488,6 @@ ITexture *CMatSystemTexture::GetTextureValue( void )
 	if ( !m_pMaterial )
 		return NULL;
 
-	if ( m_pOverrideTexture )
-		return m_pOverrideTexture;
 
 	return m_pTexture;
 }
@@ -608,6 +602,12 @@ CRC32_t CMatSystemTexture::GetCRC() const
 
 void CMatSystemTexture::SetMaterial( IMaterial *pMaterial )
 {
+	// Increment its reference count
+	if ( pMaterial )
+	{
+		pMaterial->IncrementReferenceCount();
+	}
+
 	// Decrement references to old texture
 	CleanUpMaterial();
 
@@ -621,8 +621,6 @@ void CMatSystemTexture::SetMaterial( IMaterial *pMaterial )
 		return;
 	}
 
-	// Increment its reference count
-	m_pMaterial->IncrementReferenceCount();
 
 	// Compute texture size
 	m_iWide = m_pMaterial->GetMappingWidth();
@@ -632,7 +630,7 @@ void CMatSystemTexture::SetMaterial( IMaterial *pMaterial )
 	float flPixelCenterX = 0.0f;
 	float flPixelCenterY = 0.0f;
 
-	if ( m_iWide > 0.0f && m_iTall > 0.0f)
+	if ( !IsOSX() && m_iWide > 0.0f && m_iTall > 0.0f)
 	{
 		flPixelCenterX = 0.5f / m_iWide;
 		flPixelCenterY = 0.5f / m_iTall;
@@ -649,7 +647,7 @@ void CMatSystemTexture::SetMaterial( IMaterial *pMaterial )
 	{
 		bool bFound;
 		IMaterialVar *tv = m_pMaterial->FindVar( "$baseTexture", &bFound );
-		if ( bFound && tv->IsTexture() )
+		if ( bFound )
 		{
 			m_pTexture = tv->GetTextureValue();
 			if ( m_pTexture )
@@ -759,16 +757,6 @@ int	CTextureDictionary::CreateTexture( bool procedural /*=false*/ )
 	return idx;
 }
 
-int CTextureDictionary::CreateTextureByTexture( ITexture *pTexture, bool procedural /*= true*/ )
-{
-	int idx = m_Textures.AddToTail();
-	CMatSystemTexture &texture = m_Textures[idx];
-	texture.SetProcedural( procedural );
-	texture.SetId( idx );
-	texture.SetTexture( pTexture );
-
-	return idx;
-}
 
 void CTextureDictionary::DestroyTexture( int id )
 {
@@ -801,13 +789,18 @@ void CTextureDictionary::SetTextureRGBA( int id, const char* rgba, int wide, int
 
 void CTextureDictionary::SetTextureRGBAEx( int id, const char* rgba, int wide, int tall, ImageFormat format, bool bFixupTextCoordsForDimensions )
 {
+	SetTextureRGBAEx2( id, rgba, wide, tall, format, bFixupTextCoordsForDimensions, false, false );
+}
+
+void CTextureDictionary::SetTextureRGBAEx2( int id, const char* rgba, int wide, int tall, ImageFormat format, bool bFixupTextCoordsForDimensions, bool bNoPointSample, bool bAdditive )
+{
 	if (!IsValidId(id))
 	{
 		Msg( "SetTextureRGBA: Invalid texture id %i\n", id );
 		return;
 	}
 	CMatSystemTexture &texture = m_Textures[id];
-	texture.SetTextureRGBA( rgba, wide, tall, format, bFixupTextCoordsForDimensions );
+	texture.SetTextureRGBA( rgba, wide, tall, format, bFixupTextCoordsForDimensions, bNoPointSample, bAdditive );
 }
 
 void CTextureDictionary::SetSubTextureRGBA( int id, int drawX, int drawY, unsigned const char *rgba, int subTextureWide, int subTextureTall )

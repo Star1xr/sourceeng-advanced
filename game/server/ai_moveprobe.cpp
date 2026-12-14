@@ -95,7 +95,7 @@ bool CAI_MoveProbe::ShouldBrushBeIgnored( CBaseEntity *pEntity )
 
 		// this is true if my class or entity name matches the exclusion name on the func brush
 #if HL2_EPISODIC
-		bool nameMatches = ( pFuncBrush->m_iszExcludedClass == GetOuter()->m_iClassname ) || GetOuter()->NameMatches(pFuncBrush->m_iszExcludedClass);
+		bool nameMatches = IsHL2Episodic() ? ( ( pFuncBrush->m_iszExcludedClass == GetOuter()->m_iClassname ) || GetOuter()->NameMatches(pFuncBrush->m_iszExcludedClass) ) : ( pFuncBrush->m_iszExcludedClass == GetOuter()->m_iClassname );
 #else	// do not match against entity name in base HL2 (just in case there is some case somewhere that might be broken by this)
 		bool nameMatches = ( pFuncBrush->m_iszExcludedClass == GetOuter()->m_iClassname );
 #endif
@@ -534,7 +534,7 @@ bool CAI_MoveProbe::TestGroundMove( const Vector &vecActualStart, const Vector &
 
 	CUtlVector<CBaseEntity *> ignoredEntities;
 
-	for (;;)
+	for ( int nSteps = 0; nSteps < COORD_EXTENT; nSteps++ )
 	{
 		float flStepSize = MIN( LOCAL_STEP_SIZE, pMoveTrace->flTotalDist - distClear );
 		if ( flStepSize < 0.001 )
@@ -704,6 +704,13 @@ void CAI_MoveProbe::GroundMoveLimit( const Vector &vecStart, const Vector &vecEn
 		IterativeFloorPoint( vecEnd, collisionMask, &vecDesiredEnd ); 
 	else
 		vecDesiredEnd = vecEnd;
+
+	Vector vecMin( MIN_COORD_FLOAT, MIN_COORD_FLOAT, MIN_COORD_FLOAT );
+	Vector vecMax( MAX_COORD_FLOAT, MAX_COORD_FLOAT, MAX_COORD_FLOAT );
+	VectorMax( vecActualStart, vecMin, vecActualStart );
+	VectorMax( vecDesiredEnd, vecMin, vecDesiredEnd );
+	VectorMin( vecActualStart, vecMax, vecActualStart );
+	VectorMin( vecDesiredEnd, vecMax, vecDesiredEnd );
 
 	// When checking the route, look for ground geometric validity
 	// Let's try to avoid invalid routes

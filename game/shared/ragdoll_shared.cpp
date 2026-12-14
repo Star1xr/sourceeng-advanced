@@ -40,7 +40,7 @@ void CRagdollLowViolenceManager::SetLowViolence( const char *pMapName )
 
 #if !defined( CLIENT_DLL )
 	// the server doesn't worry about low violence during multiplayer games
-	if ( g_pGameRules && g_pGameRules->IsMultiplayer() )
+	if ( g_pGameRules->IsMultiplayer() )
 	{
 		m_bLowViolence = false;
 	}
@@ -48,7 +48,7 @@ void CRagdollLowViolenceManager::SetLowViolence( const char *pMapName )
 
 	// Turn the low violence ragdoll stuff off if we're in the HL2 Citadel maps because
 	// the player has the super gravity gun and fading ragdolls will break things.
-	if( hl2_episodic.GetBool() )
+	if( IsHL2Episodic() )
 	{
 		if ( Q_stricmp( pMapName, "ep1_citadel_02" ) == 0 ||
 			Q_stricmp( pMapName, "ep1_citadel_02b" ) == 0 ||
@@ -802,143 +802,145 @@ bool ShouldRemoveThisRagdoll( CBaseAnimating *pRagdoll )
 
 void CRagdollLRURetirement::Update( float frametime ) // EPISODIC VERSION
 {
-	VPROF( "CRagdollLRURetirement::Update" );
-	// Compress out dead items
-	int i, next;
-
-	int iMaxRagdollCount = m_iMaxRagdolls;
-
-	if ( iMaxRagdollCount == -1 )
+	if ( IsHL2Episodic() )
 	{
-		iMaxRagdollCount = g_ragdoll_maxcount.GetInt();
-	}
+		VPROF( "CRagdollLRURetirement::Update" );
+		// Compress out dead items
+		int i, next;
 
-	// fade them all for the low violence version
-	if ( g_RagdollLVManager.IsLowViolence() )
-	{
-		iMaxRagdollCount = 0;
-	}
-	m_iRagdollCount = 0;
-	m_iSimulatedRagdollCount = 0;
+		int iMaxRagdollCount = m_iMaxRagdolls;
 
-	// First, find ragdolls that are good candidates for deletion because they are not
-	// visible at all, or are in a culled visibility box
-	for ( i = m_LRU.Head(); i < m_LRU.InvalidIndex(); i = next )
-	{
-		next = m_LRU.Next(i);
-		CBaseAnimating *pRagdoll = m_LRU[i].Get();
-		if ( pRagdoll )
+		if ( iMaxRagdollCount == -1 )
 		{
-			m_iRagdollCount++;
-			IPhysicsObject *pObject = pRagdoll->VPhysicsGetObject();
-			if (pObject && !pObject->IsAsleep())
-			{
-				m_iSimulatedRagdollCount++;
-			}
-			if ( m_LRU.Count() > iMaxRagdollCount )
-			{
-				//Found one, we're done.
-				if ( ShouldRemoveThisRagdoll( m_LRU[i] ) == true )
-				{
-#ifdef CLIENT_DLL
-					m_LRU[ i ]->SUB_Remove();
-#else
-					m_LRU[ i ]->SUB_StartFadeOut( 0 );
-#endif
-
-					m_LRU.Remove(i);
-					return;
-				}
-			}
+			iMaxRagdollCount = g_ragdoll_maxcount.GetInt();
 		}
-		else 
+
+		// fade them all for the low violence version
+		if ( g_RagdollLVManager.IsLowViolence() )
 		{
-			m_LRU.Remove(i);
+			iMaxRagdollCount = 0;
 		}
-	}
+		m_iRagdollCount = 0;
+		m_iSimulatedRagdollCount = 0;
 
-	//////////////////////////////
-	///   EPISODIC ALGORITHM   ///
-	//////////////////////////////
-	// If we get here, it means we couldn't find a suitable ragdoll to remove,
-	// so just remove the furthest one.
-	int furthestOne = m_LRU.Head();
-	float furthestDistSq = 0;
-#ifdef CLIENT_DLL
-	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-#else
-	CBasePlayer  *pPlayer = UTIL_GetLocalPlayer();
-#endif
-
-	if (pPlayer && m_LRU.Count() > iMaxRagdollCount) // find the furthest one algorithm
-	{
-		Vector PlayerOrigin = pPlayer->GetAbsOrigin();
-		// const CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
-	
+		// First, find ragdolls that are good candidates for deletion because they are not
+		// visible at all, or are in a culled visibility box
 		for ( i = m_LRU.Head(); i < m_LRU.InvalidIndex(); i = next )
 		{
-			CBaseAnimating *pRagdoll = m_LRU[i].Get();
-
 			next = m_LRU.Next(i);
-			IPhysicsObject *pObject = pRagdoll->VPhysicsGetObject();
-			if ( pRagdoll && (pRagdoll->GetEffectEntity() || ( pObject && !pObject->IsAsleep()) ) )
-				continue;
-
+			CBaseAnimating *pRagdoll = m_LRU[i].Get();
 			if ( pRagdoll )
 			{
-				// float distToPlayer = (pPlayer->GetAbsOrigin() - pRagdoll->GetAbsOrigin()).LengthSqr();
-				float distToPlayer = (PlayerOrigin - pRagdoll->GetAbsOrigin()).LengthSqr();
-
-				if (distToPlayer > furthestDistSq)
+				m_iRagdollCount++;
+				IPhysicsObject *pObject = pRagdoll->VPhysicsGetObject();
+				if (pObject && !pObject->IsAsleep())
 				{
-					furthestOne = i;
-					furthestDistSq = distToPlayer;
+					m_iSimulatedRagdollCount++;
 				}
-			}
-			else // delete bad rags first.
-			{
-				furthestOne = i;
-				break;
-			}
-		}
-
+				if ( m_LRU.Count() > iMaxRagdollCount )
+				{
+					//Found one, we're done.
+					if ( ShouldRemoveThisRagdoll( m_LRU[i] ) == true )
+					{
 #ifdef CLIENT_DLL
-		m_LRU[ furthestOne ]->SUB_Remove();
+						m_LRU[ i ]->SUB_Remove();
 #else
-		m_LRU[ furthestOne ]->SUB_StartFadeOut( 0 );
+						m_LRU[ i ]->SUB_StartFadeOut( 0 );
 #endif
 
-	}
-	else // fall back on old-style pick the oldest one algorithm
-	{
-		for ( i = m_LRU.Head(); i < m_LRU.InvalidIndex(); i = next )
+						m_LRU.Remove(i);
+						return;
+					}
+				}
+			}
+			else 
+			{
+				m_LRU.Remove(i);
+			}
+		}
+
+		//////////////////////////////
+		///   EPISODIC ALGORITHM   ///
+		//////////////////////////////
+		// If we get here, it means we couldn't find a suitable ragdoll to remove,
+		// so just remove the furthest one.
+		int furthestOne = m_LRU.Head();
+		float furthestDistSq = 0;
+#ifdef CLIENT_DLL
+		C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+#else
+		CBasePlayer  *pPlayer = UTIL_GetLocalPlayer();
+#endif
+
+		if (pPlayer && m_LRU.Count() > iMaxRagdollCount) // find the furthest one algorithm
 		{
-			if ( m_LRU.Count() <=  iMaxRagdollCount )
-				break;
+			Vector PlayerOrigin = pPlayer->GetAbsOrigin();
+			// const CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+	
+			for ( i = m_LRU.Head(); i < m_LRU.InvalidIndex(); i = next )
+			{
+				CBaseAnimating *pRagdoll = m_LRU[i].Get();
 
-			next = m_LRU.Next(i);
+				next = m_LRU.Next(i);
+				IPhysicsObject *pObject = pRagdoll->VPhysicsGetObject();
+				if ( pRagdoll && (pRagdoll->GetEffectEntity() || ( pObject && !pObject->IsAsleep()) ) )
+					continue;
 
-			CBaseAnimating *pRagdoll = m_LRU[i].Get();
+				if ( pRagdoll )
+				{
+					// float distToPlayer = (pPlayer->GetAbsOrigin() - pRagdoll->GetAbsOrigin()).LengthSqr();
+					float distToPlayer = (PlayerOrigin - pRagdoll->GetAbsOrigin()).LengthSqr();
 
-			//Just ignore it until we're done burning/dissolving.
-			IPhysicsObject *pObject = pRagdoll->VPhysicsGetObject();
-			if ( pRagdoll && (pRagdoll->GetEffectEntity() || ( pObject && !pObject->IsAsleep()) ) )
-				continue;
+					if (distToPlayer > furthestDistSq)
+					{
+						furthestOne = i;
+						furthestDistSq = distToPlayer;
+					}
+				}
+				else // delete bad rags first.
+				{
+					furthestOne = i;
+					break;
+				}
+			}
 
-	#ifdef CLIENT_DLL
-			m_LRU[ i ]->SUB_Remove();
-	#else
-			m_LRU[ i ]->SUB_StartFadeOut( 0 );
-	#endif
-			m_LRU.Remove(i);
+#ifdef CLIENT_DLL
+			m_LRU[ furthestOne ]->SUB_Remove();
+#else
+			m_LRU[ furthestOne ]->SUB_StartFadeOut( 0 );
+#endif
+
+		}
+		else // fall back on old-style pick the oldest one algorithm
+		{
+			for ( i = m_LRU.Head(); i < m_LRU.InvalidIndex(); i = next )
+			{
+				if ( m_LRU.Count() <=  iMaxRagdollCount )
+					break;
+
+				next = m_LRU.Next(i);
+
+				CBaseAnimating *pRagdoll = m_LRU[i].Get();
+
+				//Just ignore it until we're done burning/dissolving.
+				IPhysicsObject *pObject = pRagdoll->VPhysicsGetObject();
+				if ( pRagdoll && (pRagdoll->GetEffectEntity() || ( pObject && !pObject->IsAsleep()) ) )
+					continue;
+
+		#ifdef CLIENT_DLL
+				m_LRU[ i ]->SUB_Remove();
+		#else
+				m_LRU[ i ]->SUB_StartFadeOut( 0 );
+		#endif
+				m_LRU.Remove(i);
+			}
 		}
 	}
-}
-
+	else
 #else
-
 void CRagdollLRURetirement::Update( float frametime ) // Non-episodic version
-{
+#endif
+	{
 	VPROF( "CRagdollLRURetirement::Update" );
 	// Compress out dead items
 	int i, next;
@@ -1018,9 +1020,11 @@ void CRagdollLRURetirement::Update( float frametime ) // Non-episodic version
 #endif
 		m_LRU.Remove(i);
 	}
+#if HL2_EPISODIC
+	}
+#endif
 }
 
-#endif // HL2_EPISODIC
 
 //This is pretty hacky, it's only called on the server so it just calls the update method.
 void CRagdollLRURetirement::FrameUpdatePostEntityThink( void )
@@ -1138,10 +1142,16 @@ C_EntityFlame *FireEffect( C_BaseAnimating *pTarget, C_BaseEntity *pServerFire, 
 		pFire->SetParent( pTarget );
 		pFire->m_hEntAttached = (C_BaseEntity *) pTarget;
 
+		if ( BIsCurrentFireTypeClassic() )
+		{
+			pFire->m_bUseHitboxes = true;
+			pFire->m_bCreatedClientside = true;
+			pFire->m_iNumHitboxFires = 10;
+		}
+
 		pFire->OnDataChanged( DATA_UPDATE_CREATED );
 		pFire->SetAbsOrigin( pTarget->GetAbsOrigin() );
 
-#ifdef HL2_EPISODIC
 		if ( pServerFire )
 		{
 			if ( pServerFire->IsEffectActive(EF_DIMLIGHT) )
@@ -1153,11 +1163,23 @@ C_EntityFlame *FireEffect( C_BaseAnimating *pTarget, C_BaseEntity *pServerFire, 
 				pFire->AddEffects( EF_BRIGHTLIGHT );
 			}
 		}
-#endif
 
 		//Play a sound
 		CPASAttenuationFilter filter( pTarget );
 		pTarget->EmitSound( filter, pTarget->GetSoundSourceIndex(), "General.BurningFlesh" );
+
+		if ( BIsCurrentFireTypeClassic() )
+		{
+			for ( int i = 0; i < NUM_HITBOX_FIRES; i++ )
+			{
+				if ( pFire->m_pFireSmoke[i] != NULL )
+				{
+					pFire->m_pFireSmoke[i]->m_flScaleEnd = flScaleEnd[i];
+					pFire->m_pFireSmoke[i]->m_flScaleTimeStart = flTimeStart[i];
+					pFire->m_pFireSmoke[i]->m_flScaleTimeEnd = flTimeEnd[i];
+				}
+			}
+		}
 
 		pFire->SetNextClientThink( gpGlobals->curtime + 7.0f );
 	}
@@ -1176,7 +1198,35 @@ void C_BaseAnimating::IgniteRagdoll( C_BaseAnimating *pSource )
 
 		if ( pFireChild )
 		{
-			pRagdoll->SetEffectEntity ( FireEffect( pRagdoll, pFireChild, NULL, NULL, NULL ) );
+			if ( BIsCurrentFireTypeClassic() )
+			{
+				float flScaleEnd[NUM_HITBOX_FIRES];
+				float flScaleTimeStart[NUM_HITBOX_FIRES];
+				float flScaleTimeEnd[NUM_HITBOX_FIRES];
+
+				for ( int i = 0; i < NUM_HITBOX_FIRES; i++ )
+				{
+					if ( pFireChild->m_pFireSmoke[i] != NULL )
+					{
+						flScaleEnd[i] = pFireChild->m_pFireSmoke[i]->m_flScaleEnd;
+						flScaleTimeStart[i] = pFireChild->m_pFireSmoke[i]->m_flScaleTimeStart;
+						flScaleTimeEnd[i] = pFireChild->m_pFireSmoke[i]->m_flScaleTimeEnd;
+					}
+					else
+					{
+						// Default value, since this fire is not there anymore
+						flScaleEnd[i] = 0.2f;
+						flScaleTimeStart[i] = 1.0f;
+						flScaleTimeEnd[i] = 2.0f;
+					}
+				}
+
+				pRagdoll->SetEffectEntity ( FireEffect( pRagdoll, pFireChild, flScaleEnd, flScaleTimeStart, flScaleTimeEnd ) );
+			}
+			else
+			{
+				pRagdoll->SetEffectEntity ( FireEffect( pRagdoll, pFireChild, NULL, NULL, NULL ) );
+			}
 		}
 	}
 }

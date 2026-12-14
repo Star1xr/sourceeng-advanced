@@ -10,7 +10,7 @@
 #endif
 
 #include "basefilesystem.h"
-#include "packfile.h"
+
 #include "tier0/dbg.h"
 #include "tier0/threadtools.h"
 #ifdef _WIN32
@@ -140,8 +140,7 @@ public:
 	virtual char *FS_fgets( char *dest, int destSize );
 
 #ifdef POSIX
-	static CUtlMap< ino_t, CThreadMutex * > m_LockedFDMap;
-	static CThreadMutex	m_MutexLockedFD;
+	static CUtlMap< int, CInterlockedInt > m_LockedFDMap;	// fd -> thread holding its write lock, -1 once closed
 #endif
 private:
 	CStdioFile( FILE *pFile, bool bWriteable )
@@ -154,8 +153,7 @@ private:
 };
 
 #ifdef POSIX
-CUtlMap< ino_t, CThreadMutex * > CStdioFile::m_LockedFDMap;
-CThreadMutex	CStdioFile::m_MutexLockedFD;
+CUtlMap< int, CInterlockedInt > CStdioFile::m_LockedFDMap;
 #endif
 
 //-----------------------------------------------------------------------------
@@ -262,14 +260,6 @@ CFileSystem_Stdio::CFileSystem_Stdio()
 //-----------------------------------------------------------------------------
 CFileSystem_Stdio::~CFileSystem_Stdio()
 {
-#ifdef POSIX
-	FOR_EACH_MAP_FAST( CStdioFile::m_LockedFDMap, i )
-	{
-		Assert( CStdioFile::m_LockedFDMap[ i ] );
-		delete CStdioFile::m_LockedFDMap[ i ];
-	}
-	CStdioFile::m_LockedFDMap.RemoveAll();
-#endif
 
 	Assert(!m_bMounted);
 }
@@ -447,6 +437,9 @@ void CFileSystem_Stdio::FS_setbufsize( FILE *fp, unsigned nBytes )
 //-----------------------------------------------------------------------------
 void CFileSystem_Stdio::FS_fclose( FILE *fp )
 {
+	if ( m_WhitelistFileTrackingEnabled )
+		m_FileTracker2.RecordFileClose( fp );
+
 	CStdFilesystemFile *pFile = ((CStdFilesystemFile *)fp);
 
 	pFile->FS_fclose();
@@ -458,6 +451,9 @@ void CFileSystem_Stdio::FS_fclose( FILE *fp )
 //-----------------------------------------------------------------------------
 void CFileSystem_Stdio::FS_fseek( FILE *fp, int64 pos, int seekType )
 {
+	if ( m_WhitelistFileTrackingEnabled )
+		m_FileTracker2.RecordFileSeek( fp, pos, seekType );
+
 	CStdFilesystemFile *pFile = ((CStdFilesystemFile *)fp);
 
 	pFile->FS_fseek( pos, seekType );
@@ -496,6 +492,9 @@ size_t CFileSystem_Stdio::FS_fread( void *dest, size_t destSize, size_t size, FI
 	size_t nBytesRead = pFile->FS_fread( dest, destSize, size);
 
 	Trace_FRead( nBytesRead, fp );
+
+	if ( m_WhitelistFileTrackingEnabled )
+		m_FileTracker2.RecordFileRead( dest, nBytesRead, size, fp );
 
 	return nBytesRead;
 }
@@ -891,54 +890,52 @@ CStdioFile *CStdioFile::FS_fopen( const char *filenameT, const char *options, in
 	}
 #endif
 
-	if ( pFile )
+	if ( !pFile )
+		return NULL;
+
+	bool bWriteable = false;
+	if ( strchr(options,'w') || strchr(options,'a') )
 	{
-		bool bWriteable = false;
-		if ( strchr(options,'w') || strchr(options,'a') )
-			bWriteable = true;
-		
+		bWriteable = true;
 #if defined POSIX
-		if ( bWriteable )
+		// Win32 has an undocumented feature that is serialized ALL writes to a file across threads (i.e only 1 thread can open a file at a time)
+		// so add a lock here to mimic that behavior
+		ThreadId_t curThread = ThreadGetCurrentId();
+		int fd = fileno_unlocked( pFile );
+		int iLockID = m_LockedFDMap.Find( fd );
+		int ret = flock( fd, LOCK_EX | LOCK_NB );
+		if ( ret < 0 )
 		{
-			CThreadMutex *pMutex = NULL;
-
+			if ( errno == EWOULDBLOCK )
 			{
-				AUTO_LOCK( m_MutexLockedFD );
-				// Win32 has an undocumented feature that is serialized ALL writes to a file across threads (i.e only 1 thread can open a file at a time)
-				// so add a lock here to mimic that behavior
-
-				int iLockID = m_LockedFDMap.Find( buf.st_ino );
-				if ( iLockID != m_LockedFDMap.InvalidIndex() )
+				// another thread of ours holds it, wait for it
+				if ( iLockID != m_LockedFDMap.InvalidIndex() && m_LockedFDMap[iLockID] != -1 && curThread != (ThreadId_t)m_LockedFDMap[iLockID] )
 				{
-					pMutex = m_LockedFDMap[iLockID];
-				}
-				else
-				{
-					CThreadMutex *newMutex = new CThreadMutex;
-					pMutex = m_LockedFDMap[m_LockedFDMap.Insert( buf.st_ino, newMutex )];
+					ret = flock( fd, LOCK_EX );
+					if ( ret < 0 )
+					{
+						fclose( pFile );
+						return NULL;
+					}
 				}
 			}
-			// grab the lock once we have UNLOCKED m_MutexLockedFD so we don't deadlock on a close
-			pMutex->Lock();
-
-			rewind( pFile );
-
-			// we need to get the file size again after the lock returns
-			if (pFile && size)
+			else
 			{
-				int rt = _stat( filename, &buf );
-				if (rt == 0)
-				{
-					*size = buf.st_size;
-				}
+				fclose( pFile );
+				return NULL;
 			}
-
 		}
+
+		if ( iLockID != m_LockedFDMap.InvalidIndex() )
+			m_LockedFDMap[iLockID] = curThread;
+		else
+			m_LockedFDMap.Insert( fd, curThread );
+
+		rewind( pFile );
 #endif
-		return new CStdioFile( pFile, bWriteable );
 	}
 
-	return NULL;
+	return new CStdioFile( pFile, bWriteable );
 }
 
 
@@ -968,7 +965,19 @@ void CStdioFile::FS_setbufsize( unsigned nBytes )
 //-----------------------------------------------------------------------------
 void CStdioFile::FS_fclose()
 {
-#ifdef POSIX
+#if defined( POSIX )
+	if ( m_bWriteable )
+	{
+		fflush( m_pFile );
+		int fd = fileno_unlocked( m_pFile );
+		flock( fd, LOCK_UN );
+		unsigned short iLockID = m_LockedFDMap.Find( fd );
+		if ( iLockID != m_LockedFDMap.InvalidIndex() )
+		{
+			m_LockedFDMap[iLockID] = -1;
+		}
+	}
+#elif defined( POSIX )
 	if ( m_bWriteable )
 	{
 		AUTO_LOCK( m_MutexLockedFD );

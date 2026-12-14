@@ -1,2388 +1,2184 @@
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: GamepadUI Options Panel and option control widgets
+//          (KeyButton, ConvarButton, WheelyWheel, SlideySlide, SkillySkill).
+//          Decompiled from retail HL2 20th Anniversary gamepadui.so.
+//
+//===========================================================================//
+
+#include "gamepadui_options.h"
 #include "gamepadui_interface.h"
-#include "gamepadui_button.h"
-#include "gamepadui_frame.h"
-#include "gamepadui_scroll.h"
-#include "gamepadui_image.h"
+#include "gamepadui_basepanel.h"
+#include "gamepadui_checkbutton.h"
 #include "gamepadui_genericconfirmation.h"
 
-#include "ienginevgui.h"
+#include <math.h>
+#include <stdlib.h>
+#include <wctype.h>
+
+#include "cdll_int.h"
+#include "IGameUIFuncs.h"
+#include "filesystem.h"
+#include "inputsystem/iinputsystem.h"
+#include "materialsystem/imaterialsystem.h"
+#include "materialsystem/materialsystem_config.h"
+#include "modes.h"
+#include "tier1/utlbuffer.h"
+#include "tier1/strtools.h"
+#include "tier2/tier2.h"
+#include "tier3/tier3.h"
+#include "vgui/IInput.h"
 #include "vgui/ILocalize.h"
+#include "vgui/IPanel.h"
+#include "vgui/IScheme.h"
 #include "vgui/ISurface.h"
 #include "vgui/IVGui.h"
-#include "vgui/IInput.h"
-
-#include "vgui_controls/ComboBox.h"
-
-#include "KeyValues.h"
-#include "filesystem.h"
-#include "utlbuffer.h"
-#include "inputsystem/iinputsystem.h"
-#include "materialsystem/materialsystem_config.h"
+#include "vgui_controls/AnimationController.h"
+#include "vgui_controls/Controls.h"
 
 #if defined( USE_SDL )
 #include "SDL.h"
 #endif
 
+#if !defined( NO_STEAM )
+#include "steam/steam_api.h"
+#include "steam/isteaminput.h"
+#endif
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-const int MAX_OPTIONS_TABS = 8;
+//-----------------------------------------------------------------------------
+// Static state & retail proxy ConVars
+//-----------------------------------------------------------------------------
+bool GamepadUIKeyButton::s_bBindingKey = false;
+GamepadUIOptionsPanel *GamepadUIOptionsPanel::s_pOptionsPanel = NULL;
 
-#define GAMEPADUI_OPTIONS_FILE GAMEPADUI_RESOURCE_FOLDER "options.res"
-
-class GamepadUIWheelyWheel;
-void OnResolutionsNeedUpdate( IConVar *var, const char *pOldValue, float flOldValue );
-
-ConVar _gamepadui_water_detail( "_gamepadui_water_detail", "0" );
-ConVar _gamepadui_shadow_detail( "_gamepadui_shadow_detail", "0" );
-ConVar _gamepadui_shader_detail( "_gamepadui_shader_detail", "1" );
-ConVar _gamepadui_antialiasing( "_gamepadui_antialiasing", "0" );
-ConVar _gamepadui_aspectratio( "_gamepadui_aspectratio", "0", FCVAR_NONE, "", OnResolutionsNeedUpdate );
-ConVar _gamepadui_displaymode( "_gamepadui_displaymode", "0", FCVAR_NONE, "", OnResolutionsNeedUpdate );
-ConVar _gamepadui_resolution( "_gamepadui_resolution", "0" );
-ConVar _gamepadui_sound_quality( "_gamepadui_sound_quality", "0" );
-ConVar _gamepadui_closecaptions( "_gamepadui_closecaptions", "0" );
-#ifdef HL2_RETAIL
-ConVar _gamepadui_hudaspect( "_gamepadui_hudaspect", "0" );
-#endif
-ConVar _gamepadui_skill( "_gamepadui_skill", "0" );
-
-struct GamepadUITab
+static void OnVideoOptionChanged( IConVar *pVar, const char *pOldValue, float flOldValue )
 {
-    GamepadUIButton *pTabButton;
-    CUtlVector< GamepadUIButton* > pButtons;
-    GamepadUIScrollState ScrollState;
-    bool bAlternating;
-    bool bHorizontal;
-    CUtlVector<CUtlSymbol> KeysToUnbind;
-};
-
-class GamepadUIOptionsPanel : public GamepadUIFrame
-{
-    DECLARE_CLASS_SIMPLE( GamepadUIOptionsPanel, GamepadUIFrame );
-
-public:
-    GamepadUIOptionsPanel( vgui::Panel *pParent, const char* pPanelName );
-    ~GamepadUIOptionsPanel();
-
-    void OnThink() OVERRIDE;
-    void Paint() OVERRIDE;
-    void LayoutCurrentTab();
-    void OnCommand( char const* pCommand ) OVERRIDE;
-
-    void UpdateGradients() OVERRIDE;
-
-    void LoadOptionTabs( const char* pszOptionsFile );
-    void LoadOptionTab( KeyValues* pTabData );
-    void LoadTabItems( KeyValues* pTabData, int nTab );
-    KeyValues* BuildTouchTabData();
-    void EnsureTouchTab();
-	
-    void ApplySchemeSettings( vgui::IScheme *pScheme ) OVERRIDE;
-
-    void SetActiveTab( int nTab );
-    int GetActiveTab();
-    void OnMouseWheeled( int delta ) OVERRIDE;
-
-    void UpdateResolutions();
-    void ClearBindings();
-    void FillInBindings();
-    void ApplyKeyBindings();
-
-    void OnKeyBound( const char *pKey );
-
-    void OnKeyCodePressed( vgui::KeyCode code );
-
-    MESSAGE_FUNC_HANDLE( OnGamepadUIButtonNavigatedTo, "OnGamepadUIButtonNavigatedTo", button );
-
-    static GamepadUIOptionsPanel *GetInstance()
-    {
-        return s_pOptionsPanel;
-    }
-
-    GamepadUIWheelyWheel *GetResolutionButton()
-    {
-        return m_pResolutionButton;
-    }
-
-private:
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flTabsOffsetX, "Tabs.OffsetX", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flTabsOffsetY, "Tabs.OffsetY", "0", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flOptionsFade, "Options.Fade", "80", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flScrollBarOffsetX, "Scrollbar.OffsetX", "10", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flScrollBarWidth, "Scrollbar.Width", "80", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flScrollBarHeight, "Scrollbar.Height", "80", SchemeValueTypes::ProportionalFloat );
-
-    GamepadUITab m_Tabs[ MAX_OPTIONS_TABS ];
-    int m_nTabCount = 0;
-    int m_nTouchTab = -1;
-
-    GamepadUIWheelyWheel* m_pResolutionButton = NULL;
-
-    GamepadUIGlyph m_leftGlyph;
-    GamepadUIGlyph m_rightGlyph;
-
-    static GamepadUIOptionsPanel *s_pOptionsPanel;
-};
-
-GamepadUIOptionsPanel* GamepadUIOptionsPanel::s_pOptionsPanel = NULL;
-
-ConVar gamepadui_last_options_tab( "gamepadui_last_options_tab", "0", FCVAR_ARCHIVE );
-
-class GamepadUICheckButton : public GamepadUIButton
-{
-public:
-    DECLARE_CLASS_SIMPLE( GamepadUICheckButton, GamepadUIButton );
-
-    GamepadUICheckButton( vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char *pSchemeFile, const char* pCommand, const char *pText, const char *pDescription )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-    {
-    }
-
-    virtual void ApplySchemeSettings( vgui::IScheme* pScheme )
-    {
-        BaseClass::ApplySchemeSettings( pScheme );
-
-        m_hIconFont = pScheme->GetFont( "Button.Check.Font", true );
-    }
-
-    virtual void Paint()
-    {
-        BaseClass::Paint();
-
-        vgui::surface()->DrawSetTextColor( m_colTextColor );
-        vgui::surface()->DrawSetTextFont( m_hIconFont );
-        vgui::surface()->DrawSetTextPos( m_flCheckOffsetX, m_flHeight / 2 - m_flCheckHeight / 2 );
-        vgui::surface()->DrawPrintText( L"j", 1 );
-        vgui::surface()->DrawSetTextPos( m_flCheckOffsetX, m_flHeight / 2 - m_flCheckHeight / 2 );
-        vgui::surface()->DrawPrintText( L"k", 1 );
-    }
-
-private:
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flCheckOffsetX, "Button.Check.OffsetX", "10", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flCheckHeight, "Button.Check.Height", "18", SchemeValueTypes::ProportionalFloat );
-
-    vgui::HFont m_hIconFont = vgui::INVALID_FONT;
-};
-
-struct GamepadUIOption
-{
-    GamepadUIString strOptionText;
-    int nValue = 0;
-
-    union
-    {
-        struct
-        {
-            int nWidth;
-            int nHeight;
-        };
-        void *pData;
-    } userdata;
-};
-
-class GamepadUIKeyButton : public GamepadUIButton
-{
-public:
-    DECLARE_CLASS_SIMPLE( GamepadUIKeyButton, GamepadUIButton );
-
-    GamepadUIKeyButton( const char *pszBinding, vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char *pSchemeFile, const char* pCommand, const char *pText, const char *pDescription )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_szBinding( pszBinding )
-    {
-    }
-
-    void Paint() OVERRIDE
-    {
-        BaseClass::Paint();
-
-        if ( m_bBeingBound )
-        {
-            vgui::surface()->DrawSetColor( m_colBinding );
-            vgui::surface()->DrawFilledRect( m_flWidth - m_flTextOffsetX - m_flBindingWidth, m_flHeight / 2 - m_flBindingHeight / 2, m_flWidth - m_flTextOffsetX, m_flHeight / 2 + m_flBindingHeight / 2 );
-        }
-        else
-        {
-            ButtonState state = GetCurrentButtonState();
-
-            wchar_t wszBuffer[ 128 ];
-            V_UTF8ToUnicode( m_szKey.String(), wszBuffer, sizeof( wszBuffer ) );
-            V_wcsupr( wszBuffer );
-
-            int nTextSizeX, nTextSizeY;
-            vgui::surface()->DrawSetTextFont(state == ButtonStates::Out ? m_hTextFont : m_hTextFontOver);
-            vgui::surface()->GetTextSize(state == ButtonStates::Out ? m_hTextFont : m_hTextFontOver, wszBuffer, nTextSizeX, nTextSizeY);
-
-            vgui::surface()->DrawSetTextPos( m_flWidth - m_flTextOffsetX - nTextSizeX, m_flHeight / 2 - nTextSizeY / 2 );
-            vgui::surface()->DrawPrintText( wszBuffer, V_wcslen( wszBuffer ) );
-        }
-    }
-
-    ButtonState GetCurrentButtonState() OVERRIDE
-    {
-        if ( m_bBeingBound )
-            return ButtonStates::Pressed;
-        if ( s_bBeingBound )
-            return ButtonStates::Out;
-        return BaseClass::GetCurrentButtonState();
-    }
-
-    void OnMouseDoublePressed(vgui::MouseCode code) OVERRIDE
-    {
-        if ( !s_bBeingBound )
-            StartCapture();
-    }
-
-    void OnKeyCodePressed( vgui::KeyCode code )
-    {
-        ButtonCode_t buttonCode = GetBaseButtonCode( code );
-        switch ( buttonCode )
-        {
-        case KEY_ENTER:
-            if ( !s_bBeingBound )
-                StartCapture();
-            break;
-        case KEY_DELETE:
-            if ( !s_bBeingBound )
-                ClearKey();
-            break;
-        default:
-            BaseClass::OnKeyCodePressed( code );
-            break;
-        }
-    }
-
-    void OnThink() OVERRIDE
-    {
-	    BaseClass::OnThink();
-
-	    if ( m_bBeingBound )
-	    {
-		    ButtonCode_t code = BUTTON_CODE_INVALID;
-		    if ( GamepadUI::GetInstance().GetEngineClient()->CheckDoneKeyTrapping( code ) )
-		    {
-                OnKeyBound( code );
-		    }
-	    }
-    }
-
-    void StartCapture()
-    {
-        m_bBeingBound = true;
-        s_bBeingBound = true;
-        g_pInputSystem->SetNovintPure( true );
-        GamepadUI::GetInstance().GetEngineClient()->StartKeyTrapMode();
-        vgui::surface()->SetCursor( vgui::dc_none );
-        SetCursor( vgui::dc_none );
-        vgui::input()->GetCursorPos( m_iMouseX, m_iMouseY );
-    }
-
-    void EndCapture()
-    {
-        m_bBeingBound = false;
-        s_bBeingBound = false;
-        vgui::input()->SetMouseCapture( NULL );
-        RequestFocus();
-        g_pInputSystem->SetNovintPure( false );
-        vgui::surface()->SetCursor( vgui::dc_arrow );
-        SetCursor( vgui::dc_arrow );
-        vgui::input()->SetCursorPos ( m_iMouseX, m_iMouseY );
-    }
-
-    void OnKeyBound( ButtonCode_t code )
-    {
-        EndCapture();
-
-        const char *pKey = g_pInputSystem->ButtonCodeToString( code );
-        GamepadUIOptionsPanel *pOptions = GamepadUIOptionsPanel::GetInstance();
-        if ( pOptions )
-            pOptions->OnKeyBound( pKey );
-        m_szKey = pKey;
-    }
-
-    const char *GetKeyBinding() { return m_szBinding.String(); }
-
-    const char *GetKey() { return m_szKey.String(); }
-    void SetKey( const char *pKey ) { m_szKey = pKey; }
-
-    void ClearKey() { m_szKey = ""; }
-
-protected:
-    CUtlString m_szBinding;
-    CUtlString m_szKey;
-
-    bool m_bBeingBound = false;
-    static bool s_bBeingBound;
-    int m_iMouseX, m_iMouseY;
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flBindingWidth, "Button.Binding.Width", "160", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flBindingHeight, "Button.Binding.Height", "11", SchemeValueTypes::ProportionalFloat );
-
-    GAMEPADUI_PANEL_PROPERTY( Color, m_colBinding, "Button.Binding", "0 0 0 255", SchemeValueTypes::Color );
-};
-
-bool GamepadUIKeyButton::s_bBeingBound = false;
-
-class GamepadUIConvarButton : public GamepadUIButton
-{
-public:
-    DECLARE_CLASS_SIMPLE( GamepadUIConvarButton, GamepadUIButton );
-
-    GamepadUIConvarButton( const char *pszCvar, const char* pszCvarDepends, bool bInstantApply, vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char *pSchemeFile, const char* pCommand, const char *pText, const char *pDescription )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_cvar( pszCvar )
-        , m_szDependentCVar( pszCvarDepends )
-        , m_bInstantApply( bInstantApply )
-    {
-    }
-
-    virtual void UpdateConVar() = 0;
-    virtual bool IsDirty() = 0;
-    virtual void SetToDefault() = 0;
-    virtual bool IsConVarEnabled() const { return true; }
-
-    const char *GetDependentCVar() const
-    {
-        return m_szDependentCVar.String();
-    }
-
-    const char *GetConVarName() const
-    {
-        return m_cvar.GetName();
-    }
-
-protected:
-    ConVarRef m_cvar;
-    CUtlString m_szDependentCVar;
-    bool m_bInstantApply = false;
-};
-
-// The option buttons draw "< value >". This maps a local x coordinate to the
-// arrow that was pressed, so touch and mouse can change the value the same way
-// the gamepad does with left/right. nBlockRight is where the ">" ends.
-static int HitTestOptionArrows( vgui::HFont hFont, int nTextW, int nBlockRight, int x )
-{
-    const int nScroller = vgui::surface()->GetCharacterWidth( hFont, L'<' ) + vgui::surface()->GetCharacterWidth( hFont, L' ' );
-    const int nArrowRightX = nBlockRight - nScroller;
-    const int nTextLeft = nArrowRightX - nTextW;
-
-    if ( x >= nTextLeft - nScroller && x < nTextLeft )
-        return -1;
-
-    if ( x >= nArrowRightX && x < nBlockRight )
-        return 1;
-
-    return 0;
+	if ( GamepadUIOptionsPanel::s_pOptionsPanel )
+	{
+		GamepadUIOptionsPanel::s_pOptionsPanel->PopulateResolutions();
+	}
 }
 
-class GamepadUIWheelyWheel : public GamepadUIConvarButton
+static ConVar _gamepadui_water_detail( "_gamepadui_water_detail", "0", 0 );
+static ConVar _gamepadui_shader_detail( "_gamepadui_shader_detail", "1", 0 );
+static ConVar _gamepadui_shadow_detail( "_gamepadui_shadow_detail", "0", 0 );
+static ConVar _gamepadui_classic_effects( "_gamepadui_classic_effects", "0", 0 );
+static ConVar _gamepadui_antialiasing( "_gamepadui_antialiasing", "0", 0 );
+static ConVar _gamepadui_aspectratio( "_gamepadui_aspectratio", "0", 0, "", OnVideoOptionChanged );
+static ConVar _gamepadui_displaymode( "_gamepadui_displaymode", "0", 0, "", OnVideoOptionChanged );
+static ConVar _gamepadui_resolution( "_gamepadui_resolution", "0", 0 );
+static ConVar _gamepadui_sound_quality( "_gamepadui_sound_quality", "0", 0 );
+static ConVar _gamepadui_closecaptions( "_gamepadui_closecaptions", "0", 0 );
+static ConVar _gamepadui_hudaspect( "_gamepadui_hudaspect", "0", 0 );
+static ConVar _gamepadui_skill( "_gamepadui_skill", "0", 0 );
+static ConVar gamepadui_last_options_tab( "gamepadui_last_options_tab", "0", FCVAR_ARCHIVE );
+
+//-----------------------------------------------------------------------------
+// Aspect ratio table (exact retail table @ 0x2cd6e0)
+//-----------------------------------------------------------------------------
+struct AspectRatioEntry_t
 {
-public:
-    DECLARE_CLASS_SIMPLE( GamepadUIWheelyWheel, GamepadUIConvarButton );
-
-    GamepadUIWheelyWheel( const char *pszCvar, const char *pszCvarDepends, bool bInstantApply, bool bSignOnly, vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char *pSchemeFile, const char* pCommand, const char *pText, const char *pDescription )
-        : BaseClass( pszCvar, pszCvarDepends, bInstantApply, pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_bSignOnly( bSignOnly )
-    {
-    }
-
-    void OnKeyCodePressed( vgui::KeyCode code )
-    {
-        // A stale mouse arrow must not affect keyboard/gamepad input.
-        m_nMouseArrow = 0;
-
-        ButtonCode_t buttonCode = GetBaseButtonCode( code );
-        switch ( buttonCode )
-        {
-        case KEY_LEFT:
-        case KEY_XBUTTON_LEFT:
-
-#ifdef HL2_RETAIL // Steam input and Steam Controller are not supported in SDK2013 (Madi)
-        case STEAMCONTROLLER_DPAD_LEFT:
-#endif
-            if ( --m_nSelectedItem < 0 )
-                m_nSelectedItem = Max( 0, m_Options.Count() - 1 );
-            if ( m_bInstantApply )
-                UpdateConVar();
-            break;
-
-        case KEY_RIGHT:
-        case KEY_XBUTTON_RIGHT:
-
-#ifdef HL2_RETAIL
-        case STEAMCONTROLLER_DPAD_RIGHT:
-#endif
-            if ( m_Options.Count() )
-                m_nSelectedItem = ( m_nSelectedItem + 1 ) % m_Options.Count();
-            if ( m_bInstantApply )
-                UpdateConVar();
-            break;
-
-        default:
-            BaseClass::OnKeyCodePressed( code );
-            break;
-        }
-    }
-
-    void OnMousePressed( vgui::MouseCode code ) OVERRIDE
-    {
-        m_nMouseArrow = 0;
-
-        if ( code == MOUSE_LEFT && IsEnabled() && m_nSelectedItem < m_Options.Count() )
-        {
-            int x, y;
-            vgui::input()->GetCursorPos( x, y );
-            ScreenToLocal( x, y );
-
-            GamepadUIString& strOption = m_Options[ m_nSelectedItem ].strOptionText;
-            int nTextW, nTextH;
-            vgui::surface()->GetTextSize( m_hTextFont, strOption.String(), nTextW, nTextH );
-
-            m_nMouseArrow = HitTestOptionArrows( m_hTextFont, nTextW, m_flWidth - m_flTextOffsetX, x );
-        }
-
-        BaseClass::OnMousePressed( code );
-    }
-
-    void FireActionSignal()
-    {
-        const int nArrow = m_nMouseArrow;
-        m_nMouseArrow = 0;
-
-        BaseClass::FireActionSignal();
-
-        if ( !m_Options.Count() )
-            return;
-
-        if ( nArrow < 0 )
-        {
-            if ( --m_nSelectedItem < 0 )
-                m_nSelectedItem = Max( 0, m_Options.Count() - 1 );
-        }
-        else
-        {
-            m_nSelectedItem = ( m_nSelectedItem + 1 ) % m_Options.Count();
-        }
-
-        if ( m_bInstantApply )
-            UpdateConVar();
-    }
-
-    void UpdateConVar() OVERRIDE
-    {
-        if ( IsDirty() )
-        {
-            if ( m_bSignOnly )
-                m_cvar.SetValue( abs( m_cvar.GetFloat() ) * m_Options[m_nSelectedItem].nValue );
-            else
-                m_cvar.SetValue( m_Options[ m_nSelectedItem ].nValue );
-        }
-    }
-
-
-    bool IsDirty() OVERRIDE
-    {
-        return m_cvar.IsValid() && GetCvarValue() != m_Options[m_nSelectedItem].nValue;
-    }
-
-    virtual void Paint()
-    {
-        BaseClass::Paint();
-
-        if ( m_nSelectedItem >= m_Options.Count() )
-            return;
-
-        GamepadUIString& strOption = m_Options[ m_nSelectedItem ].strOptionText;
-
-        int nTextW, nTextH;
-        vgui::surface()->GetTextSize( m_hTextFont, strOption.String(), nTextW, nTextH );
-
-        int nScrollerSize = vgui::surface()->GetCharacterWidth( m_hTextFont, L'<' ) + vgui::surface()->GetCharacterWidth( m_hTextFont, L' ' );
-
-        int nTextY = m_flHeight / 2 - nTextH / 2 + m_flTextOffsetY;
-
-        // Always draw the arrows: a touch screen has no hover state to reveal them.
-        vgui::surface()->DrawSetTextFont( m_hTextFont );
-        vgui::surface()->DrawSetTextColor( m_colTextColor );
-
-        vgui::surface()->DrawSetTextPos( m_flWidth - m_flTextOffsetX - nTextW - 2 * nScrollerSize, nTextY );
-        vgui::surface()->DrawPrintText( L"< ", 2 );
-
-        vgui::surface()->DrawSetTextPos( m_flWidth - m_flTextOffsetX - nTextW - nScrollerSize, nTextY );
-        vgui::surface()->DrawPrintText( strOption.String(), strOption.Length() );
-
-        vgui::surface()->DrawSetTextPos( m_flWidth - m_flTextOffsetX - nScrollerSize, nTextY );
-        vgui::surface()->DrawPrintText( L" >", 2 );
-    }
-
-    void ClearOptions()
-    {
-        m_Options.RemoveAll();
-    }
-
-    void AddOptionItem( GamepadUIOption option )
-    {
-        m_Options.AddToTail( option );
-    }
-
-    int GetOptionCount()
-    {
-        return m_Options.Count();
-    }
-
-    int GetCvarValue()
-    {
-        if ( m_bSignOnly )
-            return (int)Sign( m_cvar.GetFloat() );
-        else
-            return m_cvar.GetInt();
-    }
-
-    void SetToDefault() OVERRIDE
-    {
-        if ( m_cvar.IsValid() )
-        {
-            const int nCurrentValue = GetCvarValue();
-            for ( int i = 0; i < m_Options.Count(); i++)
-            {
-                if ( m_Options[ i ].nValue == nCurrentValue )
-                    m_nSelectedItem = i;
-            }
-        }
-    }
-
-    GamepadUIOption *GetOption( int nIndex )
-    {
-        if ( nIndex < 0 || nIndex >= m_Options.Count() )
-            return NULL;
-        return &m_Options[ nIndex ];
-    }
-
-    bool IsConVarEnabled() const OVERRIDE
-    {
-        return !!m_Options[m_nSelectedItem].nValue;
-    }
-
-private:
-
-    bool m_bSignOnly = false;
-    int m_nSelectedItem = 0;
-    int m_nMouseArrow = 0;
-    CUtlVector< GamepadUIOption > m_Options;
-
+	int		m_nMode;
+	float	m_flRatio;
 };
 
-class GamepadUISlideySlide : public GamepadUIConvarButton
+static const AspectRatioEntry_t s_AspectRatios[4] =
 {
-public:
-    DECLARE_CLASS_SIMPLE( GamepadUISlideySlide, GamepadUIConvarButton );
-
-    GamepadUISlideySlide( const char *pszCvar, const char* pszCvarDepends, bool bInstantApply, float flMin, float flMax, float flStep, int nTextPrecision, vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char *pSchemeFile, const char* pCommand, const char *pText, const char *pDescription )
-        : BaseClass( pszCvar, pszCvarDepends, bInstantApply, pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_flMin( flMin )
-        , m_flMax( flMax )
-        , m_flStep( flStep )
-        , nTextPrecision( nTextPrecision )
-    {
-    }
-
-    void OnKeyCodePressed( vgui::KeyCode code )
-    {
-        // A stale mouse arrow must not affect keyboard/gamepad input.
-        m_nMouseArrow = 0;
-
-        ButtonCode_t buttonCode = GetBaseButtonCode( code );
-        switch ( buttonCode )
-        {
-        case KEY_LEFT:
-        case KEY_XBUTTON_LEFT:
-
-#ifdef HL2_RETAIL // Steam input and Steam Controller are not supported in SDK2013 (Madi)
-        case STEAMCONTROLLER_DPAD_LEFT:
-#endif
-            m_flValue = Clamp( m_flValue - m_flStep, m_flMin, m_flMax );
-            if ( m_bInstantApply )
-                UpdateConVar();
-            break;
-
-        case KEY_RIGHT:
-        case KEY_XBUTTON_RIGHT:
-
-#ifdef HL2_RETAIL
-        case STEAMCONTROLLER_DPAD_RIGHT:
-#endif
-            m_flValue = Clamp( m_flValue + m_flStep, m_flMin, m_flMax );
-            if ( m_bInstantApply )
-                UpdateConVar();
-            break;
-
-        default:
-            BaseClass::OnKeyCodePressed( code );
-            break;
-        }
-    }
-
-    void UpdateConVar() OVERRIDE
-    {
-        if ( IsDirty() )
-            m_cvar.SetValue( m_flValue );
-    }
-
-    bool IsDirty() OVERRIDE
-    {
-        return m_cvar.IsValid() && m_cvar.GetFloat() != m_flValue;
-    }
-
-    float GetMultiplier() const
-    {
-        return ( m_flValue - m_flMin ) / ( m_flMax - m_flMin );
-    }
-
-    // Sliders without an explicit "textprecision" (the Audio tab, for
-    // example) still need the touch arrows, so show the value with a
-    // sensible default precision instead of hiding the whole block.
-    int GetDisplayPrecision() const
-    {
-        return nTextPrecision >= 0 ? nTextPrecision : 2;
-    }
-
-    virtual void Paint()
-    {
-        BaseClass::Paint();
-
-        const int nBlockRight = m_flWidth - 2 * m_flTextOffsetX - m_flSliderWidth;
-
-        wchar_t szValue[ 256 ];
-        V_snwprintf( szValue, sizeof( szValue ), L"%.*f", GetDisplayPrecision(), m_flValue );
-
-        int w, h;
-        vgui::surface()->GetTextSize( m_hTextFont, szValue, w, h );
-
-        const int nScrollerSize = vgui::surface()->GetCharacterWidth( m_hTextFont, L'<' ) + vgui::surface()->GetCharacterWidth( m_hTextFont, L' ' );
-        const int nTextX = nBlockRight - nScrollerSize - w;
-        const int nTextY = m_flHeight / 2 - h / 2;
-
-        // Always draw the arrows: a touch screen has no hover state to reveal them.
-        vgui::surface()->DrawSetTextFont( m_hTextFont );
-        vgui::surface()->DrawSetTextColor( m_colTextColor );
-
-        vgui::surface()->DrawSetTextPos( nTextX - nScrollerSize, nTextY );
-        vgui::surface()->DrawPrintText( L"< ", 2 );
-
-        vgui::surface()->DrawSetTextPos( nTextX, nTextY );
-        vgui::surface()->DrawPrintText( szValue, V_wcslen( szValue ) );
-
-        vgui::surface()->DrawSetTextPos( nBlockRight - nScrollerSize, nTextY );
-        vgui::surface()->DrawPrintText( L" >", 2 );
-
-        vgui::surface()->DrawSetColor( m_colSliderBacking );
-        vgui::surface()->DrawFilledRect( m_flWidth - m_flTextOffsetX - m_flSliderWidth, m_flHeight / 2 - m_flSliderHeight / 2, m_flWidth - m_flTextOffsetX, m_flHeight / 2 + m_flSliderHeight / 2 );
-
-        float flFill = m_flSliderWidth * ( 1.0f - GetMultiplier() );
-
-        vgui::surface()->DrawSetColor( m_colSliderFill );
-        vgui::surface()->DrawFilledRect( m_flWidth - m_flTextOffsetX - m_flSliderWidth, m_flHeight / 2 - m_flSliderHeight / 2, m_flWidth - m_flTextOffsetX - flFill, m_flHeight / 2 + m_flSliderHeight / 2 );
-    }
-
-    void OnMousePressed( vgui::MouseCode code ) OVERRIDE
-    {
-        m_nMouseArrow = 0;
-
-        if ( code == MOUSE_LEFT && IsEnabled() )
-        {
-            int x, y;
-            vgui::input()->GetCursorPos( x, y );
-            ScreenToLocal( x, y );
-
-            wchar_t szValue[ 256 ];
-            V_snwprintf( szValue, sizeof( szValue ), L"%.*f", GetDisplayPrecision(), m_flValue );
-
-            int nTextW, nTextH;
-            vgui::surface()->GetTextSize( m_hTextFont, szValue, nTextW, nTextH );
-
-            const int nBlockRight = m_flWidth - 2 * m_flTextOffsetX - m_flSliderWidth;
-            m_nMouseArrow = HitTestOptionArrows( m_hTextFont, nTextW, nBlockRight, x );
-        }
-
-        BaseClass::OnMousePressed( code );
-    }
-
-    void FireActionSignal() OVERRIDE
-    {
-        const int nArrow = m_nMouseArrow;
-        m_nMouseArrow = 0;
-
-        BaseClass::FireActionSignal();
-
-        if ( nArrow == 0 )
-            return;
-
-        m_flValue = Clamp( m_flValue + ( nArrow > 0 ? m_flStep : -m_flStep ), m_flMin, m_flMax );
-        if ( m_bInstantApply )
-            UpdateConVar();
-    }
-
-    void SetToDefault() OVERRIDE
-    {
-        if ( m_cvar.IsValid() )
-            m_flValue = m_cvar.GetFloat();
-    }
-
-    void RunAnimations( ButtonState state ) OVERRIDE
-    {
-        BaseClass::RunAnimations( state );
-
-        GAMEPADUI_RUN_ANIMATION_COMMAND( m_colSliderBacking, vgui::AnimationController::INTERPOLATOR_LINEAR );
-        GAMEPADUI_RUN_ANIMATION_COMMAND( m_colSliderFill, vgui::AnimationController::INTERPOLATOR_LINEAR );
-    }
-
-private:
-
-    float m_flValue = 0.0f;
-
-    float m_flMin = 0.0f;
-    float m_flMax = 1.0f;
-    float m_flStep = 0.1f;
-
-    int nTextPrecision = -1;
-    int m_nMouseArrow = 0;
-
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colSliderBacking, "Slider.Backing", "255 255 255 22", SchemeValueTypes::Color );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colSliderFill, "Slider.Fill", "255 255 255 255", SchemeValueTypes::Color );
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flSliderWidth, "Slider.Width", "160", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flSliderHeight, "Slider.Height", "11", SchemeValueTypes::ProportionalFloat );
-
+	{ 0, 4.0f / 3.0f },
+	{ 1, 16.0f / 9.0f },
+	{ 2, 16.0f / 10.0f },
+	{ 2, 1.0f },
 };
 
-class GamepadUISkillySkill : public GamepadUIButton
+static int GetAspectRatioMode( int nWidth, int nHeight )
 {
-public:
-    DECLARE_CLASS_SIMPLE( GamepadUISkillySkill, GamepadUIButton );
+	float flAspect = ( nHeight > 0 ) ? ( (float)nWidth / (float)nHeight ) : ( 4.0f / 3.0f );
+	float flBestDiff = 100000.0f;
+	int nBestMode = 0;
 
-    GamepadUISkillySkill( vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char* pSchemeFile, const char* pCommand, const char* pText, const char* pDescription, const char *pImage, int nSkill )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_Image( pImage )
-        , m_nSkill( nSkill )
-    {
-    }
+	for ( int i = 0; i < (int)ARRAYSIZE( s_AspectRatios ); ++i )
+	{
+		float flDiff = fabsf( s_AspectRatios[i].m_flRatio - flAspect );
+		if ( flDiff < flBestDiff )
+		{
+			flBestDiff = flDiff;
+			nBestMode = s_AspectRatios[i].m_nMode;
+		}
+	}
 
-    GamepadUISkillySkill( vgui::Panel* pParent, vgui::Panel* pActionSignalTarget, const char* pSchemeFile, const char* pCommand, const wchar* pText, const wchar* pDescription, const char *pImage, int nSkill )
-        : BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
-        , m_Image( pImage )
-        , m_nSkill( nSkill )
-    {
-    }
+	return nBestMode;
+}
 
-    void RunAnimations( ButtonState state ) OVERRIDE
-    {
-        BaseClass::RunAnimations( state );
-
-        GAMEPADUI_RUN_ANIMATION_COMMAND( m_colTitleBackground, vgui::AnimationController::INTERPOLATOR_LINEAR );
-        GAMEPADUI_RUN_ANIMATION_COMMAND( m_colDescriptionBackground, vgui::AnimationController::INTERPOLATOR_LINEAR );
-        GAMEPADUI_RUN_ANIMATION_COMMAND( m_colImage, vgui::AnimationController::INTERPOLATOR_LINEAR );
-    }
-
-    ButtonState GetCurrentButtonState() OVERRIDE
-    {
-        if ( _gamepadui_skill.GetInt() == m_nSkill )
-            return ButtonState::Pressed;
-
-        return BaseClass::GetCurrentButtonState();
-    }
-
-    void NavigateTo() OVERRIDE
-    {
-        BaseClass::NavigateTo();
-
-        _gamepadui_skill.SetValue( m_nSkill );
-    }
-
-    void DoClick() OVERRIDE
-    {
-        BaseClass::DoClick();
-
-        _gamepadui_skill.SetValue( m_nSkill );
-    }
-
-    void Paint() OVERRIDE
-    {
-        PaintButton();
-
-        int nTextSizeX, nTextSizeY;
-        vgui::surface()->GetTextSize(GetCurrentButtonState() == ButtonStates::Out ? m_hTextFont : m_hTextFontOver, m_strButtonText.String(), nTextSizeX, nTextSizeY);
-        int y2 = m_flTextOffsetY + m_flHeight / 2 + nTextSizeY / 2;
-
-        vgui::surface()->DrawSetColor(m_colTitleBackground);
-        vgui::surface()->DrawFilledRect(0, m_flTextOffsetY + m_flHeight / 2 - nTextSizeY / 2, nTextSizeX + m_flTextOffsetX * 2, y2);
-
-        vgui::surface()->DrawSetColor(m_colDescriptionBackground);
-        vgui::surface()->DrawFilledRect(0, y2, m_flWidth, m_flHeight + m_flExtraHeight);
-
-        vgui::surface()->DrawSetColor( m_colImage );
-        vgui::surface()->DrawSetTexture( m_Image );
-        vgui::surface()->DrawTexturedRect( m_flWidth / 2 - m_flImageWidth / 2, 0, m_flWidth / 2 + m_flImageWidth / 2, m_flImageHeight );
-        vgui::surface()->DrawSetTexture( 0 );
-
-        PaintText();
-
-        PaintBorders();
-    }
-
-private:
-    GamepadUIImage m_Image;
-
-    int m_nSkill = 0;
-
-    GAMEPADUI_PANEL_PROPERTY( float, m_flImageWidth,  "Button.Image.Width",  "40", SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_PANEL_PROPERTY( float, m_flImageHeight, "Button.Image.Height", "40",  SchemeValueTypes::ProportionalFloat );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colImage, "Button.Image", "255 255 255 255",  SchemeValueTypes::Color );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colTitleBackground, "Button.Title.Background", "0 0 0 0",  SchemeValueTypes::Color );
-    GAMEPADUI_BUTTON_ANIMATED_PROPERTY( Color, m_colDescriptionBackground, "Button.Description.Background", "0 0 0 0",  SchemeValueTypes::Color );
-};
-
+//-----------------------------------------------------------------------------
+// Antialiasing mode table (exact retail table @ 0x2cee00, 16 entries)
+//-----------------------------------------------------------------------------
 struct AAMode_t
 {
-    GamepadUIString strName;
-	int m_nNumSamples;
-	int m_nQualityLevel;
+	GamepadUIString	m_strName;
+	int				m_nNumSamples;
+	int				m_nQualityLevel;
+
+	AAMode_t() : m_nNumSamples( 1 ), m_nQualityLevel( 0 ) {}
 };
 
-int g_nNumAAModes = 0;
-AAMode_t g_AAModes[16];
+static const int MAX_AA_MODES = 16;
+static AAMode_t s_AAModes[MAX_AA_MODES];
+static int s_nAAModeCount = 0;
+static bool s_bAAModesPopulated = false;
 
-void InitAAModes()
+//-----------------------------------------------------------------------------
+// Proxy ConVar getters (exact retail logic @ 0x0c1bf0..0x0c208c)
+//-----------------------------------------------------------------------------
+static int GetWaterDetail()
 {
-    static bool s_bAAModesInitialized = false;
-    if ( s_bAAModesInitialized )
-        return;
-    s_bAAModesInitialized = true;
-
-    g_nNumAAModes = 0;
-
-    g_AAModes[g_nNumAAModes].strName = "#GameUI_None";
-    g_AAModes[g_nNumAAModes].m_nNumSamples = 1;
-	g_AAModes[g_nNumAAModes].m_nQualityLevel = 0;
-	g_nNumAAModes++;
-
-	if ( materials->SupportsMSAAMode(2) )
-	{
-        g_AAModes[g_nNumAAModes].strName = "#GameUI_2X";
-		g_AAModes[g_nNumAAModes].m_nNumSamples = 2;
-		g_AAModes[g_nNumAAModes].m_nQualityLevel = 0;
-		g_nNumAAModes++;
-	}
-
-	if ( materials->SupportsMSAAMode(4) )
-	{
-		g_AAModes[g_nNumAAModes].strName = "#GameUI_4X";
-		g_AAModes[g_nNumAAModes].m_nNumSamples = 4;
-		g_AAModes[g_nNumAAModes].m_nQualityLevel = 0;
-		g_nNumAAModes++;
-	}
-
-	if ( materials->SupportsMSAAMode(6) )
-	{
-		g_AAModes[g_nNumAAModes].strName = "#GameUI_6X";
-		g_AAModes[g_nNumAAModes].m_nNumSamples = 6;
-		g_AAModes[g_nNumAAModes].m_nQualityLevel = 0;
-		g_nNumAAModes++;
-	}
-
-	if ( materials->SupportsCSAAMode(4, 2) )							// nVidia CSAA			"8x"
-	{
-		g_AAModes[g_nNumAAModes].strName = "#GameUI_8X_CSAA";
-		g_AAModes[g_nNumAAModes].m_nNumSamples = 4;
-		g_AAModes[g_nNumAAModes].m_nQualityLevel = 2;
-		g_nNumAAModes++;
-	}
-
-	if ( materials->SupportsCSAAMode(4, 4) )							// nVidia CSAA			"16x"
-	{
-		g_AAModes[g_nNumAAModes].strName = "#GameUI_16X_CSAA";
-		g_AAModes[g_nNumAAModes].m_nNumSamples = 4;
-		g_AAModes[g_nNumAAModes].m_nQualityLevel = 4;
-		g_nNumAAModes++;
-	}
-
-	if ( materials->SupportsMSAAMode(8) )
-	{
-		g_AAModes[g_nNumAAModes].strName = "#GameUI_8X";
-		g_AAModes[g_nNumAAModes].m_nNumSamples = 8;
-		g_AAModes[g_nNumAAModes].m_nQualityLevel = 0;
-		g_nNumAAModes++;
-	}
-
-	if ( materials->SupportsCSAAMode(8, 2) )							// nVidia CSAA			"16xQ"
-	{
-		g_AAModes[g_nNumAAModes].strName = "#GameUI_16XQ_CSAA";
-		g_AAModes[g_nNumAAModes].m_nNumSamples = 8;
-		g_AAModes[g_nNumAAModes].m_nQualityLevel = 2;
-		g_nNumAAModes++;
-	}
+	ConVarRef r_waterforceexpensive( "r_waterforceexpensive" );
+	ConVarRef r_waterforcereflectentities( "r_waterforcereflectentities" );
+	if ( r_waterforcereflectentities.GetInt() != 0 )
+		return 2;
+	return ( r_waterforceexpensive.GetInt() != 0 ) ? 1 : 0;
 }
 
-struct RatioToAspectMode_t
+static int GetShaderDetail()
 {
-	int anamorphic;
-	float aspectRatio;
-};
-RatioToAspectMode_t g_RatioToAspectModes[] =
-{
-	{	0,		4.0f / 3.0f },
-	{	1,		16.0f / 9.0f },
-	{	2,		16.0f / 10.0f },
-	{	2,		1.0f },
-};
+	ConVarRef mat_reducefillrate( "mat_reducefillrate" );
+	ConVarRef r_lightmap_bicubic( "r_lightmap_bicubic" );
+	if ( r_lightmap_bicubic.GetInt() != 0 )
+		return 2;
+	return ( mat_reducefillrate.GetInt() == 0 ) ? 1 : 0;
+}
 
-int GetScreenAspectMode( int width, int height )
+static int GetShadowDetail()
 {
-	float aspectRatio = (float)width / (float)height;
+	ConVarRef r_shadowrendertotexture( "r_shadowrendertotexture" );
+	ConVarRef r_flashlightdepthtexture( "r_flashlightdepthtexture" );
+	if ( r_flashlightdepthtexture.GetInt() != 0 )
+		return 2;
+	return ( r_shadowrendertotexture.GetInt() != 0 ) ? 1 : 0;
+}
 
-	// just find the closest ratio
-	float closestAspectRatioDist = 99999.0f;
-	int closestAnamorphic = 0;
-	for (int i = 0; i < ARRAYSIZE(g_RatioToAspectModes); i++)
+static int GetClassicEffects()
+{
+	ConVarRef r_classic_fire( "r_classic_fire" );
+	return ( r_classic_fire.GetInt() > 0 ) ? 1 : 0;
+}
+
+static int GetAntialiasing()
+{
+	ConVarRef mat_antialias( "mat_antialias" );
+	ConVarRef mat_aaquality( "mat_aaquality" );
+	int nSamples = mat_antialias.GetInt();
+	int nQuality = mat_aaquality.GetInt();
+
+	for ( int i = 0; i < s_nAAModeCount; ++i )
 	{
-		float dist = fabs( g_RatioToAspectModes[i].aspectRatio - aspectRatio );
-		if (dist < closestAspectRatioDist)
-		{
-			closestAspectRatioDist = dist;
-			closestAnamorphic = g_RatioToAspectModes[i].anamorphic;
-		}
+		if ( s_AAModes[i].m_nNumSamples == nSamples && s_AAModes[i].m_nQualityLevel == nQuality )
+			return i;
+	}
+	return 0;
+}
+
+static int GetCurrentAspectRatioMode()
+{
+	if ( !g_pMaterialSystem )
+		return 0;
+	const MaterialSystem_Config_t &config = g_pMaterialSystem->GetCurrentConfigForVideoCard();
+	return GetAspectRatioMode( config.m_VideoMode.m_Width, config.m_VideoMode.m_Height );
+}
+
+static int GetDisplayMode()
+{
+	if ( !g_pMaterialSystem )
+		return 2;
+	const MaterialSystem_Config_t &config = g_pMaterialSystem->GetCurrentConfigForVideoCard();
+	if ( config.Windowed() )
+	{
+		// Bit 18 is MATSYS_VIDCFG_FLAGS_NO_WINDOW_BORDER in HL2 Anniversary engine (retail @ 0xc1e8c)
+		return ( ( config.m_Flags & ( 1u << 18 ) ) != 0 ) ? 1 : 0;
 	}
 
-	return closestAnamorphic;
-}
-
-void OnResolutionsNeedUpdate( IConVar *var, const char *pOldValue, float flOldValue )
-{
-    GamepadUIOptionsPanel* pOptionsPanel = GamepadUIOptionsPanel::GetInstance();
-    if ( pOptionsPanel )
-        pOptionsPanel->UpdateResolutions();
-}
-
-static int GetSDLDisplayIndex()
-{
-#if defined( USE_SDL )
 	static ConVarRef sdl_displayindex( "sdl_displayindex" );
-
-	Assert( sdl_displayindex.IsValid() );
-	return sdl_displayindex.IsValid() ? sdl_displayindex.GetInt() : 0;
-#else
-    return 0;
-#endif
-}
-
-static int GetSDLDisplayIndexFullscreen()
-{
-#if defined( USE_SDL )
-	static ConVarRef sdl_displayindex_fullscreen( "sdl_displayindex_fullscreen" );
-
-	Assert( sdl_displayindex_fullscreen.IsValid() );
-	return sdl_displayindex_fullscreen.IsValid() ? sdl_displayindex_fullscreen.GetInt() : -1;
-#else
-    return -1;
-#endif
-}
-
-int GetCurrentWaterDetail()
-{
-    ConVarRef r_waterforceexpensive( "r_waterforceexpensive" );
-    ConVarRef r_waterforcereflectentities( "r_waterforcereflectentities" );
-
-    if ( r_waterforcereflectentities.GetBool() )
-        return 2;
-
-    if ( r_waterforceexpensive.GetBool() )
-        return 1;
-
-    return 0;
-}
-
-int GetCurrentShadowDetail()
-{
-    ConVarRef r_shadowrendertotexture( "r_shadowrendertotexture" );
-    ConVarRef r_flashlightdepthtexture( "r_flashlightdepthtexture" );
-
-    if ( r_flashlightdepthtexture.GetBool() )
-        return 2;
-
-    if ( r_shadowrendertotexture.GetBool() )
-        return 1;
-
-    return 0;
-}
-
-int GetCurrentShaderDetail()
-{
-    ConVarRef r_lightmap_bicubic( "r_lightmap_bicubic" );
-    ConVarRef mat_reducefillrate( "mat_reducefillrate" );
-
-    // Very High: full shader detail plus bicubic lightmap filtering.
-    if ( !mat_reducefillrate.GetBool() && r_lightmap_bicubic.GetBool() )
-        return 2;
-
-    return mat_reducefillrate.GetBool() ? 0 : 1;
-}
-
-int GetCurrentAntialiasing()
-{
-    ConVarRef mat_antialias( "mat_antialias" );
-    ConVarRef mat_aaquality( "mat_aaquality" );
-    int nAASamples = mat_antialias.GetInt();
-    int nAAQuality = mat_aaquality.GetInt();
-
-	// Run through the AA Modes supported by the device
-    for ( int nAAMode = 0; nAAMode < g_nNumAAModes; nAAMode++ )
+	if ( sdl_displayindex.IsValid() )
 	{
-		// If we found the mode that matches what we're looking for, return the index
-		if ( ( g_AAModes[nAAMode].m_nNumSamples == nAASamples) && ( g_AAModes[nAAMode].m_nQualityLevel == nAAQuality) )
-		{
-			return nAAMode;
-		}
+		return 2 + sdl_displayindex.GetInt();
 	}
-
-	return 0;	// Didn't find what we're looking for, so no AA
+	return 2;
 }
 
-int GetCurrentAspectRatio()
-{
-    const MaterialSystem_Config_t &config = materials->GetCurrentConfigForVideoCard();
-    return GetScreenAspectMode( config.m_VideoMode.m_Width, config.m_VideoMode.m_Height );
-}
-
-int GetCurrentDisplayMode()
-{
-    const MaterialSystem_Config_t &config = materials->GetCurrentConfigForVideoCard();
-    if ( config.Windowed() )
-    {
-#ifdef HL2_RETAIL // SDK2013 does not natively support borderless windowed (Madi)
-        if ( config.NoWindowBorder() )
-            return 1;
-#endif
-
-        return 0;
-    }
-
-#ifdef HL2_RETAIL
-    return 2 + GetSDLDisplayIndex();
-#else
-    // TODO FIXME: SDK2013 uses the inverse here...1 is "windowed" and 0 is "fullscreen" in materialsystem.
-    // but our values mean the opposite in gamepadUI code. (Madi)
-    return 1 + GetSDLDisplayIndex();
-#endif
-}
-
-
-int GetCurrentSoundQuality()
+static int GetSoundQuality()
 {
 	ConVarRef snd_pitchquality( "snd_pitchquality" );
 	ConVarRef dsp_slow_cpu( "dsp_slow_cpu" );
-
-    if ( snd_pitchquality.GetInt() )
-        return 2;
-
-    if ( !dsp_slow_cpu.GetBool() )
-        return 1;
-
-    return 0;
+	if ( snd_pitchquality.GetInt() != 0 )
+		return 2;
+	return ( dsp_slow_cpu.GetInt() == 0 ) ? 1 : 0;
 }
 
-int GetCurrentCloseCaptions()
+static int GetCloseCaptions()
 {
-    ConVarRef closecaption( "closecaption" );
-    ConVarRef cc_subtitles( "cc_subtitles" );
-
-    if ( closecaption.GetBool() )
-        return cc_subtitles.GetBool() ? 1 : 2;
-    return 0;
+	ConVarRef closecaption( "closecaption" );
+	ConVarRef cc_subtitles( "cc_subtitles" );
+	if ( closecaption.GetInt() == 0 )
+		return 0;
+	return ( cc_subtitles.GetInt() == 0 ) ? 2 : 1;
 }
 
-#ifdef HL2_RETAIL
-int GetCurrentHudAspectRatio()
+static int GetHudAspect()
 {
-    ConVarRef hud_aspect( "hud_aspect" );
-    float flHudAspect = hud_aspect.GetFloat();
-	if ( flHudAspect > 0.0f )
+	ConVarRef hud_aspect( "hud_aspect" );
+	float flVal = hud_aspect.GetFloat();
+	if ( flVal <= 0.0f )
+		return 0;
+	if ( flVal < 1.4f )
+		return 1;
+	if ( flVal < 1.7f )
+		return 3;
+	return 2;
+}
+
+static int GetSkill()
+{
+	ConVarRef skill( "skill" );
+	return skill.GetInt();
+}
+
+//-----------------------------------------------------------------------------
+// Proxy ConVar appliers (exact retail logic @ 0x0c2090..0x0c27a9)
+//-----------------------------------------------------------------------------
+static void ApplyAntialiasing()
+{
+	ConVarRef mat_antialias( "mat_antialias" );
+	ConVarRef mat_aaquality( "mat_aaquality" );
+	if ( s_nAAModeCount <= 0 )
+		return;
+
+	int nIdx = clamp( _gamepadui_antialiasing.GetInt(), 0, s_nAAModeCount - 1 );
+	if ( mat_antialias.GetInt() != s_AAModes[nIdx].m_nNumSamples )
+		mat_antialias.SetValue( s_AAModes[nIdx].m_nNumSamples );
+	if ( mat_aaquality.GetInt() != s_AAModes[nIdx].m_nQualityLevel )
+		mat_aaquality.SetValue( s_AAModes[nIdx].m_nQualityLevel );
+}
+
+static void ApplyShaderDetail()
+{
+	ConVarRef mat_reducefillrate( "mat_reducefillrate" );
+	ConVarRef r_lightmap_bicubic( "r_lightmap_bicubic" );
+	int nVal = _gamepadui_shader_detail.GetInt();
+
+	bool bReduce = ( nVal == 0 );
+	bool bBicubic = ( nVal > 1 );
+	if ( ( mat_reducefillrate.GetInt() != 0 ) != bReduce )
+		mat_reducefillrate.SetValue( bReduce ? 1 : 0 );
+	if ( ( r_lightmap_bicubic.GetInt() != 0 ) != bBicubic )
+		r_lightmap_bicubic.SetValue( bBicubic ? 1 : 0 );
+}
+
+static void ApplyWaterDetail()
+{
+	ConVarRef r_waterforceexpensive( "r_waterforceexpensive" );
+	ConVarRef r_waterforcereflectentities( "r_waterforcereflectentities" );
+	int nVal = _gamepadui_water_detail.GetInt();
+
+	bool bExpensive = ( nVal > 0 );
+	bool bReflectEntities = ( nVal > 1 );
+	if ( ( r_waterforceexpensive.GetInt() != 0 ) != bExpensive )
+		r_waterforceexpensive.SetValue( bExpensive ? 1 : 0 );
+	if ( ( r_waterforcereflectentities.GetInt() != 0 ) != bReflectEntities )
+		r_waterforcereflectentities.SetValue( bReflectEntities ? 1 : 0 );
+}
+
+static void ApplyClassicEffects()
+{
+	ConVarRef r_classic_blood( "r_classic_blood" );
+	ConVarRef r_classic_fire( "r_classic_fire" );
+	int nVal = ( _gamepadui_classic_effects.GetInt() > 0 ) ? 2 : 0;
+
+	if ( r_classic_blood.GetInt() != nVal )
+		r_classic_blood.SetValue( nVal );
+	if ( r_classic_fire.GetInt() != nVal )
+		r_classic_fire.SetValue( nVal );
+}
+
+static void ApplyShadowDetail()
+{
+	ConVarRef r_shadowrendertotexture( "r_shadowrendertotexture" );
+	ConVarRef r_flashlightdepthtexture( "r_flashlightdepthtexture" );
+	int nVal = _gamepadui_shadow_detail.GetInt();
+
+	bool bRTT = ( nVal > 0 );
+	bool bDepth = ( nVal > 1 );
+	if ( ( r_shadowrendertotexture.GetInt() != 0 ) != bRTT )
+		r_shadowrendertotexture.SetValue( bRTT ? 1 : 0 );
+	if ( ( r_flashlightdepthtexture.GetInt() != 0 ) != bDepth )
+		r_flashlightdepthtexture.SetValue( bDepth ? 1 : 0 );
+}
+
+static void ApplySoundQuality()
+{
+	ConVarRef snd_pitchquality( "snd_pitchquality" );
+	ConVarRef dsp_slow_cpu( "dsp_slow_cpu" );
+	ConVarRef dsp_enhance_stereo( "dsp_enhance_stereo" );
+	ConVarRef snd_surround_speakers( "snd_surround_speakers" );
+
+	int nQuality = _gamepadui_sound_quality.GetInt();
+	if ( nQuality == 0 )
 	{
-		if ( flHudAspect < 1.4f )
-			return 1;
-		else if (flHudAspect < 1.7f)
-			return 3;
-		else
-			return 2;
+		snd_pitchquality.SetValue( 0 );
+		dsp_slow_cpu.SetValue( 1 );
+	}
+	else if ( nQuality == 1 )
+	{
+		snd_pitchquality.SetValue( 0 );
+		dsp_slow_cpu.SetValue( 0 );
 	}
 	else
-		return 0;
-}
-#endif
-
-int GetCurrentSkill()
-{
-    ConVarRef skill( "skill" );
-    return skill.GetInt();
+	{
+		dsp_enhance_stereo.SetValue( snd_surround_speakers.GetInt() == 0 ? 1 : 0 );
+		snd_pitchquality.SetValue( 1 );
+		dsp_slow_cpu.SetValue( 0 );
+	}
 }
 
-void FlushPendingAntialiasing()
+static void ApplyCloseCaptions()
 {
-    ConVarRef mat_antialias( "mat_antialias" );
-    ConVarRef mat_aaquality( "mat_aaquality" );
+	ConVarRef closecaption( "closecaption" );
+	ConVarRef cc_subtitles( "cc_subtitles" );
 
-    int nAAMode = Clamp( _gamepadui_antialiasing.GetInt(), 0, Max( 0, g_nNumAAModes - 1 ) );
-    if ( mat_antialias.GetInt() != g_AAModes[ nAAMode ].m_nNumSamples )
-        mat_antialias.SetValue( g_AAModes[ nAAMode ].m_nNumSamples );
+	int nMode = _gamepadui_closecaptions.GetInt();
+	int nCC = 0;
+	if ( nMode == 0 )
+	{
+		cc_subtitles.SetValue( 0 );
+		nCC = 0;
+	}
+	else if ( nMode == 1 )
+	{
+		cc_subtitles.SetValue( 1 );
+		nCC = 1;
+	}
+	else
+	{
+		cc_subtitles.SetValue( 0 );
+		nCC = 1;
+	}
 
-    if ( mat_aaquality.GetInt() != g_AAModes[ nAAMode ].m_nQualityLevel )
-        mat_aaquality.SetValue( g_AAModes[ nAAMode ].m_nQualityLevel );
+	char szCmd[64];
+	V_snprintf( szCmd, sizeof( szCmd ), "closecaption %i\n", nCC );
+	if ( GamepadUI::GetInstance().GetEngineClient() )
+	{
+		GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( szCmd );
+	}
 }
 
-void FlushPendingWaterDetail()
+static void ApplyHudAspect()
 {
-    ConVarRef r_waterforceexpensive( "r_waterforceexpensive" );
-    ConVarRef r_waterforcereflectentities( "r_waterforcereflectentities" );
-
-    bool bForceExpensive = _gamepadui_water_detail.GetInt() > 0;
-    bool bForceReflect = _gamepadui_water_detail.GetInt() > 1;
-
-    if ( r_waterforceexpensive.GetBool() != bForceExpensive )
-        r_waterforceexpensive.SetValue( bForceExpensive );
-
-    if ( r_waterforcereflectentities.GetBool() != bForceReflect )
-        r_waterforcereflectentities.SetValue(bForceReflect);
+	ConVarRef hud_aspect( "hud_aspect" );
+	switch ( _gamepadui_hudaspect.GetInt() )
+	{
+	case 1:
+		hud_aspect.SetValue( 4.0f / 3.0f );
+		break;
+	case 2:
+		hud_aspect.SetValue( 16.0f / 9.0f );
+		break;
+	case 3:
+		hud_aspect.SetValue( 1.6f );
+		break;
+	default:
+		hud_aspect.SetValue( 0.0f );
+		break;
+	}
 }
 
-void FlushPendingShadowDetail()
+static void ApplySkill()
 {
-    ConVarRef r_shadowrendertotexture( "r_shadowrendertotexture" );
-    ConVarRef r_flashlightdepthtexture( "r_flashlightdepthtexture" );
-
-    bool bShadowRenderToTexture = _gamepadui_shadow_detail.GetInt() > 0;
-    bool bFlashlightDepthTexture = _gamepadui_shadow_detail.GetInt() > 1;
-
-    if ( r_shadowrendertotexture.GetBool() != bShadowRenderToTexture )
-        r_shadowrendertotexture.SetValue( bShadowRenderToTexture );
-
-    if ( r_flashlightdepthtexture.GetBool() != bFlashlightDepthTexture )
-        r_flashlightdepthtexture.SetValue( bFlashlightDepthTexture );
+	ConVarRef skill( "skill" );
+	skill.SetValue( _gamepadui_skill.GetInt() );
 }
 
-void FlushPendingShaderDetail()
+//-----------------------------------------------------------------------------
+// Helper: parse next token via IVEngineClient::ParseFile (retail @ 0x0c2980)
+//-----------------------------------------------------------------------------
+static const char *Options_ParseToken( const char *pData, char *pToken, int nMaxLen )
 {
-    ConVarRef mat_reducefillrate( "mat_reducefillrate" );
-    ConVarRef r_lightmap_bicubic( "r_lightmap_bicubic" );
-
-    bool bReduceFillRate = _gamepadui_shader_detail.GetInt() < 1;
-    bool bBicubic = _gamepadui_shader_detail.GetInt() > 1;
-
-    if ( mat_reducefillrate.GetBool() != bReduceFillRate )
-        mat_reducefillrate.SetValue( bReduceFillRate );
-
-    if ( r_lightmap_bicubic.GetBool() != bBicubic )
-        r_lightmap_bicubic.SetValue( bBicubic );
+	IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient();
+	if ( !pEngine || !pData )
+		return NULL;
+	return pEngine->ParseFile( pData, pToken, nMaxLen );
 }
 
-void FlushPendingResolution()
+//-----------------------------------------------------------------------------
+// GamepadUIKeyButton
+//-----------------------------------------------------------------------------
+GamepadUIKeyButton::GamepadUIKeyButton(
+	vgui::Panel *pParent,
+	vgui::Panel *pActionSignalTarget,
+	const char *pSchemeFile,
+	const char *pCommand,
+	const char *pText,
+	const char *pDescription,
+	const char *pAction )
+	: BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
+	, m_strAction( pAction ? pAction : "" )
+	, m_strKey( "" )
+	, m_bBinding( false )
+	, m_nSavedCursorX( 0 )
+	, m_nSavedCursorY( 0 )
+	, m_flBindingWidth( 40.0f )
+	, m_flBindingHeight( 40.0f )
+	, m_colBinding( 0, 0, 0, 255 )
 {
-    GamepadUIOptionsPanel *pOptions = GamepadUIOptionsPanel::GetInstance();
-    if ( !pOptions )
-        return;
-
-    GamepadUIWheelyWheel *pResButton = pOptions->GetResolutionButton();
-    if ( !pResButton )
-        return;
-
-    GamepadUIOption *pOption = pResButton->GetOption( _gamepadui_resolution.GetInt() );
-    if ( !pOption )
-        return;
-
-    const MaterialSystem_Config_t &config = materials->GetCurrentConfigForVideoCard();
-    bool bDirty = false;
-
-    if ( GetCurrentDisplayMode() != _gamepadui_displaymode.GetInt() )
-        bDirty = true;
-
-    if ( pOption->userdata.nWidth != config.m_VideoMode.m_Width || pOption->userdata.nHeight != config.m_VideoMode.m_Height )
-        bDirty = true;
-
-    if ( !bDirty )
-        return;
-
-    const int nWidth = pOption->userdata.nWidth;
-    const int nHeight = pOption->userdata.nHeight;
-#ifdef HL2_RETAIL
-    const int nWindowed = _gamepadui_displaymode.GetInt() < 2 ? 1 : 0;
-    const int nBorderless = _gamepadui_displaymode.GetInt() == 1 ? 1 : 0;
-#else
-    // TODO FIXME: SDK2013 uses the inverse here...1 is "windowed" and 0 is "fullscreen" in materialsystem.
-    // but our values mean the opposite in gamepadUI code. (Madi)
-    const int nWindowed = _gamepadui_displaymode.GetInt() == 1 ? 0 /* fullscreen*/ : 1 /* windowed */;
-#endif
-
-    char szCmd[ 256 ];
-
-#ifdef HL2_RETAIL
-	Q_snprintf( szCmd, sizeof( szCmd ), "mat_setvideomode %i %i %i %i\n", nWidth, nHeight, nWindowed, nBorderless );
-#else
-    Q_snprintf( szCmd, sizeof( szCmd ), "mat_setvideomode %i %i %i\n", nWidth, nHeight, nWindowed );
-#endif
-
-	GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( szCmd );
 }
 
-void FlushPendingSoundQuality()
+GamepadUIKeyButton::~GamepadUIKeyButton()
 {
-	ConVarRef snd_pitchquality( "snd_pitchquality" );
-	ConVarRef dsp_slow_cpu( "dsp_slow_cpu" );
-    ConVarRef dsp_enhance_stereo( "dsp_enhance_stereo" );
-    ConVarRef snd_surround_speakers( "snd_surround_speakers" );
-
-    int nSoundQuality = _gamepadui_sound_quality.GetInt();
-    switch ( nSoundQuality )
-    {
-        default:
-        case 2:
-            // Headphones at high quality get enhanced stereo turned on
-            dsp_enhance_stereo.SetValue( snd_surround_speakers.GetInt() == 0 );
-            snd_pitchquality.SetValue( true );
-            dsp_slow_cpu.SetValue( false );
-            break;
-        case 1:
-            snd_pitchquality.SetValue( false );
-            dsp_slow_cpu.SetValue( false );
-            break;
-        case 0:
-            snd_pitchquality.SetValue( false );
-            dsp_slow_cpu.SetValue( true );
-            break;
-    }
 }
 
-void FlushPendingCloseCaptions()
+ButtonState::State GamepadUIKeyButton::GetCurrentButtonState()
 {
-    ConVarRef closecaption( "closecaption" );
-    ConVarRef cc_subtitles( "cc_subtitles" );
-
-    int nCloseCaptions = _gamepadui_closecaptions.GetInt();
-    bool bCloseCaptionConvarValue = false;
-    switch ( nCloseCaptions )
-    {
-        default:
-        case 2:
-            cc_subtitles.SetValue( false );
-            bCloseCaptionConvarValue = true;
-            break;
-        case 1:
-            cc_subtitles.SetValue(true);
-            bCloseCaptionConvarValue = true;
-            break;
-        case 0:
-            cc_subtitles.SetValue(false);
-            bCloseCaptionConvarValue = false;
-            break;
-    }
-
-	// Stuff the close caption change to the console so that it can be
-	// sent to the server (FCVAR_USERINFO) so that you don't have to restart
-	// the level for the change to take effect.
-	char szCmd[ 64 ];
-	Q_snprintf( szCmd, sizeof( szCmd ), "closecaption %i\n", bCloseCaptionConvarValue ? 1 : 0 );
-	GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( szCmd );
+	if ( m_bBinding )
+		return ButtonState::Pressed;
+	if ( s_bBindingKey )
+		return ButtonState::Out;
+	return BaseClass::GetCurrentButtonState();
 }
 
-#ifdef HL2_RETAIL
-void FlushPendingHudAspectRatio()
+void GamepadUIKeyButton::BeginKeyBinding()
 {
-    ConVarRef hud_aspect( "hud_aspect" );
+	if ( s_bBindingKey )
+		return;
 
-    int nHudAspect = _gamepadui_hudaspect.GetInt();
-    switch ( nHudAspect )
-    {
-    default:
-    case 0:
-        hud_aspect.SetValue( 0.0f );
-        break;
-    case 1:
-        hud_aspect.SetValue( 4.0f / 3.0f );
-        break;
-    case 2:
-        hud_aspect.SetValue( 16.0f / 9.0f );
-        break;
-    case 3:
-        hud_aspect.SetValue( 16.0f / 10.0f );
-        break;
-    }
-}
-#endif
+	m_bBinding = true;
+	s_bBindingKey = true;
 
-void FlushPendingSkill()
-{
-    ConVarRef skill( "skill" );
-    skill.SetValue( _gamepadui_skill.GetInt() );
+	if ( g_pInputSystem )
+		g_pInputSystem->SetNovintPure( true );
+
+	if ( GamepadUI::GetInstance().GetEngineClient() )
+		GamepadUI::GetInstance().GetEngineClient()->StartKeyTrapMode();
+
+	vgui::surface()->SetCursor( vgui::dc_none );
+	SetCursor( vgui::dc_none );
+	vgui::input()->GetCursorPos( m_nSavedCursorX, m_nSavedCursorY );
 }
 
-void UpdateHelperConvars()
+void GamepadUIKeyButton::OnMouseDoublePressed( vgui::MouseCode code )
 {
-    _gamepadui_water_detail.SetValue( GetCurrentWaterDetail() );
-    _gamepadui_shadow_detail.SetValue( GetCurrentShadowDetail() );
-    _gamepadui_shader_detail.SetValue( GetCurrentShaderDetail() );
-    _gamepadui_antialiasing.SetValue( GetCurrentAntialiasing() );
-    _gamepadui_aspectratio.SetValue( GetCurrentAspectRatio() );
-    _gamepadui_displaymode.SetValue( GetCurrentDisplayMode() );
-    _gamepadui_sound_quality.SetValue( GetCurrentSoundQuality() );
-    _gamepadui_closecaptions.SetValue( GetCurrentCloseCaptions() );
-#ifdef HL2_RETAIL
-    _gamepadui_hudaspect.SetValue( GetCurrentHudAspectRatio() );
-#endif
-    _gamepadui_skill.SetValue( GetCurrentSkill() );
+	if ( s_bBindingKey )
+		return;
+	BeginKeyBinding();
 }
 
-void FlushHelperConVars()
+void GamepadUIKeyButton::OnKeyCodePressed( vgui::KeyCode code )
 {
-    FlushPendingWaterDetail();
-    FlushPendingShadowDetail();
-    FlushPendingShaderDetail();
-    FlushPendingAntialiasing();
-    FlushPendingResolution();
-    FlushPendingSoundQuality();
-    FlushPendingCloseCaptions();
-#ifdef HL2_RETAIL
-    FlushPendingHudAspectRatio();
-#endif
-    FlushPendingSkill();
+	// Ignore joystick/gamepad/Steam Controller button codes (retail 0xcdcd6..0xcdd0f)
+	if ( IsJoystickButtonCode( code ) || IsSteamControllerCode( code ) )
+	{
+		BaseClass::OnKeyCodePressed( code );
+		return;
+	}
+
+	if ( code == KEY_ENTER )
+	{
+		if ( !s_bBindingKey )
+		{
+			BeginKeyBinding();
+		}
+		return;
+	}
+
+	// Retail clears keybind on KEY_DELETE (0x49 @ 0xcddb0)
+	if ( code == KEY_DELETE )
+	{
+		if ( !s_bBindingKey )
+		{
+			m_strKey = "";
+		}
+		return;
+	}
+
+	BaseClass::OnKeyCodePressed( code );
 }
 
-GamepadUIOptionsPanel::GamepadUIOptionsPanel( vgui::Panel* pParent, const char* pPanelName )
-    : BaseClass( pParent, pPanelName )
+void GamepadUIKeyButton::OnThink()
 {
-    s_pOptionsPanel = this;
+	BaseClass::OnThink();
 
-    vgui::HScheme Scheme = vgui::scheme()->LoadSchemeFromFile( GAMEPADUI_DEFAULT_PANEL_SCHEME, "SchemePanel" );
-    SetScheme( Scheme );
+	if ( !m_bBinding )
+		return;
 
-    GetFrameTitle() = GamepadUIString( "#GameUI_Options" );
-    SetFooterButtons( FooterButtons::Apply | FooterButtons::Back );
+	ButtonCode_t trappedCode = BUTTON_CODE_INVALID;
+	IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient();
+	if ( !pEngine || !pEngine->CheckDoneKeyTrapping( trappedCode ) )
+		return;
 
-    Activate();
+	m_bBinding = false;
+	s_bBindingKey = false;
 
-    InitAAModes();
-    UpdateHelperConvars();
+	vgui::input()->SetMouseCapture( NULL );
+	RequestFocus( 0 );
 
-    LoadOptionTabs( GAMEPADUI_OPTIONS_FILE );
-    FillInBindings();
+	if ( g_pInputSystem )
+		g_pInputSystem->SetNovintPure( false );
 
-    SetActiveTab( GetActiveTab() );
+	vgui::surface()->SetCursor( vgui::dc_arrow );
+	SetCursor( vgui::dc_arrow );
+	vgui::input()->SetCursorPos( m_nSavedCursorX, m_nSavedCursorY );
 
-    UpdateGradients();
+	const char *pszKey = g_pInputSystem ? g_pInputSystem->ButtonCodeToString( trappedCode ) : "";
+	if ( GamepadUIOptionsPanel::s_pOptionsPanel && pszKey )
+	{
+		GamepadUIOptionsPanel::s_pOptionsPanel->ClearDuplicateKeyBind( pszKey );
+	}
+	m_strKey = pszKey ? pszKey : "";
+}
+
+void GamepadUIKeyButton::Paint()
+{
+	BaseClass::Paint();
+
+	if ( m_bBinding )
+	{
+		vgui::surface()->DrawSetColor( m_colBinding );
+		int nX1 = (int)( m_flWidth - m_flTextOffsetX );
+		int nX0 = (int)( ( m_flWidth - m_flTextOffsetX ) - m_flBindingWidth );
+		int nY0 = (int)( ( m_flHeight - m_flBindingHeight ) * 0.5f );
+		int nY1 = (int)( ( m_flHeight + m_flBindingHeight ) * 0.5f );
+		vgui::surface()->DrawFilledRect( nX0, nY0, nX1, nY1 );
+		return;
+	}
+
+	ButtonState::State eState = GetCurrentButtonState();
+
+	wchar_t wszKey[128];
+	wszKey[0] = L'\0';
+	V_UTF8ToUnicode( m_strKey.String(), wszKey, sizeof( wszKey ) );
+	for ( int i = 0; wszKey[i] != L'\0'; ++i )
+	{
+		wszKey[i] = (wchar_t)towupper( wszKey[i] );
+	}
+
+	vgui::HFont hFont = ( eState != ButtonState::Out && m_hTextFontOver != vgui::INVALID_FONT ) ? m_hTextFontOver : m_hTextFont;
+	vgui::surface()->DrawSetTextColor( m_colTextColor );
+	vgui::surface()->DrawSetTextFont( hFont );
+
+	int nTextW = 0, nTextH = 0;
+	vgui::surface()->GetTextSize( hFont, wszKey, nTextW, nTextH );
+
+	int nX = (int)( m_flWidth - (float)nTextW - m_flTextOffsetX );
+	int nY = (int)( m_flHeight * 0.5f - (float)( nTextH / 2 ) );
+	vgui::surface()->DrawSetTextPos( nX, nY );
+	vgui::surface()->DrawPrintText( wszKey, (int)wcslen( wszKey ) );
+}
+
+//-----------------------------------------------------------------------------
+// GamepadUIConvarButton
+//-----------------------------------------------------------------------------
+GamepadUIConvarButton::GamepadUIConvarButton(
+	vgui::Panel *pParent,
+	vgui::Panel *pActionSignalTarget,
+	const char *pSchemeFile,
+	const char *pCommand,
+	const char *pText,
+	const char *pDescription,
+	const char *pConvarName,
+	const char *pDependsOn,
+	bool bInstantApply )
+	: BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
+	, m_ConVarRef( pConvarName ? pConvarName : "" )
+	, m_strDependsOn( pDependsOn ? pDependsOn : "" )
+	, m_bInstantApply( bInstantApply )
+{
+}
+
+GamepadUIConvarButton::~GamepadUIConvarButton()
+{
+}
+
+const char *GamepadUIConvarButton::GetConvarName() const
+{
+	return m_ConVarRef.IsValid() ? m_ConVarRef.GetName() : "";
+}
+
+//-----------------------------------------------------------------------------
+// GamepadUIWheelyWheel
+//-----------------------------------------------------------------------------
+GamepadUIWheelyWheel::GamepadUIWheelyWheel(
+	vgui::Panel *pParent,
+	vgui::Panel *pActionSignalTarget,
+	const char *pSchemeFile,
+	const char *pCommand,
+	const char *pText,
+	const char *pDescription,
+	const char *pConvarName,
+	const char *pDependsOn,
+	bool bInstantApply,
+	bool bSignOnly )
+	: BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription, pConvarName, pDependsOn, bInstantApply )
+	, m_bSignOnly( bSignOnly )
+	, m_nCurrentOption( 0 )
+{
+}
+
+GamepadUIWheelyWheel::~GamepadUIWheelyWheel()
+{
+}
+
+void GamepadUIWheelyWheel::AddOption( const char *pszLocalizedOrRawName, int nValue, int nWidth, int nHeight )
+{
+	Option_t opt;
+	opt.m_strName.SetString( pszLocalizedOrRawName ? pszLocalizedOrRawName : "" );
+	opt.m_nValue = nValue;
+	opt.m_nWidth = nWidth;
+	opt.m_nHeight = nHeight;
+	m_Options.AddToTail( opt );
+}
+
+void GamepadUIWheelyWheel::AddOptionW( const wchar_t *pwszName, int nValue, int nWidth, int nHeight )
+{
+	Option_t opt;
+	opt.m_strName.SetString( pwszName ? pwszName : L"" );
+	opt.m_nValue = nValue;
+	opt.m_nWidth = nWidth;
+	opt.m_nHeight = nHeight;
+	m_Options.AddToTail( opt );
+}
+
+const GamepadUIWheelyWheel::Option_t *GamepadUIWheelyWheel::GetOption( int nIndex ) const
+{
+	if ( nIndex < 0 || nIndex >= m_Options.Count() )
+		return NULL;
+	return &m_Options[nIndex];
+}
+
+bool GamepadUIWheelyWheel::IsConvarDirty()
+{
+	if ( !m_ConVarRef.IsValid() || m_Options.Count() <= 0 )
+		return false;
+
+	int nCurVal = m_bSignOnly
+		? ( ( m_ConVarRef.GetFloat() >= 0.0f ) ? 1 : -1 )
+		: m_ConVarRef.GetInt();
+
+	int nIdx = clamp( m_nCurrentOption, 0, m_Options.Count() - 1 );
+	return m_Options[nIdx].m_nValue != nCurVal;
+}
+
+void GamepadUIWheelyWheel::ApplyConvar()
+{
+	if ( !IsConvarDirty() )
+		return;
+
+	int nIdx = clamp( m_nCurrentOption, 0, m_Options.Count() - 1 );
+	if ( m_bSignOnly )
+	{
+		float flMag = fabsf( m_ConVarRef.GetFloat() );
+		m_ConVarRef.SetValue( flMag * (float)m_Options[nIdx].m_nValue );
+	}
+	else
+	{
+		m_ConVarRef.SetValue( m_Options[nIdx].m_nValue );
+	}
+}
+
+void GamepadUIWheelyWheel::UpdateConvar()
+{
+	if ( !m_ConVarRef.IsValid() || m_Options.Count() <= 0 )
+		return;
+
+	int nCurVal = m_bSignOnly
+		? ( ( m_ConVarRef.GetFloat() >= 0.0f ) ? 1 : -1 )
+		: m_ConVarRef.GetInt();
+
+	for ( int i = 0; i < m_Options.Count(); ++i )
+	{
+		if ( m_Options[i].m_nValue == nCurVal )
+		{
+			m_nCurrentOption = i;
+		}
+	}
+}
+
+bool GamepadUIWheelyWheel::IsTruthy()
+{
+	if ( m_nCurrentOption < 0 || m_nCurrentOption >= m_Options.Count() )
+		return false;
+	return m_Options[m_nCurrentOption].m_nValue != 0;
+}
+
+void GamepadUIWheelyWheel::OnKeyCodePressed( vgui::KeyCode code )
+{
+	ButtonCode_t baseCode = GamepadUI_NormalizeJoystickCode( code );
+
+	bool bLeft = ( baseCode == KEY_LEFT || baseCode == KEY_XBUTTON_LEFT || baseCode == KEY_XSTICK1_LEFT
+		|| baseCode == STEAMCONTROLLER_DPAD_LEFT || baseCode == STEAMCONTROLLER_LEFT_PAD_LEFT || baseCode == STEAMCONTROLLER_RIGHT_PAD_LEFT );
+	if ( bLeft )
+	{
+		--m_nCurrentOption;
+		if ( m_nCurrentOption < 0 )
+		{
+			m_nCurrentOption = MAX( 0, m_Options.Count() - 1 );
+		}
+		if ( m_bInstantApply )
+		{
+			ApplyConvar();
+		}
+		return;
+	}
+
+	bool bRight = ( baseCode == KEY_RIGHT || baseCode == KEY_XBUTTON_RIGHT || baseCode == KEY_XSTICK1_RIGHT
+		|| baseCode == STEAMCONTROLLER_DPAD_RIGHT || baseCode == STEAMCONTROLLER_LEFT_PAD_RIGHT || baseCode == STEAMCONTROLLER_RIGHT_PAD_RIGHT );
+	if ( bRight )
+	{
+		if ( m_Options.Count() > 0 )
+		{
+			m_nCurrentOption = ( m_nCurrentOption + 1 ) % m_Options.Count();
+		}
+		if ( m_bInstantApply )
+		{
+			ApplyConvar();
+		}
+		return;
+	}
+
+	BaseClass::OnKeyCodePressed( code );
+}
+
+void GamepadUIWheelyWheel::Paint()
+{
+	BaseClass::Paint();
+
+	if ( m_nCurrentOption < 0 || m_nCurrentOption >= m_Options.Count() )
+		return;
+
+	const Option_t &opt = m_Options[m_nCurrentOption];
+	ButtonState::State eState = GetCurrentButtonState();
+
+	int nTextW = 0, nTextH = 0;
+	vgui::surface()->GetTextSize( m_hTextFont, opt.m_strName.String(), nTextW, nTextH );
+
+	int nChevronW = vgui::surface()->GetCharacterWidth( m_hTextFont, L'<' )
+		+ vgui::surface()->GetCharacterWidth( m_hTextFont, L' ' );
+
+	int nY = (int)( m_flTextOffsetY - (float)( nTextH / 2 ) + m_flHeight * 0.5f );
+	vgui::surface()->DrawSetTextColor( m_colTextColor );
+	vgui::surface()->DrawSetTextFont( m_hTextFont );
+
+	if ( eState != ButtonState::Out )
+	{
+		int nLeftX = (int)( m_flWidth - (float)nTextW - ( m_flTextOffsetX + (float)( nChevronW * 2 ) ) );
+		vgui::surface()->DrawSetTextPos( nLeftX, nY );
+		vgui::surface()->DrawPrintText( L"< ", 2 );
+	}
+
+	int nValX = (int)( m_flWidth - (float)nTextW - ( m_flTextOffsetX + (float)nChevronW ) );
+	vgui::surface()->DrawSetTextPos( nValX, nY );
+	vgui::surface()->DrawPrintText( opt.m_strName.String(), opt.m_strName.Length() );
+
+	if ( eState != ButtonState::Out )
+	{
+		int nRightX = (int)( m_flWidth - m_flTextOffsetX - (float)nChevronW );
+		vgui::surface()->DrawSetTextPos( nRightX, nY );
+		vgui::surface()->DrawPrintText( L" >", 2 );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// GamepadUISlideySlide
+//-----------------------------------------------------------------------------
+GamepadUISlideySlide::GamepadUISlideySlide(
+	vgui::Panel *pParent,
+	vgui::Panel *pActionSignalTarget,
+	const char *pSchemeFile,
+	const char *pCommand,
+	const char *pText,
+	const char *pDescription,
+	const char *pConvarName,
+	const char *pDependsOn,
+	bool bInstantApply,
+	float flMin,
+	float flMax,
+	float flStep,
+	int nTextPrecision )
+	: BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription, pConvarName, pDependsOn, bInstantApply )
+	, m_flValue( 0.0f )
+	, m_flMin( flMin )
+	, m_flMax( flMax )
+	, m_flStep( flStep )
+	, m_nTextPrecision( nTextPrecision )
+	, m_flSliderBackingAnimationDuration( 0.2f )
+	, m_flSliderFillAnimationDuration( 0.2f )
+	, m_flSliderWidth( 160.0f )
+	, m_flSliderHeight( 11.0f )
+{
+	m_colSliderBacking = Color( 255, 255, 255, 22 );
+	m_colSliderFill = Color( 255, 255, 255, 255 );
+	for ( int i = 0; i < ButtonState::Count; ++i )
+	{
+		m_colSliderBackings[i] = Color( 255, 255, 255, 22 );
+		m_colSliderFills[i] = Color( 255, 255, 255, 255 );
+	}
+
+	SCHEME_MEMBER_COLOR( GamepadUISlideySlide, m_colSliderBacking, "Slider.Backing.Out", "255 255 255 22" );
+	SCHEME_MEMBER_COLOR( GamepadUISlideySlide, m_colSliderBackings[ButtonState::Out], "Slider.Backing.Out", "255 255 255 22" );
+	SCHEME_MEMBER_COLOR( GamepadUISlideySlide, m_colSliderBackings[ButtonState::Over], "Slider.Backing.Over", "255 255 255 22" );
+	SCHEME_MEMBER_COLOR( GamepadUISlideySlide, m_colSliderBackings[ButtonState::Pressed], "Slider.Backing.Pressed", "255 255 255 22" );
+	SCHEME_MEMBER_FLOAT( GamepadUISlideySlide, m_flSliderBackingAnimationDuration, "Slider.Backing.Animation.Duration", "0.2" );
+
+	SCHEME_MEMBER_COLOR( GamepadUISlideySlide, m_colSliderFill, "Slider.Fill.Out", "255 255 255 255" );
+	SCHEME_MEMBER_COLOR( GamepadUISlideySlide, m_colSliderFills[ButtonState::Out], "Slider.Fill.Out", "255 255 255 255" );
+	SCHEME_MEMBER_COLOR( GamepadUISlideySlide, m_colSliderFills[ButtonState::Over], "Slider.Fill.Over", "255 255 255 255" );
+	SCHEME_MEMBER_COLOR( GamepadUISlideySlide, m_colSliderFills[ButtonState::Pressed], "Slider.Fill.Pressed", "255 255 255 255" );
+	SCHEME_MEMBER_FLOAT( GamepadUISlideySlide, m_flSliderFillAnimationDuration, "Slider.Fill.Animation.Duration", "0.2" );
+
+	UpdateConvar();
+}
+
+GamepadUISlideySlide::~GamepadUISlideySlide()
+{
+}
+
+bool GamepadUISlideySlide::IsConvarDirty()
+{
+	if ( !m_ConVarRef.IsValid() )
+		return false;
+	return m_ConVarRef.GetFloat() != m_flValue;
+}
+
+void GamepadUISlideySlide::ApplyConvar()
+{
+	if ( !IsConvarDirty() )
+		return;
+	m_ConVarRef.SetValue( m_flValue );
+}
+
+void GamepadUISlideySlide::UpdateConvar()
+{
+	if ( !m_ConVarRef.IsValid() )
+		return;
+	m_flValue = m_ConVarRef.GetFloat();
+}
+
+void GamepadUISlideySlide::RunAnimations( ButtonState::State state )
+{
+	BaseClass::RunAnimations( state );
+
+	vgui::AnimationController *pAnim = GamepadUI::GetInstance().GetAnimationController();
+	if ( pAnim )
+	{
+		pAnim->RunAnimationCommand( this, "m_colSliderBacking", m_colSliderBackings[state], 0.0f, m_flSliderBackingAnimationDuration, vgui::AnimationController::INTERPOLATOR_LINEAR );
+		pAnim->RunAnimationCommand( this, "m_colSliderFill", m_colSliderFills[state], 0.0f, m_flSliderFillAnimationDuration, vgui::AnimationController::INTERPOLATOR_LINEAR );
+	}
+}
+
+void GamepadUISlideySlide::OnKeyCodePressed( vgui::KeyCode code )
+{
+	ButtonCode_t baseCode = GamepadUI_NormalizeJoystickCode( code );
+
+	bool bLeft = ( baseCode == KEY_LEFT || baseCode == KEY_XBUTTON_LEFT || baseCode == KEY_XSTICK1_LEFT
+		|| baseCode == STEAMCONTROLLER_DPAD_LEFT || baseCode == STEAMCONTROLLER_LEFT_PAD_LEFT || baseCode == STEAMCONTROLLER_RIGHT_PAD_LEFT );
+	if ( bLeft )
+	{
+		m_flValue = clamp( m_flValue - m_flStep, m_flMin, m_flMax );
+		if ( m_bInstantApply )
+		{
+			ApplyConvar();
+		}
+		return;
+	}
+
+	bool bRight = ( baseCode == KEY_RIGHT || baseCode == KEY_XBUTTON_RIGHT || baseCode == KEY_XSTICK1_RIGHT
+		|| baseCode == STEAMCONTROLLER_DPAD_RIGHT || baseCode == STEAMCONTROLLER_LEFT_PAD_RIGHT || baseCode == STEAMCONTROLLER_RIGHT_PAD_RIGHT );
+	if ( bRight )
+	{
+		m_flValue = clamp( m_flValue + m_flStep, m_flMin, m_flMax );
+		if ( m_bInstantApply )
+		{
+			ApplyConvar();
+		}
+		return;
+	}
+
+	BaseClass::OnKeyCodePressed( code );
+}
+
+void GamepadUISlideySlide::Paint()
+{
+	BaseClass::Paint();
+
+	if ( m_nTextPrecision >= 0 )
+	{
+		wchar_t wszVal[1024];
+		V_snwprintf( wszVal, ARRAYSIZE( wszVal ), L"%.*f", m_nTextPrecision, (double)m_flValue );
+
+		int nTextW = 0, nTextH = 0;
+		vgui::surface()->GetTextSize( m_hTextFont, wszVal, nTextW, nTextH );
+
+		int nTextX = (int)( m_flWidth - (float)nTextW - ( m_flTextOffsetX * 2.0f + m_flSliderWidth ) );
+		int nTextY = (int)( m_flHeight * 0.5f - (float)( nTextH / 2 ) );
+		vgui::surface()->DrawSetTextColor( m_colTextColor );
+		vgui::surface()->DrawSetTextFont( m_hTextFont );
+		vgui::surface()->DrawSetTextPos( nTextX, nTextY );
+		vgui::surface()->DrawPrintText( wszVal, (int)wcslen( wszVal ) );
+	}
+
+	float flRight = m_flWidth - m_flTextOffsetX;
+	float flLeft = flRight - m_flSliderWidth;
+	float flTop = ( m_flHeight - m_flSliderHeight ) * 0.5f;
+	float flBottom = ( m_flHeight + m_flSliderHeight ) * 0.5f;
+
+	vgui::surface()->DrawSetColor( m_colSliderBacking );
+	vgui::surface()->DrawFilledRect( (int)flLeft, (int)flTop, (int)flRight, (int)flBottom );
+
+	float flRange = m_flMax - m_flMin;
+	float flFrac = ( flRange > 0.0f ) ? ( ( m_flValue - m_flMin ) / flRange ) : 0.0f;
+	float flFillRight = flRight - ( 1.0f - flFrac ) * m_flSliderWidth;
+
+	vgui::surface()->DrawSetColor( m_colSliderFill );
+	vgui::surface()->DrawFilledRect( (int)flLeft, (int)flTop, (int)flFillRight, (int)flBottom );
+}
+
+//-----------------------------------------------------------------------------
+// GamepadUISkillySkill
+//-----------------------------------------------------------------------------
+GamepadUISkillySkill::GamepadUISkillySkill(
+	vgui::Panel *pParent,
+	vgui::Panel *pActionSignalTarget,
+	const char *pSchemeFile,
+	const char *pCommand,
+	const char *pText,
+	const char *pDescription,
+	const char *pImage,
+	int nSkill )
+	: BaseClass( pParent, pActionSignalTarget, pSchemeFile, pCommand, pText, pDescription )
+	, m_Image( pImage )
+	, m_nSkill( nSkill )
+	, m_flImageWidth( 40.0f )
+	, m_flImageHeight( 40.0f )
+	, m_flImageAnimationDuration( 0.2f )
+	, m_flTitleBackgroundAnimationDuration( 0.2f )
+	, m_flDescriptionBackgroundAnimationDuration( 0.2f )
+{
+	m_colImage = Color( 255, 255, 255, 255 );
+	m_colTitleBackground = Color( 0, 0, 0, 0 );
+	m_colDescriptionBackground = Color( 0, 0, 0, 0 );
+	for ( int i = 0; i < ButtonState::Count; ++i )
+	{
+		m_colImages[i] = Color( 255, 255, 255, 255 );
+		m_colTitleBackgrounds[i] = Color( 0, 0, 0, 0 );
+		m_colDescriptionBackgrounds[i] = Color( 0, 0, 0, 0 );
+	}
+
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colImage, "Button.Image.Out", "255 255 255 255" );
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colImages[ButtonState::Out], "Button.Image.Out", "255 255 255 255" );
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colImages[ButtonState::Over], "Button.Image.Over", "255 255 255 255" );
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colImages[ButtonState::Pressed], "Button.Image.Pressed", "255 255 255 255" );
+	SCHEME_MEMBER_FLOAT( GamepadUISkillySkill, m_flImageAnimationDuration, "Button.Image.Animation.Duration", "0.2" );
+
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colTitleBackground, "Button.Title.Background.Out", "0 0 0 0" );
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colTitleBackgrounds[ButtonState::Out], "Button.Title.Background.Out", "0 0 0 0" );
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colTitleBackgrounds[ButtonState::Over], "Button.Title.Background.Over", "0 0 0 0" );
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colTitleBackgrounds[ButtonState::Pressed], "Button.Title.Background.Pressed", "0 0 0 0" );
+	SCHEME_MEMBER_FLOAT( GamepadUISkillySkill, m_flTitleBackgroundAnimationDuration, "Button.Title.Background.Animation.Duration", "0.2" );
+
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colDescriptionBackground, "Button.Description.Background.Out", "0 0 0 0" );
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colDescriptionBackgrounds[ButtonState::Out], "Button.Description.Background.Out", "0 0 0 0" );
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colDescriptionBackgrounds[ButtonState::Over], "Button.Description.Background.Over", "0 0 0 0" );
+	SCHEME_MEMBER_COLOR( GamepadUISkillySkill, m_colDescriptionBackgrounds[ButtonState::Pressed], "Button.Description.Background.Pressed", "0 0 0 0" );
+	SCHEME_MEMBER_FLOAT( GamepadUISkillySkill, m_flDescriptionBackgroundAnimationDuration, "Button.Description.Background.Animation.Duration", "0.2" );
+
+	// Retail disables mouse-hover navigation on skill cards (0x0c70f7)
+	m_bAllowMouseNav = false;
+}
+
+GamepadUISkillySkill::~GamepadUISkillySkill()
+{
+}
+
+ButtonState::State GamepadUISkillySkill::GetCurrentButtonState()
+{
+	if ( _gamepadui_skill.GetInt() == m_nSkill )
+		return ButtonState::Pressed;
+	return BaseClass::GetCurrentButtonState();
+}
+
+void GamepadUISkillySkill::NavigateTo()
+{
+	BaseClass::NavigateTo();
+	_gamepadui_skill.SetValue( m_nSkill );
+}
+
+void GamepadUISkillySkill::DoClick()
+{
+	BaseClass::DoClick();
+	_gamepadui_skill.SetValue( m_nSkill );
+}
+
+void GamepadUISkillySkill::RunAnimations( ButtonState::State state )
+{
+	BaseClass::RunAnimations( state );
+
+	vgui::AnimationController *pAnim = GamepadUI::GetInstance().GetAnimationController();
+	if ( pAnim )
+	{
+		pAnim->RunAnimationCommand( this, "m_colTitleBackground", m_colTitleBackgrounds[state], 0.0f, m_flTitleBackgroundAnimationDuration, vgui::AnimationController::INTERPOLATOR_LINEAR );
+		pAnim->RunAnimationCommand( this, "m_colDescriptionBackground", m_colDescriptionBackgrounds[state], 0.0f, m_flDescriptionBackgroundAnimationDuration, vgui::AnimationController::INTERPOLATOR_LINEAR );
+		pAnim->RunAnimationCommand( this, "m_colImage", m_colImages[state], 0.0f, m_flImageAnimationDuration, vgui::AnimationController::INTERPOLATOR_LINEAR );
+	}
+}
+
+void GamepadUISkillySkill::Paint()
+{
+	PaintButton();
+
+	ButtonState::State eState = GetCurrentButtonState();
+	vgui::HFont hFont = ( eState != ButtonState::Out && m_hTextFontOver != vgui::INVALID_FONT ) ? m_hTextFontOver : m_hTextFont;
+
+	int nTextW = 0, nTextH = 0;
+	vgui::surface()->GetTextSize( hFont, m_strButtonText.String(), nTextW, nTextH );
+
+	int nTitleBottom = (int)( m_flHeight * 0.5f + m_flTextOffsetY + (float)( nTextH / 2 ) );
+	int nTitleTop = (int)( m_flHeight * 0.5f + m_flTextOffsetY - (float)( nTextH / 2 ) );
+	int nTitleRight = (int)( m_flTextOffsetX * 2.0f + (float)nTextW );
+
+	// Title background band
+	vgui::surface()->DrawSetColor( m_colTitleBackground );
+	vgui::surface()->DrawFilledRect( 0, nTitleTop, nTitleRight, nTitleBottom );
+
+	// Description background band
+	vgui::surface()->DrawSetColor( m_colDescriptionBackground );
+	vgui::surface()->DrawFilledRect( 0, nTitleBottom, (int)m_flWidth, (int)( m_flHeight + m_flExtraHeight ) );
+
+	// Centered skill icon image
+	vgui::surface()->DrawSetColor( m_colImage );
+	vgui::surface()->DrawSetTexture( m_Image.GetTextureId() );
+	int nImgX0 = (int)( ( m_flWidth - m_flImageWidth ) * 0.5f );
+	int nImgX1 = (int)( ( m_flWidth + m_flImageWidth ) * 0.5f );
+	vgui::surface()->DrawTexturedRect( nImgX0, 0, nImgX1, (int)m_flImageHeight );
+	vgui::surface()->DrawSetTexture( 0 );
+
+	PaintText();
+	PaintBorders();
+}
+
+//-----------------------------------------------------------------------------
+// GamepadUIOptionsPanel
+//-----------------------------------------------------------------------------
+GamepadUIOptionsPanel::GamepadUIOptionsPanel( vgui::Panel *pParent, const char *pPanelName )
+	: BaseClass( pParent, pPanelName )
+	, m_flTabsOffsetX( 0.0f )
+	, m_flTabsOffsetY( 0.0f )
+	, m_flOptionsFade( 80.0f )
+	, m_flScrollBarOffsetX( 10.0f )
+	, m_flScrollBarWidth( 80.0f )
+	, m_flScrollBarHeight( 80.0f )
+	, m_nTabCount( 0 )
+	, m_pResolutionButton( NULL )
+{
+	s_pOptionsPanel = this;
+
+	vgui::HScheme hScheme = vgui::scheme()->LoadSchemeFromFile( "gamepadui/schemepanel.res", "SchemePanel" );
+	SetScheme( hScheme );
+
+	m_strTitle.SetString( "#GameUI_Options" );
+
+	SetFooterButtons( FooterButtons::Back | FooterButtons::Apply, FooterButtons::None );
+	Activate();
+
+	if ( !s_bAAModesPopulated )
+	{
+		PopulateAAModes();
+	}
+
+	UpdateAllProxyConvars();
+	BuildOptions( "gamepadui/options.res" );
+	PopulateKeyBindings();
+	ChangeTab( GetCurrentTab() );
+	UpdateGradients();
 }
 
 GamepadUIOptionsPanel::~GamepadUIOptionsPanel()
 {
-    s_pOptionsPanel = NULL;
-}
-
-void GamepadUIOptionsPanel::OnThink()
-{
-    BaseClass::OnThink();
-
-    LayoutCurrentTab();
-}
-
-void GamepadUIOptionsPanel::Paint()
-{
-    BaseClass::Paint();
-
-    if ( !m_nTabCount )
-        return;
-
-    const int nLastTabX = m_flTabsOffsetX + m_nTabCount * m_Tabs[0].pTabButton->GetWide();
-
-    const int nTabSize = m_Tabs[0].pTabButton->GetTall();
-    const int nGlyphSize = nTabSize * 0.90f;
-    const int nGlyphOffsetX = nGlyphSize / 4.0f;
-    const int nGlyphOffsetY = nTabSize - nGlyphSize;
-
-    if ( m_leftGlyph.SetupGlyph( nGlyphSize, "menu_lb", true ) )
-        m_leftGlyph.PaintGlyph( m_flTabsOffsetX - nGlyphSize - nGlyphOffsetX, m_flTabsOffsetY + nGlyphOffsetY / 2, nGlyphSize, 255 );
-
-    if ( m_rightGlyph.SetupGlyph( nGlyphSize, "menu_rb", true ) )
-        m_rightGlyph.PaintGlyph( nLastTabX + nGlyphOffsetX, m_flTabsOffsetY + nGlyphOffsetY / 2, nGlyphSize, 255 );
+	if ( s_pOptionsPanel == this )
+	{
+		s_pOptionsPanel = NULL;
+	}
 }
 
 void GamepadUIOptionsPanel::UpdateGradients()
 {
-    const float flTime = GamepadUI::GetInstance().GetTime();
-    GamepadUI::GetInstance().GetGradientHelper()->ResetTargets( flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Up, { 1.0f, 1.0f }, flTime );
-    GamepadUI::GetInstance().GetGradientHelper()->SetTargetGradient( GradientSide::Down, { 1.0f, 0.5f }, flTime );
+	float flTime = GamepadUI::GetInstance().GetTime();
+	GamepadUIGradientHelper &gradients = GamepadUI::GetInstance().GetGradientHelper();
+
+	gradients.ResetTargets( flTime );
+	gradients.SetTargetGradient( GamepadUIGradientSides::Up, { 1.0f, 1.0f }, flTime );
+	gradients.SetTargetGradient( GamepadUIGradientSides::Down, { 1.0f, 0.5f }, flTime );
 }
 
-void GamepadUIOptionsPanel::LayoutCurrentTab()
+int GamepadUIOptionsPanel::GetCurrentTab() const
 {
-    int nParentW, nParentH;
-	GetParent()->GetSize( nParentW, nParentH );
-
-    int x = m_flTabsOffsetX;
-    int y = 0;
-    for ( int i = 0; i < m_nTabCount; i++ )
-    {
-        GamepadUITab& tab = m_Tabs[ i ];
-        tab.pTabButton->SetPos( x, m_flTabsOffsetY );
-        tab.pTabButton->SetVisible( true );
-        x += tab.pTabButton->GetWide();
-        y = m_flTabsOffsetY + tab.pTabButton->GetTall();
-
-        for ( GamepadUIButton *pButton : tab.pButtons )
-            pButton->SetVisible( false );
-    }
-
-    int yMax = 0;
-    int nActiveTab = GetActiveTab();
-    {
-        int nScrollCount = m_Tabs[nActiveTab].pButtons.Count() - 8;
-        for ( int i = 0; i < m_Tabs[nActiveTab].pButtons.Count(); i++ )
-        {
-            GamepadUIButton *pButton = m_Tabs[ nActiveTab ].pButtons[ i ];
-            if ( i < nScrollCount )
-                yMax += pButton->GetTall();
-        }
-        m_Tabs[ nActiveTab ].ScrollState.UpdateScrollBounds( 0.0f, yMax );
-    }
-
-    int i = 0;
-    int previousSizes = 0;
-    int buttonWide = 0;
-    for ( GamepadUIButton *pButton : m_Tabs[ nActiveTab ].pButtons )
-    {
-        int fade = 255;
-
-        int buttonY = y;
-        int buttonX = m_flTabsOffsetX;
-        if ( m_Tabs[ nActiveTab ].bHorizontal )
-        {
-            buttonX += previousSizes;
-        }
-        else
-        {
-            buttonY = y + previousSizes - m_Tabs[nActiveTab].ScrollState.GetScrollProgress();
-            if ( buttonY < y )
-                fade = RemapValClamped( y - buttonY, m_flOptionsFade - pButton->GetTall(), 0, 0, 255 );
-            else if ( buttonY > ( nParentH - m_flFooterButtonsOffsetY - m_nFooterButtonHeight - m_flOptionsFade ) )
-                fade = RemapValClamped( ( nParentH - m_flFooterButtonsOffsetY - m_nFooterButtonHeight ) - ( buttonY + pButton->GetTall() ), 0, m_flOptionsFade, 0, 255 );
-            if ( ( pButton->HasFocus() && pButton->IsEnabled() ) && fade != 0 )
-                fade = 255;
-        }
-
-        GamepadUIConvarButton* pCvarButton = dynamic_cast<GamepadUIConvarButton*>(pButton);
-        bool bHasDependencies = true;
-        if ( pCvarButton )
-        {
-            const char *pszDependentCVar = pCvarButton->GetDependentCVar();
-            if ( pszDependentCVar && *pszDependentCVar )
-            {
-                bHasDependencies = false;
-
-                bool bFound = false;
-
-                for ( GamepadUIButton *pOtherButton : m_Tabs[ nActiveTab ].pButtons )
-                {
-                    GamepadUIConvarButton* pOtherCvarButton = dynamic_cast<GamepadUIConvarButton*>(pOtherButton);
-                    if ( pOtherCvarButton )
-                    {
-                        const char* pszConVarName = pOtherCvarButton->GetConVarName();
-                        if ( pszConVarName && *pszConVarName && !V_strcmp( pszDependentCVar, pszConVarName ) )
-                        {
-                            bHasDependencies = pOtherCvarButton->IsConVarEnabled();
-                            bFound = true;
-                            break;
-                        }
-                    }
-                }
-
-                if ( !bFound )
-                {
-                    ConVarRef cvar(pszDependentCVar);
-                    bHasDependencies = cvar.GetBool();
-                }
-            }
-        }
-
-        pButton->SetAlpha(fade);
-        pButton->SetVisible(bHasDependencies);
-        pButton->SetPos( buttonX, buttonY );
-
-        if ( pButton->IsEnabled() && pButton->IsVisible() && fade && m_Tabs[nActiveTab].bAlternating)
-        {
-            buttonWide = pButton->GetWide();
-            if ( i % 2 )
-                vgui::surface()->DrawSetColor( Color( 0, 0, 0, ( 20 * Min( 255, fade + 127 ) ) / 255 ) );
-            else
-                vgui::surface()->DrawSetColor( Color( fade, fade, fade, fade > 64 ? 1 : 0 ) );
-
-            vgui::surface()->DrawFilledRect( buttonX, buttonY, buttonX + buttonWide, buttonY + pButton->GetTall() );
-        }
-
-        if ( m_Tabs[ nActiveTab ].bHorizontal )
-            previousSizes += pButton->GetWide();
-        else
-            previousSizes += pButton->GetTall();
-        i++;
-    }
-
-    if ( yMax != 0 )
-    {
-        vgui::surface()->DrawSetColor( Color( 255, 255, 255, 200 ) );
-        int scrollbarY = RemapValClamped( m_Tabs[ nActiveTab ].ScrollState.GetScrollProgress(), 0, yMax, y, nParentH - m_flFooterButtonsOffsetY - m_nFooterButtonHeight - m_flScrollBarHeight );
-        vgui::surface()->DrawFilledRect( m_flTabsOffsetX + m_flScrollBarOffsetX, scrollbarY, m_flTabsOffsetX + m_flScrollBarOffsetX + m_flScrollBarWidth, scrollbarY + m_flScrollBarHeight );
-    }
-
-    m_Tabs[nActiveTab].ScrollState.UpdateScrolling( 2.0f, GamepadUI::GetInstance().GetTime() );
-}
-
-void GamepadUIOptionsPanel::OnMouseWheeled( int delta )
-{
-    m_Tabs[ GetActiveTab() ].ScrollState.OnMouseWheeled( delta * 100.0f, GamepadUI::GetInstance().GetTime() );
-}
-
-CON_COMMAND( _gamepadui_resetkeys, "" )
-{
-    GamepadUIOptionsPanel::GetInstance()->ClearBindings();
-    GamepadUIOptionsPanel::GetInstance()->FillInBindings();
-}
-
-void GamepadUIOptionsPanel::OnCommand( char const* pCommand )
-{
-    if ( !V_strcmp( pCommand, "action_back" ) )
-    {
-        Close();
-    }
-    else if ( !V_strcmp( pCommand, "action_apply" ) )
-    {
-        for ( int i = 0; i < m_Tabs[ GetActiveTab() ].pButtons.Count(); i++ )
-        {
-            GamepadUIConvarButton *pConVarButton = dynamic_cast< GamepadUIConvarButton* >( m_Tabs[ GetActiveTab() ].pButtons[ i ] );
-            if ( pConVarButton )
-                pConVarButton->UpdateConVar();
-        }
-
-        FlushHelperConVars();
-        ApplyKeyBindings();
-        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "exec userconfig.cfg\nhost_writeconfig\nmat_savechanges\n" );
-    }
-    else if ( !V_strcmp( pCommand, "action_usedefaults" ) )
-    {
-        new GamepadUIGenericConfirmationPanel( GamepadUIOptionsPanel::GetInstance(), "UseDefaultsConfirm", GamepadUIString( "#GameUI_KeyboardSettings" ).String(), GamepadUIString("#GameUI_KeyboardSettingsText").String(),
-		[](){
-                GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( "exec config_default.cfg\n_gamepadui_resetkeys\n" );
-            }, false, true);
-    }
-    else if ( StringHasPrefixCaseSensitive( pCommand, "tab " ) )
-    {
-        const char *pszTab = &pCommand[4];
-        if ( *pszTab )
-            SetActiveTab( atoi( pszTab ) );
-    }
-    else if ( !V_strcmp( pCommand, "open_steaminput" ) )
-    {
-        if ( m_nTouchTab >= 0 && m_nTouchTab < m_nTabCount )
-            SetActiveTab( m_nTouchTab );
-    }
-    else if ( !V_strcmp( pCommand, "open_techcredits" ) )
-    {
-        GamepadUIString title = "#GameUI_ThirdPartyTechCredits";
-        GamepadUIString bink = "#GameUI_Bink";
-        GamepadUIString miles = "#GameUI_Miles_Audio";
-        GamepadUIString voice = "#GameUI_Miles_Voice";
-        wchar_t wszBuf[4096];
-#ifdef WIN32
-        V_snwprintf( wszBuf, 4096, L"%s\n\n%s\n\n%s", bink.String(), miles.String(), voice.String() );
-#else
-        V_snwprintf( wszBuf, 4096, L"%S\n\n%S\n\n%S", bink.String(), miles.String(), voice.String() );
-#endif
-		new GamepadUIGenericConfirmationPanel( GamepadUIOptionsPanel::GetInstance(), "TechCredits", title.String(), wszBuf,
-		[](){}, true, false);
-    }
-    else
-    {
-        BaseClass::OnCommand( pCommand );
-    }
-}
-
-int GamepadUIOptionsPanel::GetActiveTab()
-{
-    int nUserTab = gamepadui_last_options_tab.GetInt();
-
-    int nActiveTab = Clamp( nUserTab, 0, Max( 0, m_nTabCount - 1 ) );
-    if ( nUserTab != nActiveTab )
-        gamepadui_last_options_tab.SetValue( nActiveTab );
-    return nActiveTab;
-}
-
-const char *UTIL_Parse( const char *data, char *token, int sizeofToken )
-{
-	data = GamepadUI::GetInstance().GetEngineClient()->ParseFile( data, token, sizeofToken );
-	return data;
-}
-
-static void GetResolutionName( vmode_t *mode, char *sz, int sizeofsz, int desktopWidth, int desktopHeight )
-{
-	Q_snprintf( sz, sizeofsz, "%i x %i%s", mode->width, mode->height,
-				( mode->width == desktopWidth ) && ( mode->height == desktopHeight ) ? " (native)": "" );
-}
-
-static void GetCurrentAndDesktopSize( int &currentWidth, int &currentHeight, int &desktopWidth, int &desktopHeight )
-{
-    const MaterialSystem_Config_t &config = materials->GetCurrentConfigForVideoCard();
-
-    currentWidth = config.m_VideoMode.m_Width;
-    currentHeight = config.m_VideoMode.m_Height;
-
-	// Windowed is the last item in the combobox.
-	GamepadUI::GetInstance().GetGameUIFuncs()->GetDesktopResolution( desktopWidth, desktopHeight );
-
-#if defined( USE_SDL )
-    bool bWindowed = _gamepadui_displaymode.GetInt() < 2;
-
-    int nNewDisplayIndex = _gamepadui_displaymode.GetInt() - 2;
-	if ( !bWindowed )
+	int nMaxTab = MAX( 0, m_nTabCount - 1 );
+	int nCur = gamepadui_last_options_tab.GetInt();
+	int nClamped = clamp( nCur, 0, nMaxTab );
+	if ( nClamped != nCur )
 	{
+		gamepadui_last_options_tab.SetValue( nClamped );
+	}
+	return nClamped;
+}
 
-		SDL_Rect rect;
-		if ( !SDL_GetDisplayBounds( nNewDisplayIndex, &rect ) )
+void GamepadUIOptionsPanel::PopulateAAModes()
+{
+	s_nAAModeCount = 0;
+	s_bAAModesPopulated = true;
+
+	auto AddAA = []( const char *pszToken, int nSamples, int nQuality )
+	{
+		if ( s_nAAModeCount >= MAX_AA_MODES )
+			return;
+		s_AAModes[s_nAAModeCount].m_strName.SetString( pszToken );
+		s_AAModes[s_nAAModeCount].m_nNumSamples = nSamples;
+		s_AAModes[s_nAAModeCount].m_nQualityLevel = nQuality;
+		++s_nAAModeCount;
+	};
+
+	AddAA( "#GameUI_None", 1, 0 );
+
+	if ( !g_pMaterialSystem )
+		return;
+
+	if ( g_pMaterialSystem->SupportsMSAAMode( 2 ) )
+		AddAA( "#GameUI_2X", 2, 0 );
+	if ( g_pMaterialSystem->SupportsMSAAMode( 4 ) )
+		AddAA( "#GameUI_4X", 4, 0 );
+	if ( g_pMaterialSystem->SupportsMSAAMode( 6 ) )
+		AddAA( "#GameUI_6X", 6, 0 );
+	if ( g_pMaterialSystem->SupportsCSAAMode( 4, 2 ) )
+		AddAA( "#GameUI_8X_CSAA", 4, 2 );
+	if ( g_pMaterialSystem->SupportsCSAAMode( 4, 4 ) )
+		AddAA( "#GameUI_16X_CSAA", 4, 4 );
+	if ( g_pMaterialSystem->SupportsMSAAMode( 8 ) )
+		AddAA( "#GameUI_8X", 8, 0 );
+	if ( g_pMaterialSystem->SupportsCSAAMode( 8, 2 ) )
+		AddAA( "#GameUI_16XQ_CSAA", 8, 2 );
+}
+
+void GamepadUIOptionsPanel::UpdateAllProxyConvars()
+{
+	_gamepadui_water_detail.SetValue( GetWaterDetail() );
+	_gamepadui_shader_detail.SetValue( GetShaderDetail() );
+	_gamepadui_shadow_detail.SetValue( GetShadowDetail() );
+	_gamepadui_classic_effects.SetValue( GetClassicEffects() );
+	_gamepadui_antialiasing.SetValue( GetAntialiasing() );
+	_gamepadui_aspectratio.SetValue( GetCurrentAspectRatioMode() );
+	_gamepadui_displaymode.SetValue( GetDisplayMode() );
+	_gamepadui_sound_quality.SetValue( GetSoundQuality() );
+	_gamepadui_closecaptions.SetValue( GetCloseCaptions() );
+	_gamepadui_hudaspect.SetValue( GetHudAspect() );
+	_gamepadui_skill.SetValue( GetSkill() );
+}
+
+void GamepadUIOptionsPanel::ApplyAllProxyConvars()
+{
+	ApplyShaderDetail();
+	ApplyWaterDetail();
+	ApplyShadowDetail();
+	ApplyAntialiasing();
+
+	// Apply video mode (exact retail @ 0x0c23a0)
+	if ( s_pOptionsPanel && s_pOptionsPanel->m_pResolutionButton && g_pMaterialSystem )
+	{
+		const GamepadUIWheelyWheel::Option_t *pOpt = s_pOptionsPanel->m_pResolutionButton->GetOption( _gamepadui_resolution.GetInt() );
+		if ( pOpt )
 		{
-			desktopWidth = rect.w;
-			desktopHeight = rect.h;
+			const MaterialSystem_Config_t &config = g_pMaterialSystem->GetCurrentConfigForVideoCard();
+			int nCurDisplayMode = GetDisplayMode();
+			int nNewDisplayMode = _gamepadui_displaymode.GetInt();
+
+			if ( config.m_VideoMode.m_Width != pOpt->m_nWidth ||
+				 config.m_VideoMode.m_Height != pOpt->m_nHeight ||
+				 nCurDisplayMode != nNewDisplayMode )
+			{
+				int nWindowed = ( nNewDisplayMode <= 1 ) ? 1 : 0;
+				int nNoBorder = ( nNewDisplayMode == 1 ) ? 1 : 0;
+
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+				if ( nNewDisplayMode > 1 )
+				{
+					ConVarRef sdl_displayindex( "sdl_displayindex" );
+					if ( sdl_displayindex.IsValid() )
+					{
+						sdl_displayindex.SetValue( nNewDisplayMode - 2 );
+					}
+				}
+#endif
+
+				char szCmd[256];
+				V_snprintf( szCmd, sizeof( szCmd ), "mat_setvideomode %i %i %i %i\n",
+					pOpt->m_nWidth, pOpt->m_nHeight, nWindowed, nNoBorder );
+				if ( GamepadUI::GetInstance().GetEngineClient() )
+				{
+					GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( szCmd );
+				}
+			}
 		}
 	}
 
-	bool bNewFullscreenDisplay = ( !bWindowed && ( GetSDLDisplayIndexFullscreen() != nNewDisplayIndex ) );
-	if ( bNewFullscreenDisplay )
+	ApplySoundQuality();
+	ApplyCloseCaptions();
+	ApplyHudAspect();
+	ApplySkill();
+	ApplyClassicEffects();
+}
+
+void GamepadUIOptionsPanel::PopulateResolutions()
+{
+	if ( !m_pResolutionButton || !g_pMaterialSystem )
+		return;
+
+	m_pResolutionButton->ClearOptions();
+
+	const MaterialSystem_Config_t &config = g_pMaterialSystem->GetCurrentConfigForVideoCard();
+	int nDesiredWidth = config.m_VideoMode.m_Width;
+	int nDesiredHeight = config.m_VideoMode.m_Height;
+
+	int nDesktopW = 0, nDesktopH = 0;
+	IGameUIFuncs *pGameUIFuncs = GamepadUI::GetInstance().GetGameUIFuncs();
+	if ( pGameUIFuncs )
 	{
-		currentWidth = desktopWidth;
-		currentHeight = desktopHeight;
+		pGameUIFuncs->GetDesktopResolution( nDesktopW, nDesktopH );
 	}
+
+	int nDisplayMode = _gamepadui_displaymode.GetInt();
+	if ( nDisplayMode > 1 )
+	{
+		int nDisplayIndex = nDisplayMode - 2;
+#if defined( USE_SDL )
+		SDL_Rect bounds;
+		if ( SDL_GetDisplayBounds( nDisplayIndex, &bounds ) == 0 )
+		{
+			nDesktopW = bounds.w;
+			nDesktopH = bounds.h;
+		}
 #endif
-}
-
-void GamepadUIOptionsPanel::UpdateResolutions()
-{
-    if ( !m_pResolutionButton )
-        return;
-
-    m_pResolutionButton->ClearOptions();
-
-    const MaterialSystem_Config_t &config = materials->GetCurrentConfigForVideoCard();
-
-    int currentWidth, currentHeight, desktopWidth, desktopHeight;
-    GetCurrentAndDesktopSize( currentWidth, currentHeight, desktopWidth, desktopHeight );
-
-	// get full video mode list
-	vmode_t *plist = NULL;
-	int count = 0;
-	GamepadUI::GetInstance().GetGameUIFuncs()->GetVideoModes(&plist, &count);
-
-    int nFilteredModeCount = 0;
-    int nSelectedDefaultMode = -1;
-    for ( int i = 0; i < count; i++, plist++ )
-    {
-		char sz[ 256 ];
-		GetResolutionName( plist, sz, sizeof( sz ), desktopWidth, desktopHeight );
-
-        int iAspectMode = GetScreenAspectMode( plist->width, plist->height );
-
-        if ( iAspectMode == _gamepadui_aspectratio.GetInt() )
-        {
-		    if ( ( plist->width == currentWidth && plist->height == currentHeight ) ||
-                 ( nSelectedDefaultMode == -1 && plist->width == config.m_VideoMode.m_Width && plist->height == config.m_VideoMode.m_Height ) )
-		    {
-                nSelectedDefaultMode = nFilteredModeCount;
-		    }
-
-            GamepadUIOption option;
-            option.nValue = nFilteredModeCount++;
-            option.strOptionText.SetRawUTF8( sz );
-            option.userdata.nWidth = plist->width;
-            option.userdata.nHeight = plist->height;
-            m_pResolutionButton->AddOptionItem( option );
-        }
-    }
-
-    if ( nSelectedDefaultMode == -1 )
-        nSelectedDefaultMode = Max( m_pResolutionButton->GetOptionCount() - 1, 0 );
-
-    _gamepadui_resolution.SetValue( nSelectedDefaultMode );
-    m_pResolutionButton->SetToDefault();
-}
-
-void GamepadUIOptionsPanel::ClearBindings()
-{
-    for ( int i = 0; i < m_nTabCount; i++ )
-    {
-        for ( GamepadUIButton* pButton : m_Tabs[i].pButtons )
-        {
-            GamepadUIKeyButton* pKeyButton = dynamic_cast<GamepadUIKeyButton*>(pButton);
-            if ( pKeyButton )
-                pKeyButton->ClearKey();
-        }
-    }
-}
-
-// Mainly from GameUI
-void GamepadUIOptionsPanel::FillInBindings()
-{
-    for ( int i = 0; i < m_nTabCount; i++ )
-        m_Tabs[ i ].KeysToUnbind.RemoveAll();
-
-	bool bJoystick = false;
-	ConVarRef var( "joystick" );
-	if ( var.IsValid() )
-	{
-		bJoystick = var.GetBool();
+		static ConVarRef sdl_displayindex_fullscreen( "sdl_displayindex_fullscreen" );
+		if ( !sdl_displayindex_fullscreen.IsValid() || sdl_displayindex_fullscreen.GetInt() != nDisplayIndex )
+		{
+			nDesiredWidth = nDesktopW;
+			nDesiredHeight = nDesktopH;
+		}
 	}
 
-	// NVNT see if we have a falcon connected.
-	bool bFalcon = false;
-	ConVarRef falconVar("hap_HasDevice");
-	if ( var.IsValid() )
+	vmode_t *pModes = NULL;
+	int nModeCount = 0;
+	if ( pGameUIFuncs )
 	{
-		bFalcon = var.GetBool();
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+		// The engine lists the modes of the sdl_displayindex display; preview the one picked here.
+		static ConVarRef sdl_displayindex_preview( "sdl_displayindex" );
+		int nSavedDisplayIndex = sdl_displayindex_preview.IsValid() ? sdl_displayindex_preview.GetInt() : 0;
+		if ( sdl_displayindex_preview.IsValid() && nDisplayMode > 1 )
+		{
+			sdl_displayindex_preview.SetValue( nDisplayMode - 2 );
+		}
+		pGameUIFuncs->GetVideoModes( &pModes, &nModeCount );
+		if ( sdl_displayindex_preview.IsValid() )
+		{
+			sdl_displayindex_preview.SetValue( nSavedDisplayIndex );
+		}
+#else
+		pGameUIFuncs->GetVideoModes( &pModes, &nModeCount );
+#endif
 	}
 
-    // Fill in bindings
-    for ( int i = 0; i < BUTTON_CODE_LAST; i++ )
+	int nTargetAspect = _gamepadui_aspectratio.GetInt();
+	int nSelectedIdx = -1;
+	int nAdded = 0;
+
+	for ( int i = 0; i < nModeCount; ++i )
 	{
-		// Look up binding
-		const char *binding = GamepadUI::GetInstance().GetGameUIFuncs()->GetBindingForButtonCode((ButtonCode_t)i);
-		if ( !binding )
+		int w = pModes[i].width;
+		int h = pModes[i].height;
+
+		if ( GetAspectRatioMode( w, h ) != nTargetAspect )
 			continue;
 
-		// See if there is an item for this one?
-        GamepadUIKeyButton *pButton = NULL;
-        int nTab = 0;
-        for ( int j = 0; j < m_nTabCount; j++ )
-        {
-            for ( GamepadUIButton *pFindButton : m_Tabs[ j ].pButtons )
-            {
-                GamepadUIKeyButton *pFindKeyButton = dynamic_cast< GamepadUIKeyButton* >( pFindButton );
-                if ( pFindKeyButton && !V_strcmp( pFindKeyButton->GetKeyBinding(), binding ) )
-                {
-                    pButton = pFindKeyButton;
-                    nTab = j;
-                    break;
-                }
-            }
-        }
-
-		if ( pButton )
+		wchar_t wszLabel[1024];
+		if ( w == nDesktopW && h == nDesktopH )
 		{
-			const char *pKeyName = g_pInputSystem->ButtonCodeToString( (ButtonCode_t)i );
-            const char *pCurrentKey = pButton->GetKey();
-            if ( *pCurrentKey )
-            {
-				ButtonCode_t currentBC = (ButtonCode_t)GamepadUI::GetInstance().GetGameUIFuncs()->GetButtonCodeForBind( pCurrentKey );
+			const wchar_t *pwszNative = g_pVGuiLocalize ? g_pVGuiLocalize->Find( "#GameUI_Native" ) : L"Native";
+			V_snwprintf( wszLabel, ARRAYSIZE( wszLabel ), L"%i x %i (%ls)", w, h, pwszNative ? pwszNative : L"Native" );
+		}
+		else
+		{
+			V_snwprintf( wszLabel, ARRAYSIZE( wszLabel ), L"%i x %i", w, h );
+		}
 
-				bool bShouldOverride = bJoystick && IsJoystickCode((ButtonCode_t)i) && !IsJoystickCode(currentBC);
-				if( !bShouldOverride && bFalcon && IsNovintCode((ButtonCode_t)i) && !IsNovintCode(currentBC) )
-					bShouldOverride = true;
+		if ( w == nDesiredWidth && h == nDesiredHeight )
+		{
+			nSelectedIdx = nAdded;
+		}
+		else if ( nSelectedIdx == -1 && w == config.m_VideoMode.m_Width && h == config.m_VideoMode.m_Height )
+		{
+			nSelectedIdx = nAdded;
+		}
 
-				if ( !bShouldOverride )
-					continue;
+		m_pResolutionButton->AddOptionW( wszLabel, nAdded, w, h );
+		++nAdded;
+	}
 
-				m_Tabs[ nTab ].KeysToUnbind.FindAndRemove( pCurrentKey );
-            }
-			pButton->SetKey( pKeyName );
-            m_Tabs[ nTab ].KeysToUnbind.AddToTail( pKeyName );
+	if ( nSelectedIdx == -1 )
+	{
+		nSelectedIdx = MAX( 0, m_pResolutionButton->GetOptionCount() - 1 );
+	}
+
+	_gamepadui_resolution.SetValue( nSelectedIdx );
+	m_pResolutionButton->UpdateConvar();
+}
+
+void GamepadUIOptionsPanel::BuildOptions( const char *pszOptionsFile )
+{
+	KeyValues *pKV = new KeyValues( "Options" );
+	if ( !GamepadUI_LoadKeyValues( pszOptionsFile, pKV ) )
+	{
+		pKV->deleteThis();
+		return;
+	}
+
+	for ( KeyValues *pTabKV = pKV->GetFirstSubKey(); pTabKV != NULL && m_nTabCount < MAX_OPTION_TABS; pTabKV = pTabKV->GetNextKey() )
+	{
+		int nTabIdx = m_nTabCount;
+		OptionTab_t &tab = m_Tabs[nTabIdx];
+
+		char szTabCmd[64];
+		V_snprintf( szTabCmd, sizeof( szTabCmd ), "tab %d", nTabIdx );
+
+		const char *pszTitle = pTabKV->GetString( "title", "" );
+		GamepadUIButton *pTabBtn = new GamepadUIButton( this, this, "gamepadui/schemetab.res", szTabCmd, pszTitle, "" );
+		pTabBtn->SetZPos( 50 );
+		if ( nTabIdx == gamepadui_last_options_tab.GetInt() )
+		{
+			pTabBtn->SetSelected( true );
+		}
+
+		tab.m_pTabButton = pTabBtn;
+		tab.m_bAlternating = pTabKV->GetBool( "alternating", false );
+		tab.m_bHorizontal = pTabKV->GetBool( "horizontal", false );
+
+		KeyValues *pItemsKV = pTabKV->FindKey( "items" );
+		if ( pItemsKV )
+		{
+			for ( KeyValues *pItemKV = pItemsKV->GetFirstSubKey(); pItemKV != NULL; pItemKV = pItemKV->GetNextKey() )
+			{
+				const char *pszType = pItemKV->GetString( "type", "droppydown" );
+				const char *pszText = pItemKV->GetString( "text", "" );
+				const char *pszDesc = pItemKV->GetString( "description", "" );
+
+				if ( !V_strcmp( pszType, "checkybox" ) )
+				{
+					GamepadUICheckButton *pCheck = new GamepadUICheckButton(
+						this, this, "gamepadui/schemeoptions_checkybox.res", "button_pressed", pszText, pszDesc );
+					tab.m_Buttons.AddToTail( pCheck );
+				}
+				else if ( !V_strcmp( pszType, "skillyskill" ) )
+				{
+					const char *pszImage = pItemKV->GetString( "image", "" );
+					int nSkill = V_atoi( pItemKV->GetString( "skill", "" ) );
+					GamepadUISkillySkill *pSkill = new GamepadUISkillySkill(
+						this, this, "gamepadui/schemeoptions_skillyskill.res", "button_pressed", pszText, pszDesc, pszImage, nSkill );
+					tab.m_Buttons.AddToTail( pSkill );
+				}
+				else if ( !V_strcmp( pszType, "slideyslide" ) )
+				{
+					const char *pszConvar = pItemKV->GetString( "convar", "" );
+					const char *pszDepends = pItemKV->GetString( "depends_on", "" );
+					bool bInstant = pItemKV->GetBool( "instantapply", false );
+					float flMin = pItemKV->GetFloat( "min", 0.0f );
+					float flMax = pItemKV->GetFloat( "max", 1.0f );
+					float flStep = pItemKV->GetFloat( "step", 0.1f );
+					int nPrecision = pItemKV->GetInt( "textprecision", -1 );
+
+					GamepadUISlideySlide *pSlide = new GamepadUISlideySlide(
+						this, this, "gamepadui/schemeoptions_slideyslide.res", "button_pressed",
+						pszText, pszDesc, pszConvar, pszDepends, bInstant, flMin, flMax, flStep, nPrecision );
+					tab.m_Buttons.AddToTail( pSlide );
+				}
+				else if ( !V_strcmp( pszType, "headeryheader" ) )
+				{
+					GamepadUIButton *pHeader = new GamepadUIButton(
+						this, this, "gamepadui/schemeoptions_sectiontitle.res", "button_pressed", pszText, pszDesc );
+					pHeader->SetEnabled( false );
+					tab.m_Buttons.AddToTail( pHeader );
+				}
+				else if ( !V_strcmp( pszType, "wheelywheel" ) )
+				{
+					const char *pszConvar = pItemKV->GetString( "convar", "" );
+					const char *pszDepends = pItemKV->GetString( "depends_on", "" );
+					bool bInstant = pItemKV->GetBool( "instantapply", false );
+					bool bSignOnly = pItemKV->GetBool( "signonly", false );
+
+					GamepadUIWheelyWheel *pWheel = new GamepadUIWheelyWheel(
+						this, this, "gamepadui/schemeoptions_wheelywheel.res", "button_pressed",
+						pszText, pszDesc, pszConvar, pszDepends, bInstant, bSignOnly );
+
+					const char *pszOptionsFrom = pItemKV->GetString( "options_from", "" );
+					KeyValues *pOptionsKV = pItemKV->FindKey( "options" );
+
+					if ( pOptionsKV )
+					{
+						for ( KeyValues *pOptKV = pOptionsKV->GetFirstSubKey(); pOptKV != NULL; pOptKV = pOptKV->GetNextKey() )
+						{
+							int nOptVal = V_atoi( pOptKV->GetName() );
+							const char *pszOptLabel = pOptKV->GetString( (const char *)NULL, "" );
+							pWheel->AddOption( pszOptLabel, nOptVal );
+						}
+					}
+					else if ( pszOptionsFrom && pszOptionsFrom[0] )
+					{
+						if ( !V_strcmp( pszOptionsFrom, "antialiasing" ) )
+						{
+							for ( int i = 0; i < s_nAAModeCount; ++i )
+							{
+								pWheel->AddOptionW( s_AAModes[i].m_strName.String(), i );
+							}
+						}
+						else if ( !V_strcmp( pszOptionsFrom, "displaymode" ) )
+						{
+							GamepadUIString strWindowed( "#GameUI_Windowed" );
+							pWheel->AddOptionW( strWindowed.String(), 0 );
+
+							const wchar_t *pwszNoBorder = g_pVGuiLocalize ? g_pVGuiLocalize->Find( "#GameUI_NoBorder" ) : L"No Border";
+							wchar_t wszNoBorder[256];
+							V_snwprintf( wszNoBorder, ARRAYSIZE( wszNoBorder ), L"%ls (%ls)",
+								strWindowed.String(), pwszNoBorder ? pwszNoBorder : L"No Border" );
+							pWheel->AddOptionW( wszNoBorder, 1 );
+
+							GamepadUIString strFullscreen( "#GameUI_Fullscreen" );
+							int nDisplays = 1;
+#if defined( USE_SDL )
+							nDisplays = SDL_GetNumVideoDisplays();
+#endif
+							if ( nDisplays > 1 )
+							{
+								for ( int d = 0; d < nDisplays; ++d )
+								{
+									wchar_t wszDisp[256];
+									V_snwprintf( wszDisp, ARRAYSIZE( wszDisp ), L"%ls (%d)", strFullscreen.String(), d );
+									pWheel->AddOptionW( wszDisp, 2 + d );
+								}
+							}
+							else
+							{
+								pWheel->AddOptionW( strFullscreen.String(), 2 );
+							}
+						}
+						else if ( !V_strcmp( pszOptionsFrom, "resolutions" ) )
+						{
+							m_pResolutionButton = pWheel;
+							PopulateResolutions();
+						}
+					}
+
+					pWheel->UpdateConvar();
+					tab.m_Buttons.AddToTail( pWheel );
+				}
+				else if ( !V_strcmp( pszType, "button" ) )
+				{
+					const char *pszCmd = pItemKV->GetString( "command", "button_pressed" );
+					GamepadUIButton *pBtn = new GamepadUIButton(
+						this, this, "gamepadui/schemeoptions_wheelywheel.res", pszCmd, pszText, pszDesc );
+					tab.m_Buttons.AddToTail( pBtn );
+				}
+			}
+		}
+
+		// Dynamic keyboard bindings from scripts/kb_act.lst
+		const char *pszItemsFrom = pTabKV->GetString( "items_from", "" );
+		if ( !V_strcmp( pszItemsFrom, "keyboard" ) && g_pFullFileSystem )
+		{
+			CUtlBuffer buf( 0, 0, CUtlBuffer::TEXT_BUFFER );
+			if ( g_pFullFileSystem->ReadFile( "scripts/kb_act.lst", NULL, buf ) )
+			{
+				const char *pCursor = (const char *)buf.Base();
+				char szToken[512];
+				char szAction[256];
+				char szLabel[256];
+
+				while ( pCursor )
+				{
+					pCursor = Options_ParseToken( pCursor, szToken, sizeof( szToken ) );
+					if ( !szToken[0] )
+						break;
+					V_strncpy( szAction, szToken, sizeof( szAction ) );
+
+					pCursor = Options_ParseToken( pCursor, szToken, sizeof( szToken ) );
+					if ( !szToken[0] )
+						break;
+					V_strncpy( szLabel, szToken, sizeof( szLabel ) );
+
+					// Retail skips divider lines starting with '='
+					if ( szLabel[0] == '=' )
+						continue;
+
+					if ( !V_stricmp( szAction, "blank" ) )
+					{
+						GamepadUIButton *pSection = new GamepadUIButton(
+							this, this, "gamepadui/schemeoptions_sectiontitle.res", "button_pressed", szLabel, "" );
+						pSection->SetEnabled( false );
+						tab.m_Buttons.AddToTail( pSection );
+					}
+					else
+					{
+						GamepadUIKeyButton *pKeyBtn = new GamepadUIKeyButton(
+							this, this, "gamepadui/schemeoptions_wheelywheel.res", "button_pressed", szLabel, "", szAction );
+						tab.m_Buttons.AddToTail( pKeyBtn );
+					}
+				}
+				PopulateKeyBindings();
+			}
+		}
+
+		// Wire up focus navigation links between buttons on this tab
+		for ( int i = 1; i < tab.m_Buttons.Count(); ++i )
+		{
+			GamepadUIButton *pPrev = tab.m_Buttons[i - 1];
+			GamepadUIButton *pCurr = tab.m_Buttons[i];
+			if ( tab.m_bHorizontal )
+			{
+				pCurr->SetNavLeft( pPrev );
+				pPrev->SetNavRight( pCurr );
+			}
+			else
+			{
+				pCurr->SetNavUp( pPrev );
+				pPrev->SetNavDown( pCurr );
+			}
+		}
+
+		++m_nTabCount;
+	}
+
+	pKV->deleteThis();
+}
+
+void GamepadUIOptionsPanel::PopulateKeyBindings()
+{
+	for ( int t = 0; t < m_nTabCount; ++t )
+	{
+		m_Tabs[t].m_BoundKeys.RemoveAll();
+	}
+
+	ConVarRef joystick( "joystick" );
+	bool bJoystick = joystick.IsValid() && ( joystick.GetInt() != 0 );
+
+	ConVarRef hap_HasDevice( "hap_HasDevice" );
+	bool bHaptics = hap_HasDevice.IsValid() && ( hap_HasDevice.GetInt() != 0 );
+
+	IGameUIFuncs *pFuncs = GamepadUI::GetInstance().GetGameUIFuncs();
+	if ( !pFuncs || !g_pInputSystem )
+		return;
+
+	for ( int code = 0; code < BUTTON_CODE_LAST; ++code )
+	{
+		const char *pszBind = pFuncs->GetBindingForButtonCode( (ButtonCode_t)code );
+		if ( !pszBind )
+			continue;
+
+		GamepadUIKeyButton *pMatch = NULL;
+		int nMatchTab = 0;
+
+		for ( int t = 0; t < m_nTabCount; ++t )
+		{
+			for ( int i = 0; i < m_Tabs[t].m_Buttons.Count(); ++i )
+			{
+				GamepadUIKeyButton *pKeyBtn = dynamic_cast<GamepadUIKeyButton *>( m_Tabs[t].m_Buttons[i] );
+				if ( pKeyBtn && !V_strcmp( pKeyBtn->GetAction(), pszBind ) )
+				{
+					pMatch = pKeyBtn;
+					nMatchTab = t;
+					break;
+				}
+			}
+		}
+
+		if ( !pMatch )
+			continue;
+
+		const char *pszKeyName = g_pInputSystem->ButtonCodeToString( (ButtonCode_t)code );
+		const char *pszExisting = pMatch->GetKey();
+
+		if ( pszExisting && pszExisting[0] )
+		{
+			ButtonCode_t existingCode = pFuncs->GetButtonCodeForBind( pszExisting );
+			bool bReplace = false;
+			if ( bJoystick && IsJoystickCode( (ButtonCode_t)code ) && !IsJoystickCode( existingCode ) )
+			{
+				bReplace = true;
+			}
+			else if ( bHaptics && ( code >= NOVINT_FIRST && code <= NOVINT_LAST ) && !( existingCode >= NOVINT_FIRST && existingCode <= NOVINT_LAST ) )
+			{
+				bReplace = true;
+			}
+
+			if ( !bReplace )
+				continue;
+
+			CUtlSymbol oldSym( pszExisting );
+			m_Tabs[nMatchTab].m_BoundKeys.FindAndRemove( oldSym );
+		}
+
+		pMatch->SetKey( pszKeyName );
+		m_Tabs[nMatchTab].m_BoundKeys.AddToTail( CUtlSymbol( pszKeyName ) );
+	}
+}
+
+void GamepadUIOptionsPanel::ClearDuplicateKeyBind( const char *pszKey )
+{
+	if ( !pszKey )
+		return;
+
+	for ( int t = 0; t < m_nTabCount; ++t )
+	{
+		for ( int i = 0; i < m_Tabs[t].m_Buttons.Count(); ++i )
+		{
+			GamepadUIKeyButton *pKeyBtn = dynamic_cast<GamepadUIKeyButton *>( m_Tabs[t].m_Buttons[i] );
+			if ( pKeyBtn && !V_strcmp( pKeyBtn->GetKey(), pszKey ) )
+			{
+				pKeyBtn->SetKey( "" );
+			}
 		}
 	}
 }
 
 void GamepadUIOptionsPanel::ApplyKeyBindings()
 {
-    const int nTab = GetActiveTab();
-    for ( int i = 0; i < m_Tabs[ nTab ].KeysToUnbind.Count(); i++ )
+	IVEngineClient *pEngine = GamepadUI::GetInstance().GetEngineClient();
+	if ( !pEngine || m_nTabCount <= 0 )
+		return;
+
+	int nTab = GetCurrentTab();
+	OptionTab_t &tab = m_Tabs[nTab];
+
+	char szCmd[256];
+	for ( int i = 0; i < tab.m_BoundKeys.Count(); ++i )
 	{
-	    char buff[256];
-	    Q_snprintf( buff, sizeof(buff), "unbind \"%s\"\n", m_Tabs[ nTab].KeysToUnbind[ i ].String() );
-	    GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( buff );
+		V_snprintf( szCmd, sizeof( szCmd ), "unbind \"%s\"\n", tab.m_BoundKeys[i].String() );
+		pEngine->ClientCmd_Unrestricted( szCmd );
 	}
-    m_Tabs[ nTab ].KeysToUnbind.RemoveAll();
+	tab.m_BoundKeys.RemoveAll();
 
-    for ( GamepadUIButton *pButton : m_Tabs[ nTab ].pButtons )
-    {
-        GamepadUIKeyButton *pKeyButton = dynamic_cast< GamepadUIKeyButton* >( pButton );
-        if ( !pKeyButton )
-            continue;
+	for ( int i = 0; i < tab.m_Buttons.Count(); ++i )
+	{
+		GamepadUIKeyButton *pKeyBtn = dynamic_cast<GamepadUIKeyButton *>( tab.m_Buttons[i] );
+		if ( !pKeyBtn )
+			continue;
 
-        const char *pKey = pKeyButton->GetKey();
-        if ( !pKey )
-            continue;
+		const char *pszKey = pKeyBtn->GetKey();
+		if ( !pszKey || !pszKey[0] )
+			continue;
 
-	    char buff[256];
-	    Q_snprintf( buff, sizeof(buff), "bind \"%s\" \"%s\"\n", pKey, pKeyButton->GetKeyBinding() );
-        GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted( buff );
-    }
+		V_snprintf( szCmd, sizeof( szCmd ), "bind \"%s\" \"%s\"\n", pszKey, pKeyBtn->GetAction() );
+		pEngine->ClientCmd_Unrestricted( szCmd );
+	}
 }
 
-void GamepadUIOptionsPanel::OnKeyBound( const char *pKey )
+void GamepadUIOptionsPanel::ChangeTab( int nTab )
 {
-    for ( int i = 0; i < m_nTabCount; i++ )
-    {
-        for ( GamepadUIButton* pFindButton : m_Tabs[i].pButtons )
-        {
-            GamepadUIKeyButton* pFindKeyButton = dynamic_cast<GamepadUIKeyButton*>(pFindButton);
-            if ( pFindKeyButton && !V_strcmp( pFindKeyButton->GetKey(), pKey ) )
-                pFindKeyButton->ClearKey();
-        }
-    }
+	if ( m_nTabCount <= 0 )
+		return;
+
+	int nClamped = clamp( nTab, 0, m_nTabCount - 1 );
+	gamepadui_last_options_tab.SetValue( nClamped );
+	int nActive = GetCurrentTab();
+
+	for ( int i = 0; i < m_nTabCount; ++i )
+	{
+		if ( m_Tabs[i].m_pTabButton )
+		{
+			m_Tabs[i].m_pTabButton->SetSelected( i == nActive );
+		}
+	}
+
+	OptionTab_t &tab = m_Tabs[nActive];
+	GamepadUIButton *pFocusTarget = NULL;
+
+	// Prefer a button already in Pressed or Over state
+	for ( int i = 0; i < tab.m_Buttons.Count(); ++i )
+	{
+		ButtonState::State st = tab.m_Buttons[i]->GetCurrentButtonState();
+		if ( st == ButtonState::Pressed || st == ButtonState::Over )
+		{
+			pFocusTarget = tab.m_Buttons[i];
+			break;
+		}
+	}
+
+	// Fallback to first enabled button
+	if ( !pFocusTarget )
+	{
+		for ( int i = 0; i < tab.m_Buttons.Count(); ++i )
+		{
+			if ( tab.m_Buttons[i]->IsEnabled() )
+			{
+				pFocusTarget = tab.m_Buttons[i];
+				break;
+			}
+		}
+	}
+
+	for ( int i = 0; i < tab.m_Buttons.Count(); ++i )
+	{
+		if ( tab.m_Buttons[i] != pFocusTarget )
+		{
+			tab.m_Buttons[i]->SetSelected( false );
+		}
+	}
+
+	if ( pFocusTarget )
+	{
+		pFocusTarget->NavigateTo();
+	}
+}
+
+void GamepadUIOptionsPanel::LayoutOptions()
+{
+	int nParentW = 0, nParentH = 0;
+	if ( GetParent() )
+		GetParent()->GetSize( nParentW, nParentH );
+	else
+		GetSize( nParentW, nParentH );
+
+	int nTabX = (int)m_flTabsOffsetX;
+	int nListStartY = 0;
+
+	for ( int t = 0; t < m_nTabCount; ++t )
+	{
+		GamepadUIButton *pTabBtn = m_Tabs[t].m_pTabButton;
+		if ( pTabBtn )
+		{
+			pTabBtn->SetPos( nTabX, (int)m_flTabsOffsetY );
+			pTabBtn->SetVisible( true );
+			nTabX += pTabBtn->GetWide();
+			nListStartY = (int)( m_flTabsOffsetY + (float)pTabBtn->GetTall() );
+		}
+
+		for ( int i = 0; i < m_Tabs[t].m_Buttons.Count(); ++i )
+		{
+			m_Tabs[t].m_Buttons[i]->SetVisible( false );
+		}
+	}
+
+	if ( m_nTabCount <= 0 )
+		return;
+
+	int nActiveTab = GetCurrentTab();
+	OptionTab_t &tab = m_Tabs[nActiveTab];
+
+	int nMaxScroll = 0;
+	int nScrollableCount = tab.m_Buttons.Count() - 8;
+	for ( int i = 0; i < nScrollableCount; ++i )
+	{
+		nMaxScroll += tab.m_Buttons[i]->GetTall();
+	}
+
+	tab.m_ScrollState.UpdateScrollBounds( 0.0f, (float)nMaxScroll );
+
+	int nOffset = 0;
+	float flBottomLimit = (float)nParentH - m_flFooterButtonsOffsetY - (float)m_nFooterButtonHeight;
+
+	for ( int i = 0; i < tab.m_Buttons.Count(); ++i )
+	{
+		GamepadUIButton *pBtn = tab.m_Buttons[i];
+		int nX = (int)m_flTabsOffsetX;
+		int nY = nListStartY;
+		int nAlpha = 255;
+
+		if ( tab.m_bHorizontal )
+		{
+			nX += nOffset;
+		}
+		else
+		{
+			nY = (int)( (float)( nListStartY + nOffset ) - tab.m_ScrollState.GetScrollProgress() );
+
+			if ( nY < nListStartY )
+			{
+				float flBtnTall = (float)pBtn->GetTall();
+				float flDenom = flBtnTall - m_flOptionsFade;
+				if ( flDenom == 0.0f )
+				{
+					nAlpha = ( (float)( nListStartY - nY ) <= 0.0f ) ? 255 : 0;
+				}
+				else
+				{
+					float flFrac = clamp( ( (float)( nListStartY - nY ) + flDenom ) / flDenom, 0.0f, 1.0f );
+					nAlpha = (int)( flFrac * 255.0f );
+				}
+			}
+			else if ( (float)nY > flBottomLimit - m_flOptionsFade )
+			{
+				if ( m_flOptionsFade == 0.0f )
+				{
+					nAlpha = ( flBottomLimit - (float)( nY + pBtn->GetTall() ) >= 0.0f ) ? 255 : 0;
+				}
+				else
+				{
+					float flFrac = clamp( ( flBottomLimit - (float)( nY + pBtn->GetTall() ) ) / m_flOptionsFade, 0.0f, 1.0f );
+					nAlpha = (int)( flFrac * 255.0f );
+				}
+			}
+
+			if ( pBtn->HasFocus() && pBtn->IsEnabled() && nAlpha != 0 )
+			{
+				nAlpha = 255;
+			}
+		}
+
+		// Evaluate depends_on visibility for ConVar-bound options
+		bool bVisible = true;
+		GamepadUIConvarButton *pCvarBtn = dynamic_cast<GamepadUIConvarButton *>( pBtn );
+		if ( pCvarBtn )
+		{
+			const char *pszDep = pCvarBtn->GetDependsOn();
+			if ( pszDep && pszDep[0] )
+			{
+				bool bFoundDep = false;
+				for ( int j = 0; j < tab.m_Buttons.Count(); ++j )
+				{
+					GamepadUIConvarButton *pOther = dynamic_cast<GamepadUIConvarButton *>( tab.m_Buttons[j] );
+					if ( pOther && pOther->GetConvarName()[0] && !V_strcmp( pszDep, pOther->GetConvarName() ) )
+					{
+						bVisible = pOther->IsTruthy();
+						bFoundDep = true;
+						break;
+					}
+				}
+				if ( !bFoundDep )
+				{
+					ConVarRef depRef( pszDep );
+					bVisible = ( depRef.GetInt() != 0 );
+				}
+			}
+		}
+
+		pBtn->SetAlpha( nAlpha );
+		pBtn->SetVisible( bVisible );
+		pBtn->SetPos( nX, nY );
+
+		if ( tab.m_bHorizontal )
+			nOffset += pBtn->GetWide();
+		else
+			nOffset += pBtn->GetTall();
+	}
+
+	tab.m_ScrollState.UpdateScroll( GamepadUI::GetInstance().GetTime(), 0.5f );
+}
+
+void GamepadUIOptionsPanel::PaintOptionsDecorations()
+{
+	if ( m_nTabCount <= 0 )
+		return;
+
+	int nParentW = 0, nParentH = 0;
+	if ( GetParent() )
+		GetParent()->GetSize( nParentW, nParentH );
+	else
+		GetSize( nParentW, nParentH );
+
+	int nListStartY = 0;
+	for ( int t = 0; t < m_nTabCount; ++t )
+	{
+		if ( GamepadUIButton *pTabBtn = m_Tabs[t].m_pTabButton )
+		{
+			nListStartY = (int)( m_flTabsOffsetY + (float)pTabBtn->GetTall() );
+		}
+	}
+
+	int nActiveTab = GetCurrentTab();
+	OptionTab_t &tab = m_Tabs[nActiveTab];
+
+	// Alternating row background shading (matches retail @ 0xc4d20..0xc4fa1, drawn inside Paint())
+	if ( tab.m_bAlternating )
+	{
+		for ( int i = 0; i < tab.m_Buttons.Count(); ++i )
+		{
+			GamepadUIButton *pBtn = tab.m_Buttons[i];
+			int nAlpha = pBtn->GetAlpha();
+			if ( pBtn->IsEnabled() && pBtn->IsVisible() && nAlpha > 0 )
+			{
+				int nX = 0, nY = 0;
+				pBtn->GetPos( nX, nY );
+				int nBtnW = pBtn->GetWide();
+				int nBtnH = pBtn->GetTall();
+				if ( ( i & 1 ) == 0 )
+				{
+					int a = ( nAlpha > 64 ) ? 1 : 0;
+					vgui::surface()->DrawSetColor( nAlpha, nAlpha, nAlpha, a );
+				}
+				else
+				{
+					int nShade = MIN( 255, nAlpha + 127 );
+					int a = ( nShade * 20 ) / 255;
+					vgui::surface()->DrawSetColor( 0, 0, 0, a );
+				}
+				vgui::surface()->DrawFilledRect( nX, nY, nX + nBtnW, nY + nBtnH );
+			}
+		}
+	}
+
+	// Draw scrollbar thumb when tab content overflows (matches retail @ 0xc4b1f..0xc4c14)
+	int nMaxScroll = 0;
+	int nScrollableCount = tab.m_Buttons.Count() - 8;
+	for ( int i = 0; i < nScrollableCount; ++i )
+	{
+		nMaxScroll += tab.m_Buttons[i]->GetTall();
+	}
+
+	if ( nMaxScroll > 0 )
+	{
+		float flBottomLimit = (float)nParentH - m_flFooterButtonsOffsetY - (float)m_nFooterButtonHeight;
+		vgui::surface()->DrawSetColor( 255, 255, 255, 200 );
+		float flTrackTop = (float)nListStartY;
+		float flTrackSpan = ( flBottomLimit - m_flScrollBarHeight ) - flTrackTop;
+		float flScrollFrac = clamp( tab.m_ScrollState.GetScrollProgress() / (float)nMaxScroll, 0.0f, 1.0f );
+		int nThumbY = (int)( flTrackTop + flScrollFrac * flTrackSpan );
+		int nThumbX = (int)( m_flTabsOffsetX + m_flScrollBarOffsetX );
+		vgui::surface()->DrawFilledRect(
+			nThumbX,
+			nThumbY,
+			(int)( (float)nThumbX + m_flScrollBarWidth ),
+			(int)( (float)nThumbY + m_flScrollBarHeight ) );
+	}
+}
+
+void GamepadUIOptionsPanel::Paint()
+{
+	BaseClass::Paint();
+	PaintOptionsDecorations();
+
+	if ( m_nTabCount <= 0 || !m_Tabs[0].m_pTabButton )
+		return;
+
+	int nTabW = m_Tabs[0].m_pTabButton->GetWide();
+	int nTabH = m_Tabs[0].m_pTabButton->GetTall();
+	int nGlyphSize = (int)( (float)nTabH * 0.9f );
+	int nGlyphMargin = (int)( (float)nGlyphSize * 0.25f );
+	int nGlyphY = (int)( m_flTabsOffsetY + (float)( ( nTabH - nGlyphSize ) / 2 ) );
+
+	if ( m_GlyphLB.SetupGlyph( nGlyphSize, "menu_lb", true ) )
+	{
+		int nGlyphX = (int)( m_flTabsOffsetX - (float)nGlyphSize - (float)nGlyphMargin );
+		vgui::surface()->DrawSetColor( 255, 255, 255, 255 );
+		vgui::surface()->DrawSetTexture( m_GlyphLB.GetTextureID( 0 ) );
+		vgui::surface()->DrawTexturedRect( nGlyphX, nGlyphY, nGlyphX + nGlyphSize, nGlyphY + nGlyphSize );
+		vgui::surface()->DrawSetTexture( 0 );
+	}
+
+	if ( m_GlyphRB.SetupGlyph( nGlyphSize, "menu_rb", true ) )
+	{
+		int nGlyphX = (int)( m_flTabsOffsetX + (float)( m_nTabCount * nTabW ) ) + nGlyphMargin;
+		vgui::surface()->DrawSetColor( 255, 255, 255, 255 );
+		vgui::surface()->DrawSetTexture( m_GlyphRB.GetTextureID( 0 ) );
+		vgui::surface()->DrawTexturedRect( nGlyphX, nGlyphY, nGlyphX + nGlyphSize, nGlyphY + nGlyphSize );
+		vgui::surface()->DrawSetTexture( 0 );
+	}
+}
+
+void GamepadUIOptionsPanel::OnThink()
+{
+	BaseClass::OnThink();
+	LayoutOptions();
+}
+
+void GamepadUIOptionsPanel::OnMouseWheeled( int nDelta )
+{
+	if ( m_nTabCount <= 0 )
+		return;
+
+	int nActiveTab = GetCurrentTab();
+	m_Tabs[nActiveTab].m_ScrollState.OnMouseWheeled( nDelta, GamepadUI::GetInstance().GetTime(), 100.0f );
 }
 
 void GamepadUIOptionsPanel::OnKeyCodePressed( vgui::KeyCode code )
 {
-    ButtonCode_t buttonCode = GetBaseButtonCode( code );
+	ButtonCode_t baseCode = GamepadUI_NormalizeJoystickCode( code );
 
+	bool bPrevTab = ( baseCode == KEY_XBUTTON_LEFT_SHOULDER || baseCode == STEAMCONTROLLER_LEFT_BUMPER );
+	if ( bPrevTab )
+	{
+		ChangeTab( GetCurrentTab() - 1 );
+		return;
+	}
 
-    switch ( buttonCode )
-    {
-#ifdef HL2_RETAIL // Steam input and Steam Controller are not supported in SDK2013 (Madi)
-        case STEAMCONTROLLER_LEFT_BUMPER:
-#else
-        case KEY_XBUTTON_LEFT_SHOULDER:
+	bool bNextTab = ( baseCode == KEY_XBUTTON_RIGHT_SHOULDER || baseCode == STEAMCONTROLLER_RIGHT_BUMPER );
+	if ( bNextTab )
+	{
+		ChangeTab( GetCurrentTab() + 1 );
+		return;
+	}
+
+	BaseClass::OnKeyCodePressed( code );
+}
+
+void GamepadUIOptionsPanel::OnCommand( const char *pCommand )
+{
+	if ( !V_strcmp( pCommand, "action_back" ) )
+	{
+		Close();
+		return;
+	}
+
+	if ( !V_strcmp( pCommand, "action_apply" ) )
+	{
+		if ( m_nTabCount > 0 )
+		{
+			OptionTab_t &tab = m_Tabs[GetCurrentTab()];
+			for ( int i = 0; i < tab.m_Buttons.Count(); ++i )
+			{
+				GamepadUIConvarButton *pCvarBtn = dynamic_cast<GamepadUIConvarButton *>( tab.m_Buttons[i] );
+				if ( pCvarBtn )
+				{
+					pCvarBtn->ApplyConvar();
+				}
+			}
+		}
+
+		ApplyAllProxyConvars();
+		ApplyKeyBindings();
+
+		if ( GamepadUI::GetInstance().GetEngineClient() )
+		{
+			GamepadUI::GetInstance().GetEngineClient()->ClientCmd_Unrestricted(
+				"exec userconfig.cfg\nhost_writeconfig\nmat_savechanges\n" );
+		}
+		return;
+	}
+
+	if ( StringHasPrefix( pCommand, "tab " ) )
+	{
+		if ( pCommand[4] != '\0' )
+		{
+			int nTab = (int)strtol( pCommand + 4, NULL, 10 );
+			ChangeTab( nTab );
+		}
+		return;
+	}
+
+	if ( !V_strcmp( pCommand, "open_steaminput" ) )
+	{
+#if !defined( NO_STEAM )
+		if ( SteamInput() )
+		{
+			InputHandle_t handle = g_pInputSystem ? (InputHandle_t)g_pInputSystem->GetActiveSteamInputHandle() : 0;
+			if ( handle == 0 )
+			{
+				InputHandle_t handles[STEAM_INPUT_MAX_COUNT];
+				V_memset( handles, 0, sizeof( handles ) );
+				if ( SteamInput()->GetConnectedControllers( handles ) > 0 )
+				{
+					handle = handles[0];
+				}
+			}
+			if ( handle != 0 )
+			{
+				SteamInput()->ShowBindingPanel( handle );
+			}
+		}
 #endif
-            SetActiveTab( GetActiveTab() - 1 );
-            break;
+		return;
+	}
 
-#ifdef HL2_RETAIL
-        case STEAMCONTROLLER_RIGHT_BUMPER:
-#else
-        case KEY_XBUTTON_RIGHT_SHOULDER:
-#endif
-            SetActiveTab( GetActiveTab() + 1 );
-            break;
-        default:
-            return BaseClass::OnKeyCodePressed( code );
-    }
+	if ( !V_strcmp( pCommand, "open_techcredits" ) )
+	{
+		GamepadUIString strTitle( "#GameUI_ThirdPartyTechCredits" );
+		GamepadUIString strBink( "#GameUI_Bink" );
+		GamepadUIString strMilesAudio( "#GameUI_Miles_Audio" );
+		GamepadUIString strMilesVoice( "#GameUI_Miles_Voice" );
+
+		wchar_t wszBody[4096];
+		V_snwprintf( wszBody, ARRAYSIZE( wszBody ), L"%ls\n\n%ls\n\n%ls",
+			strBink.String(), strMilesAudio.String(), strMilesVoice.String() );
+
+		new GamepadUIGenericConfirmationPanel(
+			GamepadUI::GetInstance().GetBasePanel(),
+			"TechCredits",
+			strTitle.String(),
+			wszBody,
+			[]() {},
+			true,
+			false );
+		return;
+	}
+
+	BaseClass::OnCommand( pCommand );
 }
 
-void GamepadUIOptionsPanel::OnGamepadUIButtonNavigatedTo( vgui::VPANEL button )
+void GamepadUIOptionsPanel::OnGamepadUIButtonNavigatedTo( int button )
 {
-    GamepadUIButton *pButton = dynamic_cast< GamepadUIButton * >( vgui::ipanel()->GetPanel( button, GetModuleName() ) );
-    if ( pButton )
-    {
-        int nParentW, nParentH;
-	    GetParent()->GetSize( nParentW, nParentH );
+	vgui::VPANEL hVPanel = vgui::ivgui()->HandleToPanel( (vgui::HPanel)button );
+	vgui::Panel *pPanel = vgui::ipanel()->GetPanel( hVPanel, GetModuleName() );
+	if ( !pPanel )
+		return;
 
-        const float flTabButtonHeight = m_Tabs[ GetActiveTab() ].pTabButton->m_flHeight;
+	GamepadUIButton *pBtn = dynamic_cast<GamepadUIButton *>( pPanel );
+	if ( !pBtn || m_nTabCount <= 0 )
+		return;
 
-        float flScrollRegion = nParentH - (m_flTabsOffsetY + m_flFooterButtonsOffsetY + m_nFooterButtonHeight + flTabButtonHeight);
-        int nX, nY;
-        pButton->GetPos( nX, nY );
-        if ( nY + m_flFooterButtonsOffsetY + m_nFooterButtonHeight + pButton->GetTall() > nParentH || nY < m_flTabsOffsetY + flTabButtonHeight )
-        {
-            int nTargetY = 0;
-            int nThisButton = -1;
-            int nHeader = -1;
-            for ( int i = 0; i < m_Tabs[ GetActiveTab() ].pButtons.Count(); i++ )
-            {
-                if ( m_Tabs[ GetActiveTab() ].pButtons[i] == pButton)
-                {
-                    nThisButton = i;
-                    break;
-                }
-				
-                // For now, headers can be identified as disabled buttons
-                if (!m_Tabs[GetActiveTab()].pButtons[i]->IsEnabled())
-                    nHeader = i;
-                else
-                    nHeader = -1;
+	int nParentW = 0, nParentH = 0;
+	if ( GetParent() )
+		GetParent()->GetSize( nParentW, nParentH );
+	else
+		GetSize( nParentW, nParentH );
 
-                nTargetY += m_Tabs[ GetActiveTab() ].pButtons[i]->m_flHeight;
-            }
+	int nActiveTab = GetCurrentTab();
+	OptionTab_t &tab = m_Tabs[nActiveTab];
+	float flTabHeight = tab.m_pTabButton ? tab.m_pTabButton->GetCurrentHeight() : 0.0f;
 
-            // This button isn't part of the current tab, so don't scroll
-            if (nThisButton == -1)
-                return;
+	int nBtnX = 0, nBtnY = 0;
+	pBtn->GetPos( nBtnX, nBtnY );
+	int nBtnTall = pBtn->GetTall();
 
-            // If this button has a section header above it and we're going up, scroll to it
-            if ( nHeader != -1 && nY < nParentH / 2 )
-                nTargetY -= m_Tabs[ GetActiveTab() ].pButtons[ nHeader ]->m_flHeight;
+	float flBottomEdge = (float)nBtnY + (float)nBtnTall + m_flFooterButtonsOffsetY + (float)m_nFooterButtonHeight;
+	float flTopEdge = m_flTabsOffsetY + flTabHeight;
 
-            if ( nY < nParentH / 2 )
-            {
-                nTargetY -= (pButton->m_flHeightAnimationValue[ButtonStates::Over] / 2);
-            }
-            else
-            {
-                nTargetY -= flScrollRegion;
-                nTargetY += pButton->m_flHeight;
-                nTargetY += (pButton->m_flHeightAnimationValue[ButtonStates::Over] / 2);
-            }
+	if ( flBottomEdge <= (float)nParentH && (float)nBtnY >= flTopEdge )
+		return;
 
-            m_Tabs[ GetActiveTab() ].ScrollState.SetScrollTarget( nTargetY, GamepadUI::GetInstance().GetTime());
-        }
-    }
+	int nAccumY = 0;
+	for ( int i = 0; i < tab.m_Buttons.Count(); ++i )
+	{
+		if ( tab.m_Buttons[i] == pBtn )
+			break;
+		nAccumY += (int)tab.m_Buttons[i]->GetCurrentHeight();
+	}
+
+	// Retail special case: if navigating to the 2nd item on a tab, snap top to 0
+	if ( tab.m_Buttons.Count() > 1 && tab.m_Buttons[1] == pBtn )
+	{
+		nAccumY = 0;
+	}
+
+	float flHalfBtn = pBtn->GetCurrentHeight() * 0.5f;
+	int nNewTarget = 0;
+	if ( nBtnY < nParentH / 2 )
+	{
+		nNewTarget = (int)( (float)nAccumY - flHalfBtn );
+	}
+	else
+	{
+		float flScrollOffset = (float)m_nFooterButtonHeight - (float)nParentH + ( m_flTabsOffsetY + m_flFooterButtonsOffsetY ) + flTabHeight + (float)nAccumY;
+		nNewTarget = (int)( (float)( (int)flScrollOffset ) + pBtn->GetCurrentHeight() + flHalfBtn );
+	}
+
+	tab.m_ScrollState.SetScrollTarget( (float)nNewTarget, GamepadUI::GetInstance().GetTime() );
 }
 
-void GamepadUIOptionsPanel::SetActiveTab( int nTab )
-{
-    nTab = Clamp( nTab, 0, Max( m_nTabCount - 1, 0 ) );
-
-    gamepadui_last_options_tab.SetValue( nTab );
-    int nActiveTab = GetActiveTab();
-    for ( int i = 0; i < m_nTabCount; i++ )
-        m_Tabs[ i ].pTabButton->ForceDepressed( i == nActiveTab );
-
-    FooterButtonMask buttons = FooterButtons::Apply | FooterButtons::Back;
-    if ( V_strncmp( m_Tabs[nActiveTab].pTabButton->GetName(), "Keyboard", 8 ) == 0 )
-        buttons |= FooterButtons::UseDefaults;
-    SetFooterButtons( buttons );
-
-    for ( GamepadUIButton *pButton : m_Tabs[ nActiveTab ].pButtons )
-    {
-        if ( pButton->GetCurrentButtonState() == ButtonState::Pressed )
-        {
-            pButton->NavigateTo();
-            return;
-        }
-    }
-
-    for ( GamepadUIButton *pButton : m_Tabs[ nActiveTab ].pButtons )
-    {
-        if ( pButton->IsEnabled() )
-        {
-            pButton->NavigateTo();
-            return;
-        }
-    }
-}
-
-static void AddTouchHeader( KeyValues* pItems, const char* pszKey, const char* pszText )
-{
-    KeyValues* pItem = pItems->FindKey( pszKey, true );
-    pItem->SetString( "text", pszText );
-    pItem->SetString( "type", "headeryheader" );
-}
-
-static void AddTouchToggle( KeyValues* pItems, const char* pszKey, const char* pszText, const char* pszCvar )
-{
-    KeyValues* pItem = pItems->FindKey( pszKey, true );
-    pItem->SetString( "text", pszText );
-    pItem->SetString( "type", "wheelywheel" );
-    pItem->SetString( "convar", pszCvar );
-    pItem->SetBool( "instantapply", true );
-
-    KeyValues* pOptions = pItem->FindKey( "options", true );
-    pOptions->SetString( "0", "#gameui_disabled" );
-    pOptions->SetString( "1", "#gameui_enabled" );
-}
-
-static void AddTouchSlider( KeyValues* pItems, const char* pszKey, const char* pszText, const char* pszCvar, float flMin, float flMax, float flStep, int nTextPrecision, const char* pszDependsOn = NULL )
-{
-    KeyValues* pItem = pItems->FindKey( pszKey, true );
-    pItem->SetString( "text", pszText );
-    pItem->SetString( "type", "slideyslide" );
-    pItem->SetString( "convar", pszCvar );
-    pItem->SetFloat( "min", flMin );
-    pItem->SetFloat( "max", flMax );
-    pItem->SetFloat( "step", flStep );
-    pItem->SetInt( "textprecision", nTextPrecision );
-    pItem->SetBool( "instantapply", true );
-
-    if ( pszDependsOn && *pszDependsOn )
-        pItem->SetString( "depends_on", pszDependsOn );
-}
-
-void GamepadUIOptionsPanel::LoadTabItems( KeyValues* pTabData, int nTab )
-{
-    if ( !V_strcmp( pTabData->GetString( "items_from" ), "keyboard" ) )
-    {
-        char szBinding[256];
-        char szDescription[256];
-
-        // Load the default keys list
-        CUtlBuffer buf( 0, 0, CUtlBuffer::TEXT_BUFFER );
-        if ( !g_pFullFileSystem->ReadFile( "scripts/kb_act.lst", NULL, buf ) )
-            return;
-
-        const char *data = ( const char* )buf.Base();
-
-        char token[512];
-        while ( 1 )
-        {
-            data = UTIL_Parse( data, token, sizeof( token ) );
-            // Done.
-            if ( strlen( token ) <= 0 )
-                break;
-
-            Q_strncpy( szBinding, token, sizeof( szBinding ) );
-
-            data = UTIL_Parse( data, token, sizeof( token ) );
-            if ( strlen( token ) <= 0 )
-            {
-                break;
-            }
-
-            Q_strncpy( szDescription, token, sizeof( szDescription ) );
-
-            // Skip '======' rows
-            if ( szDescription[ 0 ] != '=' )
-            {
-                // Flag as special header row if binding is "blank"
-                if ( !stricmp( szBinding, "blank" ) )
-                {
-                    // add header item
-                    auto button = new GamepadUIButton(
-                        this, this,
-                        GAMEPADUI_RESOURCE_FOLDER "schemeoptions_sectiontitle.res",
-                        "button_pressed",
-                        szDescription, "" );
-                    //button->SetFooterButton( true );
-                    button->SetEnabled( false );
-                    m_Tabs[ nTab ].pButtons.AddToTail( button );
-                }
-                else
-                {
-                    // Add to list
-                    auto button = new GamepadUIKeyButton(
-                        szBinding, this, this,
-                        GAMEPADUI_RESOURCE_FOLDER "schemeoptions_wheelywheel.res",
-                        "button_pressed",
-                        szDescription, "" );
-                    m_Tabs[ nTab ].pButtons.AddToTail( button );
-                }
-            }
-        }
-
-        FillInBindings();
-    }
-
-    KeyValues* pTabItems = pTabData->FindKey( "items" );
-    if ( pTabItems )
-    {
-        for ( KeyValues* pItemData = pTabItems->GetFirstSubKey(); pItemData != NULL; pItemData = pItemData->GetNextKey() )
-        {
-            const char *pItemType = pItemData->GetString( "type", "droppydown" );
-            if ( !V_strcmp( pItemType, "checkybox" ) )
-            {
-                auto button = new GamepadUICheckButton(
-                    this, this,
-                    GAMEPADUI_RESOURCE_FOLDER "schemeoptions_checkybox.res",
-                    "button_pressed",
-                    pItemData->GetString( "text", "" ), pItemData->GetString( "description", "" ) );
-                m_Tabs[ nTab ].pButtons.AddToTail( button );
-            }
-            else if ( !V_strcmp( pItemType, "skillyskill" ) )
-            {
-                auto button = new GamepadUISkillySkill(
-                    this, this,
-                    GAMEPADUI_RESOURCE_FOLDER "schemeoptions_skillyskill.res",
-                    "button_pressed",
-                    pItemData->GetString( "text", "" ), pItemData->GetString( "description", "" ),
-                    pItemData->GetString( "image", "" ), V_atoi( pItemData->GetString( "skill", "" ) ) );
-                button->SetMouseNavigate( false );
-                m_Tabs[ nTab ].pButtons.AddToTail( button );
-            }
-            else if ( !V_strcmp( pItemType, "slideyslide" ) )
-            {
-                const char *pszCvar = pItemData->GetString( "convar" );
-                const char *pszCvarDepends = pItemData->GetString( "depends_on" );
-                bool bInstantApply = pItemData->GetBool( "instantapply" );
-                float flMin = pItemData->GetFloat( "min", 0.0f );
-                float flMax = pItemData->GetFloat( "max", 1.0f );
-                float flStep = pItemData->GetFloat( "step", 0.1f );
-                int nTextPrecision = pItemData->GetInt( "textprecision", -1 );
-                auto button = new GamepadUISlideySlide(
-                    pszCvar, pszCvarDepends, bInstantApply, flMin, flMax, flStep, nTextPrecision,
-                    this, this,
-                    GAMEPADUI_RESOURCE_FOLDER "schemeoptions_slideyslide.res",
-                    "button_pressed",
-                    pItemData->GetString( "text", "" ), pItemData->GetString( "description", "" ) );
-                button->SetToDefault();
-                m_Tabs[ nTab ].pButtons.AddToTail( button );
-            }
-            else if ( !V_strcmp( pItemType, "headeryheader" ) )
-            {
-                // add header item
-                auto button = new GamepadUIButton(
-                    this, this,
-                    GAMEPADUI_RESOURCE_FOLDER "schemeoptions_sectiontitle.res",
-                    "button_pressed",
-                    pItemData->GetString( "text", "" ), pItemData->GetString( "description", "" ) );
-                //button->SetFooterButton( true );
-                button->SetEnabled( false );
-                m_Tabs[ nTab ].pButtons.AddToTail( button );
-            }
-            else if ( !V_strcmp( pItemType, "wheelywheel" ) )
-            {
-                const char *pszCvar = pItemData->GetString( "convar" );
-                const char *pszCvarDepends = pItemData->GetString( "depends_on" );
-                bool bInstantApply = pItemData->GetBool( "instantapply" );
-                bool bSignOnly = pItemData->GetBool( "signonly" );
-                auto button = new GamepadUIWheelyWheel(
-                    pszCvar, pszCvarDepends, bInstantApply, bSignOnly,
-                    this, this,
-                    GAMEPADUI_RESOURCE_FOLDER "schemeoptions_wheelywheel.res",
-                    "button_pressed",
-                    pItemData->GetString( "text", "" ), pItemData->GetString( "description", "" ) );
-
-                const char *pszOptionsFrom = pItemData->GetString( "options_from" );
-                KeyValues *pOptions = pItemData->FindKey( "options" );
-                if ( pOptions )
-                {
-                    for ( KeyValues* pOptionData = pOptions->GetFirstSubKey(); pOptionData != NULL; pOptionData = pOptionData->GetNextKey() )
-                    {
-                        GamepadUIOption option;
-                        option.nValue = V_atoi( pOptionData->GetName() );
-                        option.strOptionText = GamepadUIString( pOptionData->GetString() );
-                        button->AddOptionItem( option );
-                    }
-                }
-                else if ( pszOptionsFrom && *pszOptionsFrom )
-                {
-                    if ( !V_strcmp( pszOptionsFrom, "antialiasing" ) )
-                    {
-                        for ( int i = 0; i < g_nNumAAModes; i++ )
-                        {
-                            GamepadUIOption option;
-                            option.nValue = i;
-                            option.strOptionText = g_AAModes[ i ].strName;
-                            button->AddOptionItem( option );
-                        }
-                    }
-                    else if ( !V_strcmp( pszOptionsFrom, "displaymode" ) )
-                    {
-                        int i = 0;
-
-                        GamepadUIOption option;
-                        option.nValue = i++;
-                        option.strOptionText = "#GameUI_Windowed";
-                        button->AddOptionItem( option );
-
-#ifdef HL2_RETAIL // SDK2013 does not support borderless windowed (Madi)
-                        wchar_t wszNoBorderText[ 256 ];
-                        V_swprintf_safe( wszNoBorderText, L"%ls (No Border)", option.strOptionText.String() );
-                        option.nValue = i++;
-                        option.strOptionText = wszNoBorderText;
-                        button->AddOptionItem( option );
-#endif // HL2_RETAIL
-
-#if defined( USE_SDL ) && defined( DX_TO_GL_ABSTRACTION )
-                        GamepadUIString strFullscreen = "#GameUI_Fullscreen";
-                        int numVideoDisplays = SDL_GetNumVideoDisplays();
-
-                        if ( numVideoDisplays <= 1 )
-                        {
-                            option.nValue = i++;
-                            option.strOptionText = strFullscreen;
-                            button->AddOptionItem( option );
-                        }
-                        else
-                        {
-                            for ( int display = 0; display < numVideoDisplays; display++ )
-                            {
-                                wchar_t wszItemText[ 256 ];
-                                V_swprintf_safe( wszItemText, L"%ls (%d)", strFullscreen.String(), display);
-
-                                option.nValue = i++;
-                                option.strOptionText = wszItemText;
-                                button->AddOptionItem( option );
-                            }
-
-                        }
-#else
-                        option.nValue = i++;
-                        option.strOptionText = "#GameUI_Fullscreen";
-                        button->AddOptionItem( option );
-#endif
-                    }
-                    else if ( !V_strcmp( pszOptionsFrom, "resolutions" ) )
-                    {
-                        m_pResolutionButton = button;
-
-                        UpdateResolutions();
-                    }
-                }
-                button->SetToDefault();
-
-                m_Tabs[ nTab ].pButtons.AddToTail( button );
-            }
-            else if ( !V_strcmp( pItemType, "button" ) )
-            {
-                auto button = new GamepadUIButton(
-                    this, this,
-                    GAMEPADUI_RESOURCE_FOLDER "schemeoptions_wheelywheel.res",
-                    pItemData->GetString( "command", "button_pressed" ),
-                    pItemData->GetString( "text", "" ), pItemData->GetString( "description", "" ) );
-                m_Tabs[ nTab ].pButtons.AddToTail( button );
-            }
-        }
-    }
-
-    CUtlVector< GamepadUIButton* >& pButtons = m_Tabs[ nTab ].pButtons;
-    for ( int i = 1; i < pButtons.Count(); i++ )
-    {
-        if ( m_Tabs[ nTab ].bHorizontal )
-        {
-            pButtons[ i ]->SetNavLeft( pButtons[ i - 1 ] );
-            pButtons[ i - 1 ]->SetNavRight( pButtons[ i ] );
-        }
-        else
-        {
-            pButtons[ i ]->SetNavUp( pButtons[ i - 1 ] );
-            pButtons[ i - 1 ]->SetNavDown( pButtons[ i ] );
-        }
-    }
-}
-
-void GamepadUIOptionsPanel::LoadOptionTab( KeyValues* pTabData )
-{
-    if ( m_nTabCount >= MAX_OPTIONS_TABS )
-        return;
-
-    const int nTab = m_nTabCount;
-
-    char buttonCmd[64];
-    V_snprintf( buttonCmd, sizeof( buttonCmd ), "tab %d", nTab );
-
-    auto button = new GamepadUIButton(
-        this, this,
-        GAMEPADUI_RESOURCE_FOLDER "schemetab.res",
-        buttonCmd,
-        pTabData->GetString( "title" ), "" );
-    button->SetZPos( 50 );
-    //button->SetFooterButton( true );
-    if ( nTab == gamepadui_last_options_tab.GetInt() )
-        button->ForceDepressed( true );
-    m_Tabs[ nTab ].pTabButton = button;
-
-    m_Tabs[ nTab ].pTabButton->SetName( pTabData->GetName() );
-    m_Tabs[ nTab ].bAlternating = pTabData->GetBool( "alternating" );
-    m_Tabs[ nTab ].bHorizontal = pTabData->GetBool( "horizontal" );
-
-    // The old Steam Input tab only contains a button that opens the Steam
-    // binding panel. That code is compiled out in this tree (HL2_RETAIL is
-    // not defined), so the tab is turned into the Touch tab below.
-    KeyValues* pTabItems = pTabData->FindKey( "items" );
-    if ( pTabItems )
-    {
-        for ( KeyValues* pItemData = pTabItems->GetFirstSubKey(); pItemData != NULL; pItemData = pItemData->GetNextKey() )
-        {
-            if ( !V_strcmp( pItemData->GetString( "command", "" ), "open_steaminput" ) )
-            {
-                m_nTouchTab = nTab;
-                break;
-            }
-        }
-    }
-
-    // Also catch resources that already call the tab Touch (or Steam Input).
-    const char *pszTabName = pTabData->GetName();
-    const char *pszTabTitle = pTabData->GetString( "title", "" );
-    if ( m_nTouchTab < 0 &&
-         ( V_stristr( pszTabName, "steam" ) || V_stristr( pszTabName, "touch" ) ||
-           V_stristr( pszTabTitle, "steam" ) || V_stristr( pszTabTitle, "touch" ) ) )
-    {
-        m_nTouchTab = nTab;
-    }
-
-    LoadTabItems( pTabData, nTab );
-
-    m_nTabCount++;
-}
-
-// Touch tab text: the translated token from resource/touch_<language>.txt, or the built-in
-// english text when that file is not installed.
-static const char* TouchText( const char* pszToken, const char* pszEnglish )
-{
-    return g_pVGuiLocalize->Find( pszToken ) ? pszToken : pszEnglish;
-}
-
-KeyValues* GamepadUIOptionsPanel::BuildTouchTabData()
-{
-    KeyValues* pTab = new KeyValues( "Touch" );
-    pTab->SetString( "title", TouchText( "#Touch_Title", "Touch" ) );
-    pTab->SetBool( "alternating", false );
-    pTab->SetBool( "horizontal", false );
-
-    KeyValues* pItems = pTab->FindKey( "items", true );
-
-    AddTouchHeader( pItems, "TouchControlsHeader", TouchText( "#Touch_ControlsHeader", "Touch controls" ) );
-    AddTouchToggle( pItems, "TouchEnable", TouchText( "#Touch_Enable", "Enable touch" ), "touch_enable" );
-    AddTouchToggle( pItems, "TouchDraw", TouchText( "#Touch_Draw", "Draw touch controls" ), "touch_draw" );
-    AddTouchToggle( pItems, "TouchFilter", TouchText( "#Touch_Filter", "Touch filter" ), "touch_filter" );
-    AddTouchToggle( pItems, "TouchReverse", TouchText( "#Touch_Reverse", "Reverse touch" ), "touch_reverse" );
-
-    AddTouchHeader( pItems, "TouchLookHeader", TouchText( "#Touch_LookHeader", "Touch look" ) );
-    AddTouchToggle( pItems, "TouchAcceleration", TouchText( "#Touch_Accel", "Touch acceleration" ), "touch_enable_accel" );
-    AddTouchSlider( pItems, "TouchAccelExponent", TouchText( "#Touch_AccelExponent", "Acceleration exponent" ), "touch_accel", 1.0f, 1.5f, 0.05f, 2, "touch_enable_accel" );
-    AddTouchSlider( pItems, "TouchSensitivity", TouchText( "#Touch_Sensitivity", "Touch sensitivity" ), "touch_sensitivity", 0.1f, 6.0f, 0.1f, 2 );
-    AddTouchSlider( pItems, "TouchYaw", TouchText( "#Touch_Yaw", "Touch yaw sensitivity" ), "touch_yaw", 50.0f, 300.0f, 5.0f, 0 );
-    AddTouchSlider( pItems, "TouchPitch", TouchText( "#Touch_Pitch", "Touch pitch sensitivity" ), "touch_pitch", 50.0f, 300.0f, 5.0f, 0 );
-
-    return pTab;
-}
-
-void GamepadUIOptionsPanel::EnsureTouchTab()
-{
-    KeyValues* pTouchData = BuildTouchTabData();
-
-    if ( m_nTouchTab >= 0 && m_nTouchTab < m_nTabCount )
-    {
-        GamepadUITab& tab = m_Tabs[ m_nTouchTab ];
-
-        for ( GamepadUIButton* pButton : tab.pButtons )
-        {
-            pButton->SetVisible( false );
-            pButton->SetEnabled( false );
-            pButton->MarkForDeletion();
-        }
-        tab.pButtons.RemoveAll();
-        tab.KeysToUnbind.RemoveAll();
-        tab.ScrollState = GamepadUIScrollState();
-
-        tab.pTabButton->GetButtonText() = GamepadUIString( TouchText( "#Touch_Title", "Touch" ) );
-        tab.pTabButton->SetName( "Touch" );
-        tab.bAlternating = pTouchData->GetBool( "alternating" );
-        tab.bHorizontal = pTouchData->GetBool( "horizontal" );
-
-        LoadTabItems( pTouchData, m_nTouchTab );
-    }
-    else if ( m_nTabCount < MAX_OPTIONS_TABS )
-    {
-        LoadOptionTab( pTouchData );
-        m_nTouchTab = m_nTabCount - 1;
-    }
-
-    pTouchData->deleteThis();
-}
-
-void GamepadUIOptionsPanel::LoadOptionTabs( const char *pszOptionsFile )
-{
-    KeyValues* pDataFile = new KeyValues( "Options" );
-    if ( pDataFile->LoadFromFile( g_pFullFileSystem, pszOptionsFile ) )
-    {
-        for ( KeyValues* pTabData = pDataFile->GetFirstSubKey(); pTabData != NULL; pTabData = pTabData->GetNextKey() )
-            LoadOptionTab( pTabData );
-    }
-
-    pDataFile->deleteThis();
-
-    EnsureTouchTab();
-}
-
-void GamepadUIOptionsPanel::ApplySchemeSettings( vgui::IScheme* pScheme )
-{
-    BaseClass::ApplySchemeSettings( pScheme );
-    
-    if (GamepadUI::GetInstance().GetScreenRatio() != 1.0f)
-    {
-        float flScreenRatio = GamepadUI::GetInstance().GetScreenRatio();
-        m_flTabsOffsetX *= (flScreenRatio * flScreenRatio);
-    }
-}
-
+//-----------------------------------------------------------------------------
+// Console command to open Options panel
+//-----------------------------------------------------------------------------
 CON_COMMAND( gamepadui_openoptionsdialog, "" )
 {
-    new GamepadUIOptionsPanel( GamepadUI::GetInstance().GetBasePanel(), "" );
+	new GamepadUIOptionsPanel( GamepadUI::GetInstance().GetBasePanel(), "" );
 }

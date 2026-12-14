@@ -14,9 +14,9 @@
 #ifdef _WIN32
 #pragma once
 #endif
-
+#if defined( POSIX ) // see minmax.h
 #include <algorithm>
-
+#endif
 #include <string.h>
 #include "tier0/platform.h"
 #include "tier0/dbg.h"
@@ -27,9 +27,9 @@
 #include "vstdlib/random.h"
 
 #define FOR_EACH_VEC( vecName, iteratorName ) \
-	for ( int iteratorName = 0; (vecName).IsUtlVector && iteratorName < (vecName).Count(); iteratorName++ )
+	for ( int iteratorName = 0; iteratorName < (vecName).Count(); iteratorName++ )
 #define FOR_EACH_VEC_BACK( vecName, iteratorName ) \
-	for ( int iteratorName = (vecName).Count()-1; (vecName).IsUtlVector && iteratorName >= 0; iteratorName-- )
+	for ( int iteratorName = (vecName).Count()-1; iteratorName >= 0; iteratorName-- )
 
 // UtlVector derives from this so we can do the type check above
 struct base_vector_t
@@ -47,7 +47,7 @@ public:
 // by index (they should *never* maintain pointers to elements in the vector).
 //-----------------------------------------------------------------------------
 template< class T, class A = CUtlMemory<T> >
-class CUtlVector : public base_vector_t
+class CUtlVector
 {
 	typedef A CAllocator;
 public:
@@ -121,10 +121,10 @@ public:
 
 	// Adds multiple elements, uses default constructor
 	int AddMultipleToHead( int num );
-	int AddMultipleToTail( int num );	   
-	int AddMultipleToTail( int num, const T *pToCopy );	   
-	int InsertMultipleBefore( int elem, int num );
-	int InsertMultipleBefore( int elem, int num, const T *pToCopy );
+	int AddMultipleToTail( int num, const T *pToCopy=NULL );	   
+	int InsertMultipleBefore( int elem, int num, const T *pToCopy=NULL );	// If pToCopy is set, then it's an array of length 'num' and
+
+
 	int InsertMultipleAfter( int elem, int num );
 
 	// Calls RemoveAll() then AddMultipleToTail.
@@ -264,7 +264,7 @@ class CUtlVectorMT : public BASE_UTLVECTOR, public MUTEX_TYPE
 {
 	typedef BASE_UTLVECTOR BaseClass;
 public:
-	// MUTEX_TYPE Mutex_t;
+	MUTEX_TYPE Mutex_t;
 
 	// constructor, destructor
 	explicit CUtlVectorMT( int growSize = 0, int initSize = 0 ) : BaseClass( growSize, initSize ) {}
@@ -603,10 +603,10 @@ COMPILE_TIME_ASSERT( sizeof(CUtlVectorUltraConservative<int>) == sizeof(void*) )
 //  WARNING - this class lets you copy construct which can be an expensive operation if you don't carefully control when it happens
 // Only use this when nesting a CUtlVector() inside of another one of our container classes (i.e a CUtlMap)
 //-----------------------------------------------------------------------------
-template< class T >
-class CCopyableUtlVector : public CUtlVector< T, CUtlMemory<T> >
+template< typename T, typename A = CUtlMemory<T> >
+class CCopyableUtlVector : public CUtlVector< T, A >
 {
-	typedef CUtlVector< T, CUtlMemory<T> > BaseClass;
+	typedef CUtlVector< T, A > BaseClass;
 public:
 	explicit CCopyableUtlVector( int growSize = 0, int initSize = 0 ) : BaseClass( growSize, initSize ) {}
 	CCopyableUtlVector( T* pMemory, int numElements ) : BaseClass( pMemory, numElements ) {}
@@ -1109,11 +1109,11 @@ inline int CUtlVector<T, A>::AddMultipleToHead( int num )
 	return InsertMultipleBefore( 0, num );
 }
 
-template< typename T, class A >
-inline int CUtlVector<T, A>::AddMultipleToTail( int num )
-{
-	return InsertMultipleBefore( m_Size, num );
-}
+
+
+
+
+
 
 template< typename T, class A >
 inline int CUtlVector<T, A>::AddMultipleToTail( int num, const T *pToCopy )
@@ -1182,22 +1182,22 @@ int CUtlVector<T, A>::AddVectorToTail( CUtlVector const &src )
 	Assert( &src != this );
 
 	int base = Count();
-	
-	// Make space.
-	int nSrcCount = src.Count();
-	EnsureCapacity( base + nSrcCount );
 
-	// Copy the elements.	
-	m_Size += nSrcCount;
-	for ( int i=0; i < nSrcCount; i++ )
+	// Make space.
+	AddMultipleToTail( src.Count() );
+
+	// Copy the elements.
+	for ( int i=0; i < src.Count(); i++ )
 	{
-		CopyConstruct( &Element(base+i), src[i] );
+		(*this)[base + i] = src[i];
 	}
+
 	return base;
 }
 
+
 template< typename T, class A >
-inline int CUtlVector<T, A>::InsertMultipleBefore( int elem, int num )
+inline int CUtlVector<T, A>::InsertMultipleBefore( int elem, int num, const T *pToInsert )
 {
 	if( num == 0 )
 		return elem;
@@ -1210,43 +1210,43 @@ inline int CUtlVector<T, A>::InsertMultipleBefore( int elem, int num )
 
 	// Invoke default constructors
 	for (int i = 0; i < num; ++i )
-	{
 		Construct( &Element( elem+i ) );
-	}
 
-	return elem;
-}
-
-template< typename T, class A >
-inline int CUtlVector<T, A>::InsertMultipleBefore( int elem, int num, const T *pToInsert )
-{
-	if( num == 0 )
-		return elem;
-	
-	// Can insert at the end
-	Assert( (elem == Count()) || IsValidIndex(elem) );
-
-	GrowVector(num);
-	ShiftElementsRight( elem, num );
-
-	// Invoke default constructors
-	if ( !pToInsert )
-	{
-		for (int i = 0; i < num; ++i )
-		{
-			Construct( &Element( elem+i ) );
-		}
-	}
-	else
+	// Copy stuff in?
+	if ( pToInsert )
 	{
 		for ( int i=0; i < num; i++ )
 		{
-			CopyConstruct( &Element( elem+i ), pToInsert[i] );
+			Element( elem+i ) = pToInsert[i];
 		}
 	}
 
 	return elem;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 //-----------------------------------------------------------------------------
@@ -1465,16 +1465,23 @@ void CUtlVector<T, A>::Validate( CValidator &validator, char *pchName )
 }
 #endif // DBGFLAG_VALIDATE
 
-// easy string list class with dynamically allocated strings. For use with V_SplitString, etc.
-// Frees the dynamic strings in destructor.
-class CUtlStringList : public CUtlVector< char*, CUtlMemory< char*, int > >
+// A vector class for storing pointers, so that the elements pointed to by the pointers are deleted
+// on exit.
+template<class T> class CUtlVectorAutoPurge : public CUtlVector< T, CUtlMemory< T, int> >
 {
 public:
-	~CUtlStringList( void )
+	~CUtlVectorAutoPurge( void )
 	{
-		PurgeAndDeleteElementsArray();
+		this->PurgeAndDeleteElements();
 	}
 
+};
+
+// easy string list class with dynamically allocated strings. For use with V_SplitString, etc.
+// Frees the dynamic strings in destructor.
+class CUtlStringList : public CUtlVectorAutoPurge< char *>
+{
+public:
 	void CopyAndAddToTail( char const *pString )			// clone the string and add to the end
 	{
 		char *pNewStr = new char[1 + strlen( pString )];
@@ -1487,27 +1494,21 @@ public:
 		return strcmp( *sz1, *sz2 );
 	}
 
+	inline void PurgeAndDeleteElements()
+	{
+		for( int i=0; i < m_Size; i++ )
+		{
+			delete [] Element(i);
+		}
+		Purge();
+	}
+
+	~CUtlStringList( void )
+	{
+		this->PurgeAndDeleteElements();
+	}
+
 	CUtlStringList() = default;
-
-	CUtlStringList( char const *pString, char const *pSeparator )
-	{
-		SplitString( pString, pSeparator );
-	}
-
-	CUtlStringList( char const *pString, const char **pSeparators, int nSeparators )
-	{
-		SplitString2( pString, pSeparators, nSeparators );
-	}
-
-	void SplitString( char const *pString, char const *pSeparator )
-	{
-		V_SplitString( pString, pSeparator, *this );
-	}
-
-	void SplitString2( char const *pString, const char **pSeparators, int nSeparators )
-	{
-		V_SplitString2( pString, pSeparators, nSeparators, *this );
-	}
 private:
 	CUtlStringList( const CUtlStringList &other ); // copying directly will cause double-release of the same strings; maybe we need to do a deep copy, but unless and until such need arises, this will guard against double-release
 };

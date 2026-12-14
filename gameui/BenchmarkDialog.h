@@ -23,11 +23,12 @@ public:
 
 	void OnKeyCodePressed( vgui::KeyCode code )
 	{
-		if ( code == KEY_XBUTTON_B || code == STEAMCONTROLLER_B )
+		vgui::KeyCode baseCode = GetBaseButtonCode( code );
+		if ( baseCode == KEY_XBUTTON_B || baseCode == STEAMCONTROLLER_B )
 		{
 			Close();
 		}
-		else if ( code == KEY_XBUTTON_A || code == STEAMCONTROLLER_A )
+		else if ( baseCode == KEY_XBUTTON_A || baseCode == STEAMCONTROLLER_A )
 		{
 			RunBenchmark();
 		}

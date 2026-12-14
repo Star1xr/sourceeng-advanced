@@ -104,7 +104,6 @@ static IEngineAPI *g_pEngineAPI;
 static IHammer *g_pHammer;
 
 bool g_bTextMode = false;
-bool g_MultiRun = false;
 
 static char g_szBasedir[MAX_PATH];
 static char g_szGamedir[MAX_PATH];
@@ -681,6 +680,9 @@ bool CSourceAppSystemGroup::Create()
 		{ "vguimatsurface" DLL_EXT_STRING,	VGUI_SURFACE_INTERFACE_VERSION },
 		{ "vgui2" DLL_EXT_STRING,			VGUI_IVGUI_INTERFACE_VERSION },
 		{ "engine" DLL_EXT_STRING,			VENGINE_LAUNCHER_API_VERSION },
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+		{ "engine" DLL_EXT_STRING,			"VWorkshop001" },
+#endif
 
 		{ "", "" }							// Required to terminate the list
 	};
@@ -722,12 +724,14 @@ bool CSourceAppSystemGroup::Create()
 			return false;
 		}
 #endif // STAGING_ONLY
-
-		AppModule_t vstdlibModule = LoadModule( "vstdlib" DLL_EXT_STRING );
-		IProcessUtils *processUtils = ( IProcessUtils* )AddSystem( vstdlibModule, PROCESS_UTILS_INTERFACE_VERSION );
-		if ( !processUtils )
-			return false;
 	}
+
+#ifdef _WIN32
+	AppModule_t vstdlibModule = LoadModule( "vstdlib" DLL_EXT_STRING );
+	IProcessUtils *processUtils = ( IProcessUtils* )AddSystem( vstdlibModule, PROCESS_UTILS_INTERFACE_VERSION );
+	if ( !processUtils )
+		return false;
+#endif
 
 	// Connect to iterfaces loaded in AddSystems that we need locally
 	IMaterialSystem *pMaterialSystem = (IMaterialSystem*)FindSystem( MATERIAL_SYSTEM_INTERFACE_VERSION );
@@ -751,13 +755,8 @@ bool CSourceAppSystemGroup::Create()
 
 	// Load up the appropriate shader DLL
 	// This has to be done before connection.
-	char const* pDLLName = "shaderapidx9" DLL_EXT_STRING;
-	if ( CommandLine()->FindParm( "-noshaderapi" ) )
-	{
-		pDLLName = "shaderapiempty" DLL_EXT_STRING;
-	}
-
-	pMaterialSystem->SetShaderAPI( pDLLName );
+	// NULL lets the material system pick (shaderapiempty under -noshaderapi).
+	pMaterialSystem->SetShaderAPI( NULL );
 
 	double elapsed = Plat_FloatTime() - st;
 	COM_TimestampedLog( "LoadAppSystems:  Took %.4f secs to load libraries and get factories.", (float)elapsed );
@@ -767,11 +766,6 @@ bool CSourceAppSystemGroup::Create()
 
 bool CSourceAppSystemGroup::PreInit()
 {
-	if ( !CommandLine()->FindParm( "-nolog" ) )
-		DebugLogger()->Init("engine.log");
-	else
-		DebugLogger()->Disable();
-
 	CreateInterfaceFn factory = GetFactory();
 	ConnectTier1Libraries( &factory, 1 );
 	ConVar_Register( );
@@ -923,8 +917,6 @@ char g_lockFilename[MAX_PATH];
 #endif
 bool GrabSourceMutex()
 {
-	if( g_MultiRun )
-		return true;
 
 #ifdef WIN32
 	if ( IsPC() )
@@ -993,7 +985,7 @@ bool GrabSourceMutex()
 	/*
 	 * OSX
  	 */
-	V_snprintf( g_lockFilename, sizeof(g_lockFilename), "/tmp/source_engine_%u.lock", gameCRC );
+	V_snprintf( g_lockFilename, sizeof(g_lockFilename), "/tmp/source_engine_%lu.lock", gameCRC );
 
 	g_lockfd = open( g_lockFilename, O_CREAT | O_WRONLY | O_EXLOCK | O_NONBLOCK | O_TRUNC, 0777 );
 	if (g_lockfd >= 0)
@@ -1020,8 +1012,6 @@ bool GrabSourceMutex()
 
 void ReleaseSourceMutex()
 {
-	if( g_MultiRun )
-		return;
 
 #ifdef WIN32
 	if ( IsPC() && g_hMutex )
@@ -1226,11 +1216,6 @@ DLL_EXPORT int LauncherMain( int argc, char **argv )
 
 #endif // LINUX
 
-#ifdef USE_SDL
-	SDL_version ver;
-	SDL_GetVersion( &ver );
-	Msg("SDL version: %d.%d.%d rev: %s\n", (int)ver.major, (int)ver.minor, (int)ver.patch, SDL_GetRevision());
-#endif
 
 #if (defined LINUX || defined PLATFORM_BSD) && defined USE_SDL && defined TOGLES && !defined ANDROID
 	SDL_SetHint(SDL_HINT_VIDEO_X11_FORCE_EGL, "1");
@@ -1274,20 +1259,9 @@ DLL_EXPORT int LauncherMain( int argc, char **argv )
 	CommandLine()->RemoveParm( "+mat_dxlevel" );
 #endif
 
-	// If we're using -default command line parameters, get rid of DX8 settings. 
-	if ( CommandLine()->CheckParm( "-default" ) )
-	{
-		CommandLine()->RemoveParm( "-dxlevel" );
-		CommandLine()->RemoveParm( "-maxdxlevel" );
-		CommandLine()->RemoveParm( "+mat_dxlevel" );
-	}
-	
 	// Figure out the directory the executable is running from
 	UTIL_ComputeBaseDir();
 
-	// Allow the user to explicitly say they want to be able to run multiple instances of the source mutex.
-	// Useful for side-by-side comparisons of different renderers.
-	g_MultiRun = CommandLine()->CheckParm( "-multirun" ) != NULL;
 
 #if defined( _X360 )
 	bool bSpewDllInfo = CommandLine()->CheckParm( "-dllinfo" );
@@ -1374,6 +1348,36 @@ DLL_EXPORT int LauncherMain( int argc, char **argv )
 	// See the function for why we do this.
 	RemoveSpuriousGameParameters();
 
+#if defined( OSX ) && defined( PLATFORM_64BITS )
+	// Steam's macOS launch config for AppID 220 still passes `-game hl2 -steam`
+	// instead of `-game hl2_complete`. Promote missing or `hl2` to `hl2_complete`
+	// when hl2_complete/gameinfo.txt is installed (unless `-legacy` is passed).
+	if ( !CommandLine()->CheckParm( "-legacy" ) )
+	{
+		const char *pszGame = CommandLine()->ParmValue( "-game", "" );
+		if ( !pszGame[0] || !Q_stricmp( pszGame, "hl2" ) )
+		{
+			const char *pszBaseDir = GetBaseDirectory();
+			char szCompleteGameInfo[MAX_PATH];
+			if ( pszBaseDir && pszBaseDir[0] )
+			{
+				Q_snprintf( szCompleteGameInfo, sizeof( szCompleteGameInfo ), "%s/hl2_complete/gameinfo.txt", pszBaseDir );
+			}
+			else
+			{
+				Q_strncpy( szCompleteGameInfo, "hl2_complete/gameinfo.txt", sizeof( szCompleteGameInfo ) );
+			}
+			struct stat st;
+			if ( stat( szCompleteGameInfo, &st ) == 0 )
+			{
+				CommandLine()->RemoveParm( "-game" );
+				CommandLine()->AppendParm( "-game", "hl2_complete" );
+				Plat_SetCommandLine( CommandLine()->GetCmdLine() );
+			}
+		}
+	}
+#endif
+
 #ifdef WIN32
 	if ( IsPC() )
 	{
@@ -1400,6 +1404,10 @@ DLL_EXPORT int LauncherMain( int argc, char **argv )
 		// Can only run one windowed source app at a time
 		if ( !GrabSourceMutex() )
 		{
+			// Allow the user to explicitly say they want to be able to run multiple instances of the source mutex.
+			// Useful for side-by-side comparisons of different renderers.
+			bool multiRun = CommandLine()->CheckParm( "-multirun" ) != NULL;
+
 			// We're going to hijack the existing session and load a new savegame into it. This will mainly occur when users click on links in Bugzilla that will automatically copy saves and load them
 			// directly from the web browser. The -hijack command prevents the launcher from objecting that there is already an instance of the game.
 			if (CommandLine()->CheckParm( "-hijack" ))
@@ -1437,12 +1445,12 @@ DLL_EXPORT int LauncherMain( int argc, char **argv )
 			}
 			else
 			{
-				if (!g_MultiRun) {
+				if (!multiRun) {
 					::MessageBox(NULL, "Only one instance of the game can be running at one time.", "Source - Warning", MB_ICONINFORMATION | MB_OK);
 				}
 			}
 
-			if (!g_MultiRun) {
+			if (!multiRun) {
 				return retval;
 			}
 		}
@@ -1450,7 +1458,7 @@ DLL_EXPORT int LauncherMain( int argc, char **argv )
 #elif defined( POSIX )
 	else
 	{
-		if ( !GrabSourceMutex() && !g_MultiRun )
+		if ( !GrabSourceMutex() )
 		{
 			::MessageBox(NULL, "Only one instance of the game can be running at one time.", "Source - Warning", 0 );
 			return -1;

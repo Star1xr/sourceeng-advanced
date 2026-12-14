@@ -345,6 +345,9 @@ unsigned int CPhonemeTag::ComputeDataCheckSum()
 //-----------------------------------------------------------------------------
 // Purpose: Simple language to string and string to language lookup dictionary
 //-----------------------------------------------------------------------------
+#ifndef PLATFORM_64BITS
+#pragma pack(1)
+#endif
 struct CCLanguage
 {
 	int				type;
@@ -367,7 +370,9 @@ static CCLanguage g_CCLanguageLookup[] =
 	{ CC_THAI,		"thai",			0 ,		150,	250 },
 	{ CC_PORTUGUESE,"portuguese",	0 ,		0,		150 },	
 };
-
+#ifndef PLATFORM_64BITS
+#pragma pack()
+#endif
 void CSentence::ColorForLanguage( int language, unsigned char& r, unsigned char& g, unsigned char& b )
 {
 	r = g = b = 0;
@@ -505,6 +510,7 @@ void CSentence::ParseWords( CUtlBuffer& buf )
 			int code;
 			char phonemename[ 256 ];
 			float volume;
+			float start, end;
 
 			code = atoi( token );
 
@@ -665,10 +671,6 @@ void CSentence::ParseDataVersionOnePointZero( CUtlBuffer& buf )
 	{
 		buf.GetString( token );
 		if ( strlen( token ) <= 0 )
-			break;
-		
-		// end of block, return
-		if ( !V_strcmp( token, "}" ) )
 			break;
 
 		char section[ 256 ];

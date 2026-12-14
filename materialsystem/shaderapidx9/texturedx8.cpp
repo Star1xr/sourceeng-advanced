@@ -171,9 +171,6 @@ IDirect3DBaseTexture* CreateD3DTexture( int width, int height, int nDepth,
 
 	D3DFORMAT d3dFormat = D3DFMT_UNKNOWN;
 
-	D3DPOOL pool = bManaged ? D3DPOOL_MANAGED : D3DPOOL_DEFAULT;
-	if ( bSysmem )
-		pool = D3DPOOL_SYSTEMMEM;
 
 	if ( IsX360() )
 	{
@@ -235,7 +232,7 @@ IDirect3DBaseTexture* CreateD3DTexture( int width, int height, int nDepth,
 				numLevels,
 				usage,
 				d3dFormat,
-				pool, 
+				bManaged ? D3DPOOL_MANAGED : D3DPOOL_DEFAULT,
 				&pD3DCubeTexture,
 				NULL
 	#if defined( DX_TO_GL_ABSTRACTION )			
@@ -257,7 +254,7 @@ IDirect3DBaseTexture* CreateD3DTexture( int width, int height, int nDepth,
 				numLevels, 
 				usage, 
 				d3dFormat, 
-				pool, 
+				bManaged ? D3DPOOL_MANAGED : D3DPOOL_DEFAULT,
 				&pD3DVolumeTexture,
 				NULL
 	#if defined( DX_TO_GL_ABSTRACTION )			
@@ -295,7 +292,7 @@ IDirect3DBaseTexture* CreateD3DTexture( int width, int height, int nDepth,
 				numLevels, 
 				usage,
 				d3dFormat,
-				pool,
+				bManaged ? D3DPOOL_MANAGED : D3DPOOL_DEFAULT,
 				&pD3DTexture,
 				NULL
 	#if defined( DX_TO_GL_ABSTRACTION )			
@@ -396,20 +393,7 @@ void DestroyD3DTexture( IDirect3DBaseTexture* pD3DTex )
 		VPROF_INCREMENT_GROUP_COUNTER( "total driver mem", COUNTER_GROUP_NO_RESET, -nMemUsed );
 #endif
 
-#if !defined( _X360 )
-		CMatRenderContextPtr pRenderContext( materials );
-		ICallQueue *pCallQueue;
-		if ( ( pCallQueue = pRenderContext->GetCallQueue() ) != NULL )
-		{
-			pCallQueue->QueueCall( ReleaseD3DTexture, pD3DTex );
-		}
-		else
-		{
-			ReleaseD3DTexture( pD3DTex );
-		}
-#else
-		g_TextureHeap.FreeTexture( pD3DTex );
-#endif
+		ReleaseD3DTexture( pD3DTex );
 		--s_TextureCount;
 	}
 }
@@ -471,7 +455,7 @@ bool LockTexture( ShaderAPITextureHandle_t bindId, int copy, IDirect3DBaseTextur
 	RECORD_STRUCT( &s_LockedSrcRect, sizeof(s_LockedSrcRect) );
 	RECORD_INT( flags );
 
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "D3DLockTexture" );
+	tmZone( TELEMETRY_LEVEL2, TMZF_NONE, "D3DLockTexture" );
 
 	hr = pSurf->LockRect( &s_LockedRect, &s_LockedSrcRect, flags );
 	pSurf->Release();
@@ -490,7 +474,6 @@ bool LockTexture( ShaderAPITextureHandle_t bindId, int copy, IDirect3DBaseTextur
 void UnlockTexture( ShaderAPITextureHandle_t bindId, int copy, IDirect3DBaseTexture* pTexture, int level, 
 	D3DCUBEMAP_FACES cubeFaceID )
 {
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
 	Assert( s_bInLock );
 
@@ -575,7 +558,6 @@ inline int DeterminePowerOfTwo( int val )
 #if !defined( _X360 )
 static void BlitSurfaceBits( TextureLoadInfo_t &info, int xOffset, int yOffset, int srcStride )
 {
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
 	// Get the level of the texture we want to write into
 	IDirect3DSurface* pTextureLevel;
@@ -730,20 +712,17 @@ static void BlitSurfaceBits( TextureLoadInfo_t &info, int xOffset, int yOffset, 
 	RECORD_INT( D3DLOCK_NOSYSLOCK );
 #endif
 
-	{
-		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - D3DLockRect", __FUNCTION__ );
+	tmZone( TELEMETRY_LEVEL2, TMZF_NONE, "D3DLockRect" );
 
-		// lock the region (could be the full surface or less)
-		if ( FAILED( pTextureLevel->LockRect( &lockedRect, &srcRect, D3DLOCK_NOSYSLOCK ) ) )
-		{
-			Warning( "CShaderAPIDX8::BlitTextureBits: couldn't lock texture rect\n" );
-			pTextureLevel->Release();
-			return;
-		}
+	// lock the region (could be the full surface or less)
+	if ( FAILED( pTextureLevel->LockRect( &lockedRect, &srcRect, D3DLOCK_NOSYSLOCK ) ) )
+	{
+		Warning( "CShaderAPIDX8::BlitTextureBits: couldn't lock texture rect\n" );
+		pTextureLevel->Release();
+		return;
 	}
 
 	{
-		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - ConvertImageFormat", __FUNCTION__ );
 
 		// garymcthack : need to make a recording command for this.
 		ImageFormat dstFormat = GetImageFormat( info.m_pTexture );
@@ -761,7 +740,6 @@ static void BlitSurfaceBits( TextureLoadInfo_t &info, int xOffset, int yOffset, 
 #endif
 
 	{
-		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - UnlockRect", __FUNCTION__ );
 
 		if ( FAILED( pTextureLevel->UnlockRect() ) ) 
 		{
@@ -771,7 +749,6 @@ static void BlitSurfaceBits( TextureLoadInfo_t &info, int xOffset, int yOffset, 
 		}
 	}
 
-	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - pTextureLevel->Release", __FUNCTION__ );
 	pTextureLevel->Release();
 }
 #endif
@@ -1311,7 +1288,6 @@ void LoadCubeTextureFromVTF( TextureLoadInfo_t &info, IVTFTexture* pVTF, int iVT
 
 void LoadTextureFromVTF( TextureLoadInfo_t &info, IVTFTexture* pVTF, int iVTFFrame )
 {
-	TM_ZONE_DEFAULT( TELEMETRY_LEVEL0 );
 
 	if ( !info.m_pTexture || info.m_pTexture->GetType() != D3DRTYPE_TEXTURE )
 	{
@@ -1323,7 +1299,6 @@ void LoadTextureFromVTF( TextureLoadInfo_t &info, IVTFTexture* pVTF, int iVTFFra
 
 	D3DSURFACE_DESC desc;
 	{
-		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - GetLevelDesc", __FUNCTION__ );
 		if ( pTex->GetLevelDesc( 0, &desc ) != S_OK )
 		{
 			Warning( "LoadTextureFromVTF: couldn't get texture level description\n" );
@@ -1350,7 +1325,6 @@ void LoadTextureFromVTF( TextureLoadInfo_t &info, IVTFTexture* pVTF, int iVTFFra
 	IDirect3DTexture9 *pStagingTexture = NULL;
 	if ( !info.m_bTextureIsLockable && iMipCount > 1 )
 	{
-		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - CreateSysmemTexture", __FUNCTION__ );
 		
 		IDirect3DTexture9 *pTemp;
 		if ( Dx9Device()->CreateTexture( desc.Width, desc.Height, iMipCount, 0, desc.Format, D3DPOOL_SYSTEMMEM, &pTemp, NULL ) != S_OK )
@@ -1365,75 +1339,23 @@ void LoadTextureFromVTF( TextureLoadInfo_t &info, IVTFTexture* pVTF, int iVTFFra
 	}
 #endif
 
-	// Get the clamped resolutions from the VTF, then apply any clamping we've done from the higher level code.
-	// (For example, we chop off the bottom of the mipmap pyramid at 32x32--that is reflected in iMipCount, so 
-	// honor that here).
-	int finest = 0, coarsest = 0;
-	pVTF->GetMipmapRange( &finest, &coarsest );
-	finest = Min( finest, iMipCount - 1 );
-	coarsest = Min( coarsest, iMipCount - 1 );
-	Assert( finest <= coarsest && coarsest < iMipCount );
-
+	for ( int iMip = 0; iMip < iMipCount; ++iMip )
 	{
-		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - BlitTextureBits", __FUNCTION__ );
-		for ( int iMip = finest; iMip <= coarsest; ++iMip )
-		{
-			int w, h, d;
-			pVTF->ComputeMipLevelDimensions( iMip, &w, &h, &d );
-			mipInfo.m_nLevel = iMip;
-			mipInfo.m_nWidth = w;
-			mipInfo.m_nHeight = h;
-			mipInfo.m_pSrcData = pVTF->ImageData( iVTFFrame, iVTFFaceNum, iMip );
-
-			tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - BlitTextureBits - %d", __FUNCTION__, iMip );
-
-			BlitTextureBits( mipInfo, 0, 0, 0 );
-		}
+		int w, h, d;
+		pVTF->ComputeMipLevelDimensions( iMip, &w, &h, &d );
+		mipInfo.m_nLevel = iMip;
+		mipInfo.m_nWidth = w;
+		mipInfo.m_nHeight = h;
+		mipInfo.m_pSrcData = pVTF->ImageData( iVTFFrame, iVTFFaceNum, iMip );
+		BlitTextureBits( mipInfo, 0, 0, 0 );
 	}
-
 #if !defined( _X360 ) && !defined( DX_TO_GL_ABSTRACTION )
 	if ( pStagingTexture )
 	{
-		if ( ( coarsest - finest + 1 ) == iMipCount )
+		if ( Dx9Device()->UpdateTexture( pStagingTexture, pTex ) != S_OK )
 		{
-			tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - UpdateTexture", __FUNCTION__ );
-			if ( Dx9Device()->UpdateTexture( pStagingTexture, pTex ) != S_OK )
-			{
-				Warning( "LoadTextureFromVTF: UpdateTexture failed\n" );
-			}
+			Warning( "LoadTextureFromVTF: UpdateTexture failed\n" );
 		}
-		else
-		{
-			tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - UpdateSurface", __FUNCTION__ );
-
-			for ( int mip = finest; mip <= coarsest; ++mip )
-			{
-				tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - UpdateSurface - %d", __FUNCTION__, mip );
-
-				IDirect3DSurface9 *pSrcSurf = NULL, 
-					              *pDstSurf = NULL;
-
-				if ( pStagingTexture->GetSurfaceLevel( mip, &pSrcSurf ) != S_OK )
-					Warning( "LoadTextureFromVTF: couldn't get surface level %d for system surface\n", mip );
-
-				if ( pTex->GetSurfaceLevel( mip, &pDstSurf ) != S_OK )
-					Warning( "LoadTextureFromVTF: couldn't get surface level %d for dest surface\n", mip );
-
-				{
-					tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - UpdateSurface - Call ", __FUNCTION__, mip );
-					if ( !pSrcSurf || !pDstSurf || Dx9Device()->UpdateSurface( pSrcSurf, NULL, pDstSurf, NULL ) != S_OK ) 
-						Warning( "LoadTextureFromVTF: surface update failed.\n" );
-				}
-
-				if ( pSrcSurf )
-					pSrcSurf->Release();
-
-				if ( pDstSurf )
-					pDstSurf->Release();
-			}
-		}
-
-		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s - Cleanup", __FUNCTION__ );
 		pStagingTexture->Release();
 	}
 #endif

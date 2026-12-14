@@ -105,6 +105,9 @@
 #ifndef SWDS
 #include "vgui_baseui_interface.h"
 #include "cl_steamauth.h"
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+#include "iworkshop.h"
+#endif
 #endif
 #include "sv_remoteaccess.h" // NotifyDedicatedServerUI()
 #include "snd_audio_source.h"
@@ -151,6 +154,7 @@ extern char	*CM_EntityString( void );
 extern ConVar host_map;
 extern ConVar sv_cheats;
 
+ConVar save_transition_music( "save_transition_music", "0", FCVAR_ARCHIVE );
 bool g_bDedicatedServerBenchmarkMode = false;
 bool g_bAllowSecureServers = true;
 bool g_bLowViolence = false;
@@ -278,16 +282,13 @@ void Snd_Restart_f()
 #ifndef SWDS
 	extern bool snd_firsttime;
 
-	char szVoiceCodec[_MAX_PATH] = { 0 };
-	int nVoiceSampleRate = Voice_ConfiguredSampleRate();
+	extern char g_szVoiceCodec[_MAX_PATH];
 
+	char szVoiceCodec[_MAX_PATH];
+	szVoiceCodec[0] = 0;
+	if ( g_szVoiceCodec[0] )
 	{
-		// This is not valid after voice shuts down
-		const char *pPreviousCodec = Voice_ConfiguredCodec();
-		if ( pPreviousCodec && *pPreviousCodec )
-		{
-			V_strncpy( szVoiceCodec, pPreviousCodec, sizeof( szVoiceCodec ) );
-		}
+		V_strncpy( szVoiceCodec, g_szVoiceCodec, sizeof( szVoiceCodec ) );
 	}
 
 	S_Shutdown();
@@ -297,7 +298,7 @@ void Snd_Restart_f()
 
 	// Restart voice if it was running
 	if ( szVoiceCodec[0] )
-		Voice_Init( szVoiceCodec, nVoiceSampleRate );
+		Voice_Init( szVoiceCodec );
 
 	// Do this or else it won't have anything in the cache.
 	if ( audiosourcecache && sv.GetMapName()[0] )
@@ -361,13 +362,11 @@ CON_COMMAND( mem_test, "" )
 	MemAlloc_CrtCheckMemory();
 }
 
-static ConVar host_competitive_ever_enabled( "host_competitive_ever_enabled", "0", FCVAR_HIDDEN, "Has competitive ever been enabled this run?", true, 0, true, 1, true, 1, false, 1, NULL  );
-
 static ConVar mem_test_each_frame( "mem_test_each_frame", "0", 0, "Run heap check at end of every frame\n" );
 static ConVar mem_test_every_n_seconds( "mem_test_every_n_seconds", "0", 0, "Run heap check at a specified interval\n" );
 
 static ConVar	singlestep( "singlestep", "0", FCVAR_CHEAT, "Run engine in single step mode ( set next to 1 to advance a frame )" );
-static ConVar	cvarNext( "next", "0", FCVAR_CHEAT, "Set to 1 to advance to next frame ( when singlestep == 1 )" );
+static ConVar	next( "next", "0", FCVAR_CHEAT, "Set to 1 to advance to next frame ( when singlestep == 1 )" );
 // Print a debug message when the client or server cache is missed
 ConVar host_showcachemiss( "host_showcachemiss", "0", 0, "Print a debug message when the client or server cache is missed." );
 static ConVar mem_dumpstats( "mem_dumpstats", "0", 0, "Dump current and max heap usage info to console at end of frame ( set to 2 for continuous output )\n" );
@@ -626,7 +625,7 @@ CON_COMMAND( host_timer_report, "Spew CPU timer jitter for the last 128 frames i
 // Do this when merging the game DLLs so FCVAR_CHEAT can be set on them at the same time.
 ConVar  developer( "developer", "0", FCVAR_CHEAT, "Set developer message level");
 #else
-ConVar  developer( "developer", "0", 0, "Set developer message level");
+ConVar  developer( "developer", "0", 0, "Set developer message level." );
 #endif
 
 ConVar	skill( "skill","1", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX, "Game skill level (1-3).", true, 1, true, 3 );			// 1 - 3
@@ -1085,6 +1084,7 @@ void SetupNewBindings()
 			if ( !::Key_BindingForKey( bcCurButton ) )
 			{
 				// Yes - use it.
+				char szBindCmd[ 256 ];
 				V_snprintf( szBindCmd, sizeof( szBindCmd ), "bind \"%s\" \"%s\"", g_pInputSystem->ButtonCodeToString( bcCurButton ), pBinding );
 				Cbuf_AddText( szBindCmd );
 				bFound = true;
@@ -1201,30 +1201,13 @@ Writes key bindings and archived cvars to config.cfg
 ===============
 */
 
-void Host_WriteConfiguration( const char *filename, bool bAllVars )
+void Host_WriteConfiguration( const char *filename )
 {
-	const bool cbIsUserRequested = ( filename != NULL );
-
 	if ( !filename )
 		filename = "config.cfg";
 
-	if ( !g_bConfigCfgExecuted )
+	if ( !g_bConfigCfgExecuted || !host_initialized )
 		return;
-	
-	if ( !host_initialized )
-		return;
-
-	// Don't write config when in default--most of the values are defaults which is not what the player wants.
-	// If bAllVars is set, go ahead and write out the file anyways, since it was requested explicitly.
-	if ( !cbIsUserRequested && ( CommandLine()->CheckParm( "-default" ) || host_competitive_ever_enabled.GetBool() ) )
-		return;
-	
-	// Write to internal storage on the 360
-	if ( IsX360() )
-	{
-		Host_WriteConfiguration_360();
-		return;
-	}
 
 	// If in map editing mode don't save configuration
 	if (g_bInEditMode)
@@ -1251,19 +1234,31 @@ void Host_WriteConfiguration( const char *filename, bool bAllVars )
 	char		szFileName[MAX_PATH];
 	CUtlBuffer	configBuff( 0, 0, CUtlBuffer::TEXT_BUFFER);
 
-	Q_snprintf( szFileName, sizeof(szFileName), "cfg/%s", filename );
-	g_pFileSystem->CreateDirHierarchy( "cfg", "MOD" );
-	if ( g_pFileSystem->FileExists( szFileName, "MOD" ) && !g_pFileSystem->IsFileWritable( szFileName, "MOD" ) )
+	// The HL2 collection keeps its settings in the root mod
+	const char *pPathID = "MOD";
+	const char *pszGameDir = CommandLine()->ParmValue( "-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
+	if ( !V_stricmp( pszGameDir, "hl2_complete" ) )
+	{
+		pPathID = NULL;
+		Q_snprintf( szFileName, sizeof(szFileName), "//ROOT_MOD/cfg/%s", filename );
+	}
+	else
+	{
+		Q_snprintf( szFileName, sizeof(szFileName), "cfg/%s", filename );
+	}
+
+	g_pFileSystem->CreateDirHierarchy( "cfg", pPathID );
+	if ( g_pFileSystem->FileExists( szFileName, pPathID ) && !g_pFileSystem->IsFileWritable( szFileName, pPathID ) )
 	{
 		ConMsg( "Config file %s is read-only!!\n", szFileName );
 		return;
 	}
-	
+
 	// Always throw away all keys that are left over.
 	configBuff.Printf( "unbindall\n" );
 
 	Key_WriteBindings( configBuff );
-	cv->WriteVariables( configBuff, bAllVars );
+	cv->WriteVariables( configBuff );
 
 #if !defined( SWDS )
 		bool down;
@@ -1287,7 +1282,7 @@ void Host_WriteConfiguration( const char *filename, bool bAllVars )
 
 		if ( pRemoteStorage )
 		{
-			int32 availableBytes, totalBytes = 0;
+			uint64 availableBytes, totalBytes = 0; pRemoteStorage->BeginFileWriteBatch();
 			if ( pRemoteStorage->GetQuota( &totalBytes, &availableBytes ) )
 			{
 				if ( totalBytes > 0 )
@@ -1361,7 +1356,7 @@ void Host_WriteConfiguration( const char *filename, bool bAllVars )
 					}
 				}
 			}
-
+			pRemoteStorage->EndFileWriteBatch();
 			// even if SteamCloud worked we still safe the same file locally
 		}
 #endif
@@ -1586,6 +1581,55 @@ void Host_ReadConfiguration_360( void )
 // Purpose: 
 // Input  : false - 
 //-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+// The HL2 collection carries chapter unlocks over from the standalone HL2/episode configs
+//-----------------------------------------------------------------------------
+void Host_RestoreHL2EpisodicUnlocks()
+{
+	const char *pszGameDir = CommandLine()->ParmValue( "-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
+	if ( V_stricmp( pszGameDir, "hl2_complete" ) )
+		return;
+	static const char *pszExpansionsToCheck[] = { "hl2", "episodic", "ep2" };
+	for ( int i = 0; i < ARRAYSIZE( pszExpansionsToCheck ); i++ )
+	{
+		char szConfigFile[MAX_PATH] = { 0 };
+		V_snprintf( szConfigFile, sizeof( szConfigFile ), "%s/cfg/config.cfg", pszExpansionsToCheck[i] );
+
+		FileHandle_t hFile = g_pFullFileSystem->Open( szConfigFile, "rb", "BASE_PATH" );
+		if ( !hFile )
+			continue;
+
+		int nSize = g_pFileSystem->Size( hFile );
+		char *pBuffer = new char[ nSize + 1 ];
+		g_pFileSystem->Read( pBuffer, nSize, hFile );
+		pBuffer[nSize] = 0;
+		g_pFileSystem->Close( hFile );
+
+		char *pszUnlocked = V_stristr( pBuffer, "sv_unlockedchapters" );
+		if ( pszUnlocked )
+		{
+			COM_Parse( COM_Parse( pszUnlocked ) );
+			if ( V_strlen( com_token ) > 0 )
+			{
+				char szConVarName[128];
+				V_snprintf( szConVarName, sizeof( szConVarName ), "%s_%s", "sv_unlockedchapters", pszExpansionsToCheck[i] );
+				ConVar *pConVar = g_pCVar->FindVar( szConVarName );
+				if ( pConVar )
+				{
+					int nCurrent = pConVar->GetInt();
+					int nUnlocked = V_atoi( com_token );
+					if ( nUnlocked > nCurrent )
+					{
+						pConVar->SetValue( nUnlocked );
+					}
+				}
+			}
+		}
+
+		delete[] pBuffer;
+	}
+}
+
 void Host_ReadConfiguration()
 {
 	if ( sv.IsDedicated() )
@@ -1627,17 +1671,52 @@ void Host_ReadConfiguration()
 		}
 	}
 
-	if ( g_pFileSystem->FileExists( "//mod/cfg/config.cfg" ) )
+	const char *pszGameDir = CommandLine()->ParmValue( "-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
+	bool bHL2 = !V_stricmp( pszGameDir, "hl2" );
+	const char *pszConfigFile = "//mod/cfg/config.cfg";
+	const char *pszExecConfig = "exec config.cfg mod\n";
+	const char *pszExecDefault = "exec config_default.cfg\n";
+	if ( !V_stricmp( pszGameDir, "hl2_complete" ) )
 	{
-		Cbuf_AddText( "exec config.cfg\n" );
+		pszConfigFile = "//ROOT_MOD/cfg/config.cfg";
+		pszExecConfig = "exec config.cfg ROOT_MOD\n";
+		pszExecDefault = "exec config_default.cfg ROOT_MOD\n";
+	}
+
+	if ( g_pFileSystem->FileExists( pszConfigFile ) )
+	{
+		Cbuf_AddText( pszExecConfig );
 	}
 	else
 	{
-		Cbuf_AddText( "exec config_default.cfg\n" );
+		Cbuf_AddText( pszExecDefault );
 		saveconfig = true;
 	}
 
 	Cbuf_Execute();
+
+	char szExpansionId[16];
+	if ( g_pFileSystem->GetCurrentGameExpansionId( szExpansionId, sizeof( szExpansionId ) ) )
+	{
+		Host_RestoreHL2EpisodicUnlocks();
+		bHL2 = !V_stricmp( szExpansionId, "hl2" );
+	}
+
+	ConVarRef hl2_episodic( "hl2_episodic" );
+	if ( bHL2 )
+	{
+		hl2_episodic.SetValue( 0 );
+	}
+	else
+	{
+		hl2_episodic.SetValue( 1 );
+	}
+
+	Cbuf_AddText( "exec modsettings_default.cfg\n" );
+	if ( g_pFileSystem->FileExists( "//mod/cfg/modsettings.cfg" ) )
+	{
+		Cbuf_AddText( "exec modsettings.cfg mod\n" );
+	}
 
 	if ( pRemoteStorage )
 	{
@@ -1696,18 +1775,14 @@ void Host_ReadConfiguration()
 
 CON_COMMAND( host_writeconfig, "Store current settings to config.cfg (or specified .cfg file)." )
 {
-	if ( args.ArgC() > 3 )
+	if ( args.ArgC() > 2 )
 	{
-		ConMsg( "Usage:  writeconfig <filename.cfg> [full]\n" );
-		ConMsg( "<filename.cfg> is required, optionally specify \"full\" to write out all archived convars.\n" );
-		ConMsg( "By default, only non-default values are written out.\n" );
+		ConMsg( "Usage:  writeconfig <filename.cfg>\n" );
 		return;
 	}
 
-	if ( args.ArgC() >= 2 )
+	if ( args.ArgC() == 2 )
 	{
-		bool bWriteAll = ( args.ArgC() == 3 && V_stricmp( args[ 2 ], "full" ) == 0 );
-
 		char const *filename = args[ 1 ];
 		if ( !filename || !filename[ 0 ] )
 		{
@@ -1717,13 +1792,11 @@ CON_COMMAND( host_writeconfig, "Store current settings to config.cfg (or specifi
 		char outfile[ MAX_QPATH ];
 		// Strip path and extension from filename
 		Q_FileBase( filename, outfile, sizeof( outfile ) );
-		Host_WriteConfiguration( va( "%s.cfg", outfile ), bWriteAll );
-		if  ( !bWriteAll )
-			ConMsg( "Wrote partial config file \"%s\" out, to write full file use host_writeconfig \"%s\" full\n", outfile, outfile );
+		Host_WriteConfiguration( va( "%s.cfg", outfile ) );
 	}
 	else
 	{
-		Host_WriteConfiguration( NULL, true );
+		Host_WriteConfiguration( NULL );
 	}
 }
 
@@ -1734,61 +1807,89 @@ CON_COMMAND( host_writeconfig, "Store current settings to config.cfg (or specifi
 //			need to be read before any games systems are initialized
 //			assumes only cvars and filesystem are initialized
 //-----------------------------------------------------------------------------
+void Host_ReadPreStartupConVar( const char *configBuffer, const char *pszConVarName )
+{
+	const char *search = Q_stristr( configBuffer, pszConVarName );
+	if ( search )
+	{
+		// read over the token
+		search = COM_Parse( search );
+
+		// read the value
+		COM_Parse( search );
+
+		// apply the value
+		ConVar *var = (ConVar *)g_pCVar->FindVar( pszConVarName );
+		if ( var )
+		{
+			var->SetValue( com_token );
+		}
+	}
+}
 void Host_ReadPreStartupConfiguration()
 {
 	FileHandle_t f = NULL;
-	if ( IsX360() )
+	bool bHL2Complete = false;
+	const char *pszGameDir = CommandLine()->ParmValue( "-game", CommandLine()->ParmValue( "-defaultgamedir", "hl2" ) );
+	if ( !V_stricmp( pszGameDir, "hl2_complete" ) )
 	{
-		// 360 config is less restrictive and can be anywhere in the game path
-		f = g_pFileSystem->Open( "//game/cfg/config.360.cfg", "rt" );
+		bHL2Complete = true;
+		f = g_pFileSystem->Open( "//ROOT_MOD/cfg/config.cfg", "rt" );
 	}
 	else
 	{
 		f = g_pFileSystem->Open( "//mod/cfg/config.cfg", "rt" );
 	}
 
-	if ( !f )
-		return;
-
-	// read file into memory
-	int size = g_pFileSystem->Size(f);
-	char *configBuffer = new char[ size + 1 ];
-	g_pFileSystem->Read( configBuffer, size, f );
-	configBuffer[size] = 0;
-	g_pFileSystem->Close( f );
-
-	// parse out file
-	static const char *s_PreStartupConfigConVars[] =
+	if ( f )
 	{
-		"sv_unlockedchapters",		// needed to display the startup graphic while loading
-		"snd_legacy_surround",		// needed to init the sound system
-		"gameui_xbox",				// needed to initialize the correct UI
-		"save_in_memory"			// needed to preread data from the correct location in UI
-	};
+		// read file into memory
+		int size = g_pFileSystem->Size(f);
+		char *configBuffer = new char[ size + 1 ];
+		g_pFileSystem->Read( configBuffer, size, f );
+		configBuffer[size] = 0;
+		g_pFileSystem->Close( f );
 
-	// loop through looking for all the cvars to apply
-	for (int i = 0; i < ARRAYSIZE(s_PreStartupConfigConVars); i++)
-	{
-		const char *search = Q_stristr(configBuffer, s_PreStartupConfigConVars[i]);
-		if (search)
+		// parse out file
+		static const char *s_PreStartupConfigConVars[] =
 		{
-			// read over the token
-			search = COM_Parse(search);
+			"sv_unlockedchapters",		// needed to display the startup graphic while loading
+			"snd_legacy_surround",		// needed to init the sound system
+			"gameui_xbox",				// needed to initialize the correct UI
+			"save_in_memory"			// needed to preread data from the correct location in UI
+		};
 
-			// read the value
-			COM_Parse(search);
+		// loop through looking for all the cvars to apply
+		for (int i = 0; i < ARRAYSIZE(s_PreStartupConfigConVars); i++)
+		{
+			Host_ReadPreStartupConVar( (const char *)configBuffer, s_PreStartupConfigConVars[i] );
+		}
 
-			// apply the value
-			ConVar *var = (ConVar *)g_pCVar->FindVar( s_PreStartupConfigConVars[i] );
-			if ( var )
+		if ( bHL2Complete )
+		{
+			// the HL2 collection picks its chapter backgrounds per expansion
+			static const char *s_PreStartupHL2CompleteConVars[] =
 			{
-				var->SetValue( com_token );
+				"hl2_expansion",
+				"sv_unlockedchapters_hl2",
+				"sv_unlockedchapters_episodic",
+				"sv_unlockedchapters_ep2"
+			};
+
+			for (int i = 0; i < ARRAYSIZE(s_PreStartupHL2CompleteConVars); i++)
+			{
+				Host_ReadPreStartupConVar( (const char *)configBuffer, s_PreStartupHL2CompleteConVars[i] );
 			}
 		}
-	}
 
-	// free
-	delete [] configBuffer;
+		// free
+		delete [] configBuffer;
+	}
+#if !defined( SWDS )
+
+	if ( bHL2Complete )
+		Host_RestoreHL2EpisodicUnlocks();
+#endif
 }
 
 void Host_RecomputeSpeed_f( void )
@@ -1821,7 +1922,6 @@ void Host_ShutdownServer( void )
 	if ( !sv.IsActive() )
 		return;
 
-	master->ShutdownConnection();
 
 	Host_AllowQueuedMaterialSystem( false );
 	// clear structures
@@ -2489,14 +2589,14 @@ bool Host_ShouldRun( void )
 	}
 
 	// Did user set "next" to 1?
-	if ( cvarNext.GetInt() )
+	if ( next.GetInt() )
 	{
 		// Did we finally finish this frame ( Host_ShouldRun is called in 3 spots to pause
 		//  three different things ).
 		if ( current_tick != (host_tickcount-1) )
 		{
 			// Okay, time to reset to halt execution again
-			cvarNext.SetValue( 0 );
+			next.SetValue( 0 );
 			return false;
 		}
 
@@ -2753,6 +2853,11 @@ void CheckSpecialCheatVars()
 	if ( !mat_picmip )
 		mat_picmip = g_pCVar->FindVar( "mat_picmip" );
 
+	if ( mat_picmip )
+	{
+		CheckVarRange_Generic( mat_picmip, -1, 2 );
+	}
+
 	CheckVarRange_r_rootlod();
 	CheckVarRange_r_lod();
 	HandleServerAllowColorCorrection();
@@ -2923,17 +3028,15 @@ void _Host_RunFrame_Sound()
 float Host_GetSoundDuration( const char *pSample )
 {
 #ifndef SWDS
-	if (!sv.IsDedicated())
-	{
-		extern float SV_GetSoundDuration(const char *pSample);
-		extern float AudioSource_GetSoundDuration(CSfxTable *pSfx);
-		int index = cl.LookupSoundIndex(pSample);
-		if (index >= 0)
-			return AudioSource_GetSoundDuration(cl.GetSound(index));
-		return SV_GetSoundDuration(pSample);
-	}
-#endif
+	extern float SV_GetSoundDuration(const char *pSample);
+	extern float AudioSource_GetSoundDuration(CSfxTable *pSfx);
+	int index = cl.LookupSoundIndex(pSample);
+	if (index >= 0)
+		return AudioSource_GetSoundDuration(cl.GetSound(index));
+	return SV_GetSoundDuration(pSample);
+#else
 	return 0.0f;
+#endif
 }
 
 CON_COMMAND( host_runofftime, "Run off some time without rendering/updating sounds\n" )
@@ -3055,6 +3158,9 @@ void _Host_RunFrame (float time)
 	double prevremainder;
 	bool shouldrender;
 
+#if !defined( OSX ) || defined( PLATFORM_64BITS )
+	if ( workshop ) workshop->Unknown05();
+#endif
 #if defined( RAD_TELEMETRY_ENABLED )
 	if( g_Telemetry.DemoTickEnd == ( uint32 )-1 )
 	{
@@ -3507,13 +3613,6 @@ void _Host_RunFrame (float time)
 			}
 #endif
 		}
-		else
-		{
-			tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "modelloader->UpdateDynamicModels" );
-			VPROF( "UpdateDynamicModels" );
-			CMDLCacheCriticalSection critsec( g_pMDLCache );
-			modelloader->UpdateDynamicModels();
-		}
 
 		//-------------------
 		// simulation
@@ -3616,6 +3715,12 @@ void Host_RunFrame( float time )
 		g_bThreadedEngine = false;
 	}
 
+	{
+		VPROF( "UpdateDynamicModels" );
+		CMDLCacheCriticalSection critsec( g_pMDLCache );
+		modelloader->UpdateDynamicModels();
+	}
+
 	if ( !host_profile.GetBool() )
 	{
 		_Host_RunFrame( time );
@@ -3651,10 +3756,10 @@ void Host_RunFrame( float time )
 bool IsLowViolence_Secure()
 {
 #ifndef DEDICATED
-	if ( !IsX360() && Steam3Client().SteamApps() )
+	if ( !IsX360() && SteamApps() )
 	{
 		// let Steam determine current violence settings 		
-		return Steam3Client().SteamApps()->BIsLowViolence();
+		return SteamApps()->BIsLowViolence();
 	}
 	else if ( IsX360() )
 	{
@@ -3959,11 +4064,11 @@ bool DLL_LOCAL Host_IsValidSignature( const char *pFilename, bool bAllowUnknown 
 	}
 	else
 	{
-		if ( Steam3Client().SteamUtils() )
+		if ( SteamUtils() )
 		{
-			SteamAPICall_t hAPICall = Steam3Client().SteamUtils()->CheckFileSignature( pFilename );
+			SteamAPICall_t hAPICall = SteamUtils()->CheckFileSignature( pFilename );
 			bool bAPICallFailed = true;
-			while ( !Steam3Client().SteamUtils()->IsAPICallCompleted(hAPICall, &bAPICallFailed) )
+			while ( !SteamUtils()->IsAPICallCompleted(hAPICall, &bAPICallFailed) )
 			{
 				SteamAPI_RunCallbacks();
 				ThreadSleep( 1 );
@@ -3976,7 +4081,7 @@ bool DLL_LOCAL Host_IsValidSignature( const char *pFilename, bool bAllowUnknown 
 			else
 			{
 				CheckFileSignature_t result;
-				Steam3Client().SteamUtils()->GetAPICallResult( hAPICall, &result, sizeof(result), result.k_iCallback, &bAPICallFailed );
+				SteamUtils()->GetAPICallResult( hAPICall, &result, sizeof(result), result.k_iCallback, &bAPICallFailed );
 				if( bAPICallFailed )
 				{
 					Warning( "CheckFileSignature API call on %s failed\n", pFilename );
@@ -4021,7 +4126,7 @@ bool DLL_LOCAL Host_AllowLoadModule( const char *pFilename, const char *pPathID,
 		// Do we need to do the signature checking? If secure servers are disabled, just skip it.
 		if ( Host_IsSecureServerAllowed() )
 		{
-			if ( Steam3Client().SteamUtils() )
+			if ( SteamUtils() )
 			{
 				char szDllname[512];
 
@@ -4065,7 +4170,7 @@ bool DLL_LOCAL Host_AllowLoadModule( const char *pFilename, const char *pPathID,
 
 bool DLL_LOCAL Host_IsSecureServerAllowed()
 {
-	if ( CommandLine()->FindParm( "-insecure" ) || CommandLine()->FindParm( "-textmode" ) )
+	if ( CommandLine()->FindParm( "-insecure" ) )
 		g_bAllowSecureServers = false;
 
 	return g_bAllowSecureServers;
@@ -4109,7 +4214,7 @@ void Host_Init( bool bDedicated )
 		ThreadSetAffinity( NULL, 1 );
 	}
 	if ( g_pThreadPool )
-		g_pThreadPool->Start( startParams, "CmpJob" );
+		g_pThreadPool->Start( startParams );
 
 	// From const.h, the loaded game .dll will give us the correct value which is transmitted to the client
 	host_state.interval_per_tick = DEFAULT_TICK_INTERVAL;
@@ -4153,8 +4258,7 @@ void Host_Init( bool bDedicated )
 	developer.SetValue( 1 );
 #endif
 
-	// Should have read info from steam.inf by now.
-	Assert( GetSteamInfIDVersionInfo().AppID != k_uAppIdInvalid );
+	Host_InitVersion();
 
 	if ( CommandLine()->FindParm( "-nocrashdialog" ) )
 	{
@@ -4249,13 +4353,6 @@ void Host_Init( bool bDedicated )
 	}
 #endif
 
-	// Execute mod-specfic settings, without falling back based on search path.
-	// This lets us set overrides for games while letting mods of those games
-	// use the default settings.
-	if ( g_pFileSystem->FileExists( "//mod/cfg/modsettings.cfg" ) )
-	{
-		Cbuf_AddText( "exec modsettings.cfg mod\n" );
-	}
 
 	// Mark DLL as active
 	//	eng->SetNextState( InEditMode() ? IEngine::DLL_PAUSED : IEngine::DLL_ACTIVE );
@@ -4406,42 +4503,20 @@ void AddTransitionResources( CSaveRestoreData *pSaveData, const char *pLevelName
 	}
 }
 
-bool Host_Changelevel( bool loadfromsavedgame, const char *mapname, const char *start )
+void Host_Changelevel( bool loadfromsavedgame, const char *mapname, const char *start )
 {
 	char			_startspot[MAX_QPATH];
 	char			*startspot;
-	char			oldlevel[MAX_PATH];
+	char			oldlevel[MAX_QPATH];
 #if !defined(SWDS)
 	CSaveRestoreData *pSaveData = NULL;
 #endif
-	bool bTransitionBySave = false;
 
 	if ( !sv.IsActive() )
 	{
 		ConMsg("Only the server may changelevel\n");
-		return false;
+		return;
 	}
-
-#ifndef SWDS
-	// FIXME:  Even needed?
-	if ( demoplayer->IsPlayingBack() )
-	{
-		ConMsg("Changelevel invalid during demo playback\n");
-		SCR_EndLoadingPlaque();
-		return false;
-	}
-
-#endif
-
-#ifndef SWDS
-	SCR_BeginLoadingPlaque();
-
-	// stop sounds (especially looping!)
-	S_StopAllSounds(true);
-#endif
-
-	// Prepare new level
-	sv.InactivateClients();
 
 	// The qualified name of the map, excluding path/extension
 	char szMapName[MAX_PATH] = { 0 };
@@ -4450,24 +4525,10 @@ bool Host_Changelevel( bool loadfromsavedgame, const char *mapname, const char *
 	Q_strncpy( szMapName, mapname, sizeof( szMapName ) );
 	Host_DefaultMapFileName( szMapName, szMapFile, sizeof( szMapFile ) );
 
-	// Ask serverDLL to prepare this load
-	if ( g_iServerGameDLLVersion >= 10 )
-	{
-		serverGameDLL->PrepareLevelResources( szMapName, sizeof( szMapName ), szMapFile, sizeof( szMapFile ) );
-	}
-
 	if ( !modelloader->Map_IsValid( szMapFile ) )
 	{
-#ifndef SWDS
-		SCR_EndLoadingPlaque();
-#endif
-		// We have already inactivated clients at this point due to PrepareLevelResources being blocking, false alarm,
-		// tell them to reconnect (which doesn't mean full reconnect, just start rejoining the map)
-		//
-		// In the likely case that the game DLL tries another map this is harmless, they'll wait on the game server in
-		// the connect process if its in another level change by time they get there.
-		sv.ReconnectClients();
-		return false;
+		ConMsg( "Map %s was not valid\n", szMapFile );
+		return;
 	}
 
 	// If changing from the same map to the same map, optimize by not closing and reopening
@@ -4486,6 +4547,15 @@ bool Host_Changelevel( bool loadfromsavedgame, const char *mapname, const char *
 		g_pFileSystem->BeginMapAccess();
 		mapscope.bEnabled = true;
 	}
+
+#ifndef SWDS
+	// FIXME:  Even needed?
+	if ( demoplayer->IsPlayingBack() )
+	{
+		ConMsg("Changelevel invalid during demo playback\n");
+		return;
+	}
+#endif
 
 	g_pFileSystem->AsyncFinishAll();
 
@@ -4510,29 +4580,6 @@ bool Host_Changelevel( bool loadfromsavedgame, const char *mapname, const char *
 	int iElapsedMinutes = saverestore->GetMostRecentElapsedMinutes() + ( iElapsedSeconds / 60 );
 	saverestore->SetMostRecentElapsedMinutes( iElapsedMinutes );
 	saverestore->SetMostRecentElapsedSeconds( ( iElapsedSeconds % 60 ) );
-
-	if ( bTransitionBySave )
-	{
-		char comment[80];
-		// Pass in the total elapsed time so it gets added to the elapsed time for this map.
-		serverGameDLL->GetSaveComment( 
-			comment, 
-			sizeof( comment ),
-			saverestore->GetMostRecentElapsedMinutes(),
-			saverestore->GetMostRecentElapsedSeconds() );
-
-		if ( !saverestore->SaveGameSlot( "_transition", comment, false, true, szMapName, startspot ) )
-		{
-			Warning( "Failed to save data for transition\n" );
-			SCR_EndLoadingPlaque();
-			return false;
-		}
-
-		// Not going to load a save after the transition, so add this map's elapsed time to the total elapsed time
-		int totalSeconds = g_ServerGlobalVariables.curtime + saverestore->GetMostRecentElapsedSeconds();
-		saverestore->SetMostRecentElapsedMinutes( (int)( totalSeconds / 60.0f ) + saverestore->GetMostRecentElapsedMinutes() );
-		saverestore->SetMostRecentElapsedSeconds( (int)fmod( totalSeconds, 60.0f ) );
-	}
 #endif
 
 	Q_strncpy( oldlevel, sv.GetMapName(), sizeof( oldlevel ) );
@@ -4540,28 +4587,42 @@ bool Host_Changelevel( bool loadfromsavedgame, const char *mapname, const char *
 #if !defined(SWDS)
 	if ( loadfromsavedgame )
 	{
-		if ( !bTransitionBySave )
+		// HL2 keeps its music playing across level transitions
+		bool bStopSounds = !save_transition_music.GetBool();
+		char szExpansionId[16];
+		if ( g_pFullFileSystem->GetCurrentGameExpansionId( szExpansionId, sizeof( szExpansionId ) ) && !V_stricmp( szExpansionId, "hl2" ) )
 		{
-			// save the current level's state
-			saverestore->SaveGameState( true, &pSaveData );
-
-			if ( !pSaveData )
-			{
-				Warning( "Failed to save data for transition\n" );
-				SCR_EndLoadingPlaque();
-				return false;
-			}
+			bStopSounds = false;
+		}
+		if ( bStopSounds )
+		{
+			S_StopAllSounds( true );
 		}
 
-		// ensure resources in the transition volume stay
-		AddTransitionResources( pSaveData, szMapName, startspot );
+		// save the current level's state
+		saverestore->SaveGameState( true, &pSaveData );
+
+		if ( !pSaveData )
+		{
+			Warning( "Failed to save data for transition\n" );
+			SCR_EndLoadingPlaque();
+			return;
+		}
 	}
+
+	SCR_BeginLoadingPlaque();
+
+	// stop sounds (especially looping!)
+	S_StopAllSounds(true);
 #endif
 	g_pServerPluginHandler->LevelShutdown();
 
 #if !defined(SWDS)
 	audiosourcecache->LevelShutdown();
 #endif
+
+	// Prepare new level
+	sv.InactivateClients();
 
 #if !defined(SWDS)
 	saverestore->FinishAsyncSave();
@@ -4571,27 +4632,21 @@ bool Host_Changelevel( bool loadfromsavedgame, const char *mapname, const char *
 	{
 		Cbuf_Clear();
 		Cbuf_AddText( "quit\n" );
-		return false;
+		return;
 	}
 
 	DownloadListGenerator().OnLevelLoadStart( szMapName );
 
 	if ( !sv.SpawnServer( szMapName, szMapFile, startspot ) )
 	{
-#ifndef SWDS
-		SCR_EndLoadingPlaque();
-#endif
-		return false;
+		return;
 	}
 
 #ifndef SWDS
 	if ( loadfromsavedgame )
 	{
-		if ( !bTransitionBySave )
-		{
-			// Finish saving gamestate
-			saverestore->Finish( pSaveData );
-		}
+		// Finish saving gamestate
+		saverestore->Finish( pSaveData );
 
 		g_ServerGlobalVariables.curtime = sv.GetTime();
 
@@ -4626,7 +4681,18 @@ bool Host_Changelevel( bool loadfromsavedgame, const char *mapname, const char *
 
 	DownloadListGenerator().OnLevelLoadEnd();
 
-	return true;
+}
+
+void GetPlatformMapPath( const char *pMapPath, char *pPlatformMapPath, int maxLength )
+{
+	Q_strncpy( pPlatformMapPath, pMapPath, maxLength );
+
+	// Once the material system is up, map names always resolve to their .bsp
+	if ( g_pMaterialSystemHardwareConfig )
+	{
+		Q_StripExtension( pMapPath, pPlatformMapPath, maxLength );
+		Q_strncat( pPlatformMapPath, ".bsp", maxLength );
+	}
 }
 
 /*
@@ -4641,7 +4707,7 @@ bool Host_NewGame( char *mapName, bool loadGame, bool bBackgroundLevel, const ch
 	VPROF( "Host_NewGame" );
 	COM_TimestampedLog( "Host_NewGame" );
 
-	char previousMapName[MAX_PATH] = { 0 };
+	char previousMapName[MAX_PATH];
 	Q_strncpy( previousMapName, host_map.GetString(), sizeof( previousMapName ) );
 
 #ifndef SWDS
@@ -4653,17 +4719,7 @@ bool Host_NewGame( char *mapName, bool loadGame, bool bBackgroundLevel, const ch
 	// The file to load the map from.
 	char szMapFile[MAX_PATH] = { 0 };
 	Q_strncpy( szMapName, mapName, sizeof( szMapName ) );
-	Host_DefaultMapFileName( szMapName, szMapFile, sizeof( szMapFile ) );
-
-	// Steam may not have been started yet, ensure it is available to the game DLL before we ask it to prepare level
-	// resources
-	SV_InitGameServerSteam();
-
-	// Ask serverDLL to prepare this load
-	if ( g_iServerGameDLLVersion >= 10 )
-	{
-		serverGameDLL->PrepareLevelResources( szMapName, sizeof( szMapName ), szMapFile, sizeof( szMapFile ) );
-	}
+	Q_snprintf( szMapFile, sizeof( szMapFile ), "maps/%s.bsp", szMapName );
 
 	if ( !modelloader->Map_IsValid( szMapFile ) )
 	{
@@ -4673,10 +4729,29 @@ bool Host_NewGame( char *mapName, bool loadGame, bool bBackgroundLevel, const ch
 		return false;
 	}
 
+	IGameEvent *event = g_GameEventManager.CreateEvent( "server_shutdown" );
+	if ( event )
+	{
+		event->SetString( "reason", "restart" );
+		g_GameEventManager.FireEvent( event );
+	}
+
+	event = g_GameEventManager.CreateEvent( "new_level" );
+	if ( event )
+	{
+		event->SetString( "map_name", szMapName );
+		event->SetString( "previous_map_name", previousMapName );
+		event->SetBool( "is_main_menu", bBackgroundLevel );
+		g_GameEventManager.FireEventClientSide( event );
+	}
+
+	if ( bBackgroundLevel && SteamFriends() )
+	{
+		SteamFriends()->SetRichPresence( "steam_display", "#Status_MainMenu" );
+	}
+
 	DevMsg( "---- Host_NewGame ----\n" );
 	host_map.SetValue( szMapName );
-
-	CheckForFlushMemory( previousMapName, szMapName );
 
 	if (MapReslistGenerator().IsEnabled())
 	{

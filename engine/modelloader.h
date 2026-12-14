@@ -87,7 +87,7 @@ public:
 	// Unmasks the specified reference type across all models
 	virtual void		UnreferenceAllModels( REFERENCETYPE referencetype ) = 0;
 	// Set all models to last loaded on server count -1
-	virtual void		ResetModelServerCounts() = 0;
+	void				ResetModelServerCounts() {}
 
 	// For any models with referencetype blank, frees all memory associated with the model
 	//  and frees up the models slot
@@ -108,7 +108,8 @@ public:
 	virtual void		Print( void ) = 0;
 
 	// Validate version/header of a .bsp file
-	virtual bool		Map_IsValid( char const *mapname, bool bQuiet = false ) = 0;
+	virtual bool		Map_IsValid( char const *mapname ) = 0;
+	bool				Map_IsValid( char const *mapname, bool bQuiet ) { return Map_IsValid( mapname ); }
 
 	// Recomputes surface flags
 	virtual void		RecomputeSurfaceFlags( model_t *mod ) = 0;
@@ -176,6 +177,7 @@ public:
 	int					LumpVersion() const;
 	const char			*GetMapName( void );
 	char				*GetLoadName( void );
+	char				*GetDiskName( void );
 	struct worldbrushdata_t	*GetMap( void );
 
 	// Global setup/shutdown

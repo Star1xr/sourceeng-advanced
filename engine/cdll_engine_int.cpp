@@ -90,6 +90,7 @@
 #include "sourcevr/isourcevirtualreality.h"
 #include "cl_check_process.h"
 #include "enginethreads.h"
+#include "mm_events.h"
 
 #if defined( REPLAY_ENABLED )
 #include "replay_internal.h"
@@ -364,7 +365,6 @@ public:
 	CSentence *GetSentence( CAudioSource *pAudioSource );
 	float GetSentenceLength( CAudioSource *pAudioSource );
 	bool IsStreaming( CAudioSource *pAudioSource ) const;
-	void AddPhonemeFile( const char *pszPhonemeFile );
 
 	// FIXME, move entirely to client .dll
 	void GetViewAngles( QAngle& va );
@@ -500,7 +500,7 @@ public:
 	virtual float		GetScreenAspectRatio();
 
 	virtual unsigned int		GetEngineBuildNumber() { return PROTOCOL_VERSION; }
-	virtual const char *		GetProductVersionString() { return GetSteamInfIDVersionInfo().szVersionString; }
+	virtual const char *		GetProductVersionString() { return gpszVersionString; }
 	virtual void				GrabPreColorCorrectedFrame( int x, int y, int width, int height );
 	virtual bool				IsHammerRunning( ) const;
 
@@ -564,11 +564,11 @@ public:
 
 	virtual int		GetInstancesRunningCount( );
 
-	virtual float	GetPausedExpireTime( void ) OVERRIDE;
+	virtual void	OnHL2ExpansionLoaded();
+	virtual IMatchEventsSubscription *GetEventsSubscription();
+	virtual const char *GetMapName();
+	virtual const char *GetPatchVersion();
 
-	virtual bool	StartDemoRecording( const char *pszFilename, const char *pszFolder = NULL );
-	virtual void	StopDemoRecording( void );
-	virtual void	TakeScreenshot( const char *pszFilename, const char *pszFolder = NULL );
 };
 
 
@@ -725,18 +725,6 @@ bool CEngineClient::GetPlayerInfo( int ent_num, player_info_t *pinfo )
 	}
 
 	Assert( cl.m_pUserInfoTable );
-	if ( !cl.m_pUserInfoTable )
-	{
-		Q_memset( pinfo, 0, sizeof( player_info_t ) );
-		return false;
-	}
-
-	Assert( ent_num < cl.m_pUserInfoTable->GetNumStrings() );
-	if ( ent_num >= cl.m_pUserInfoTable->GetNumStrings() )
-	{
-		Q_memset( pinfo, 0, sizeof( player_info_t ) );
-		return false;
-	}
 
 	int cubPlayerInfo;
 	player_info_t *pi = (player_info_t*) cl.m_pUserInfoTable->GetStringUserData( ent_num, &cubPlayerInfo );
@@ -796,12 +784,6 @@ CSentence *CEngineClient::GetSentence( CAudioSource *pAudioSource )
 	return NULL;
 }
 
-void AddPhonemesFromFile( const char *pszFileName );
-
-void CEngineClient::AddPhonemeFile( const char *pszPhonemeFile )
-{
-	AddPhonemesFromFile( pszPhonemeFile );
-}
 
 float CEngineClient::GetSentenceLength( CAudioSource *pAudioSource )
 {
@@ -1093,6 +1075,22 @@ char const *CEngineClient::GetLevelName( void )
 	return cl.m_szLevelFileName;
 }
 
+const char *CEngineClient::GetMapName()
+{
+	if ( sv.IsDedicated() )
+		return "Dedicated Server";
+
+	if ( !cl.IsConnected() )
+		return "";
+
+	return cl.m_szLevelBaseName;
+}
+
+const char *CEngineClient::GetPatchVersion()
+{
+	return gpszVersionString;
+}
+
 int CEngineClient::GetLevelVersion( void )
 {
 	return g_ServerGlobalVariables.mapversion;
@@ -1133,8 +1131,7 @@ int	CEngineClient::GetPlayerForUserID(int userID)
 	//   engine.dll	CGameEventManager::FireEventClientSide
 	//   engine.dll	CClientState::ProcessGameEvent
 	// So add check to make sure we don't go over m_pUserInfoTable size.
-	int nMaxClients = Min( cl.m_nMaxClients, cl.m_pUserInfoTable->GetNumStrings() );
-	for ( int i = 0; i < nMaxClients; i++ )
+	for ( int i = 0; i < cl.m_nMaxClients; i++ )
 	{
 		player_info_t *pi = (player_info_t*) cl.m_pUserInfoTable->GetStringUserData( i, NULL );
 
@@ -1421,12 +1418,6 @@ void CEngineClient::ChangeTeam( const char *pTeamName )
 //-----------------------------------------------------------------------------
 bool CEngineClient::CopyFrameBufferToMaterial( const char *pMaterialName )
 {
-	if ( !IsX360() )
-	{
-		// not for PC
-		Assert( 0 );
-		return false;
-	}
 
 	IMaterial *pMaterial = materials->FindMaterial( pMaterialName, TEXTURE_GROUP_OTHER );
 	if ( pMaterial->IsErrorMaterial() )
@@ -1623,6 +1614,44 @@ bool CEngineClient::IsPlayingDemoALocallyRecordedDemo()
 		   !V_strnicmp( demoplayer->GetDemoFile()->m_DemoHeader.servername, "localhost", 9 );
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void CEngineClient::OnHL2ExpansionLoaded()
+{
+	extern void S_ReloadAudioCaches();
+	extern void DSP_DEBUGReloadPresetFile( void );
+	extern void Host_MapListFlush( void );
+
+	S_StopAllSounds( true );
+	DSP_DEBUGReloadPresetFile();
+	S_ReloadAudioCaches();
+	VOX_Shutdown();
+	VOX_Init();
+
+	ClientCmd_Unrestricted( "r_flushlod" );
+	ClientCmd_Unrestricted( "_gi_on_expansion_reload" );
+
+	ConCommand *pCommand = g_pCVar->FindCommand( "sv_hl2_expansion_reloaded" );
+	if ( pCommand )
+	{
+		const char *pArgv[] = { "sv_hl2_expansion_reloaded" };
+		CCommand args( 1, pArgv );
+		pCommand->Dispatch( args );
+	}
+
+	ClientCmd_Unrestricted( "cl_hl2_expansion_reloaded" );
+
+	TextMessageShutdown();
+	TextMessageInit();
+	Host_MapListFlush();
+}
+
+IMatchEventsSubscription *CEngineClient::GetEventsSubscription()
+{
+	return g_pMatchEventsSubscription;
+}
+
 uint CEngineClient::GetProtocolVersion()
 {
 	if ( demoplayer && demoplayer->IsPlayingBack() )
@@ -1639,7 +1668,7 @@ bool CEngineClient::IsWindowedMode()
 
 int	CEngineClient::GetClientVersion() const
 {
-	return GetSteamInfIDVersionInfo().ClientVersion;
+	return ::GetClientVersion();
 }
 
 bool CEngineClient::IsActiveApp( void )
@@ -1756,8 +1785,8 @@ bool ClientDLL_Load()
 	else
 	{	
 		// tell Steam to do a quick verify of the install. Sys_Error doesn't return, so do this first.
-		if( Steam3Client().SteamApps() )
-			Steam3Client().SteamApps()->MarkContentCorrupt( true );
+		if( SteamApps() )
+			SteamApps()->MarkContentCorrupt( true );
 
 		// library failed to load
 		Sys_Error( "Could not load library client. Try restarting. If that doesn't work, verify the cache." );
@@ -2069,145 +2098,3 @@ int CEngineClient::GetInstancesRunningCount( )
 	return CheckOtherInstancesRunning( );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-float CEngineClient::GetPausedExpireTime( void )
-{
-	return cl.GetPausedExpireTime();
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-bool CEngineClient::StartDemoRecording( const char *pszFilename, const char *pszFolder /* = NULL */ )
-{
-	bool bUseFolder = ( pszFolder && pszFolder[0] );
-
-	if ( demorecorder->IsRecording() )
-	{
-		ConMsg( "Already recording.\n" );
-		return false;
-	}
-
-	if ( demoplayer->IsPlayingBack() )
-	{
-		ConMsg( "Can't record during demo playback.\n" );
-		return false;
-	}
-
-	// check filename
-	if ( !COM_IsValidPath( pszFilename ) )
-	{
-		ConMsg( "record %s: invalid filename.\n", pszFilename );
-		return false;
-	}
-
-	if ( bUseFolder )
-	{
-		// check folder
-		if ( !COM_IsValidPath( pszFolder ) )
-		{
-			ConMsg( "record %s: invalid folder.\n", pszFolder );
-			return false;
-		}
-	}
-
-	char szFinal[MAX_OSPATH];
-	char szTemp[MAX_OSPATH];
-
-	if ( !g_ClientDLL->CanRecordDemo( szTemp, sizeof( szTemp ) ) )
-	{
-		ConMsg( "%s\n", szTemp );	// re-use szTemp as the error string if the client prevents us from starting a demo
-		return false;
-	}
-
-	if ( bUseFolder )
-	{
-		V_sprintf_safe( szTemp, "%s%c%s", pszFolder, CORRECT_PATH_SEPARATOR, pszFilename );
-	}
-	else
-	{
-		V_sprintf_safe( szTemp, "%s", pszFilename );
-	}
-
-	// remove .dem extension if it exists
-	Q_StripExtension( szTemp, szFinal, sizeof( szFinal ) );
-
-	// record it
-	demorecorder->StartRecording( szFinal, false );
-
-	return true;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CEngineClient::StopDemoRecording( void )
-{
-	if ( !demorecorder->IsRecording() )
-	{
-		ConDMsg( "Not recording a demo.\n" );
-		return;
-	}
-
-	demorecorder->StopRecording();
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CEngineClient::TakeScreenshot( const char *pszFilename, const char *pszFolder /* = NULL */ )
-{
-	bool bUseFolder = ( pszFolder && pszFolder[0] );
-
-	// check filename
-	if ( !COM_IsValidPath( pszFilename ) )
-	{
-		ConMsg( "TakeScreenshot invalid filename: %s\n", pszFilename );
-		return;
-	}
-
-	if ( bUseFolder )
-	{
-		// check folder
-		if ( !COM_IsValidPath( pszFolder ) )
-		{
-			ConMsg( "TakeScreenshot invalid folder: %s\n", pszFolder );
-			return;
-		}
-	}
-
-	bool bReadPixelsFromFrontBuffer = g_pMaterialSystemHardwareConfig->ReadPixelsFromFrontBuffer();
-	if ( bReadPixelsFromFrontBuffer )
-	{
-		Shader_SwapBuffers();
-	}
-
-	// Disable threading for the duration of the screenshots, because we need to get pointers to the (complete) 
-	// back buffer right now.
-	bool bEnabled = materials->AllowThreading( false, g_nMaterialSystemThread );
-
-	char szFinal[MAX_OSPATH] = {0};
-
-	if ( bUseFolder )
-	{
-		V_sprintf_safe( szFinal, "%s%c%s", pszFolder, CORRECT_PATH_SEPARATOR, pszFilename );
-	}
-	else
-	{
-		V_sprintf_safe( szFinal, "%s", pszFilename );
-	}
-
-	V_SetExtension( szFinal, ".tga", sizeof( szFinal ) ); 
-
-	videomode->TakeSnapshotTGA( szFinal );
-
-	// Restore threading if it was previously enabled (if it wasn't this will do nothing).
-	materials->AllowThreading( bEnabled, g_nMaterialSystemThread );
-
-	if ( !bReadPixelsFromFrontBuffer )
-	{
-		Shader_SwapBuffers();
-	}
-}

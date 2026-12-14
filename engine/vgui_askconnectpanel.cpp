@@ -116,7 +116,7 @@ void CAskConnectPanel::SetHostName( const char *pHostName )
 
 	int x2, y2, wide2, tall2;
 	wchar_t wcMessage[512];
-	g_pVGuiLocalize->ConstructString_safe( wcMessage, g_pVGuiLocalize->Find("#Valve_ServerOfferingToConnect"), 0 );
+	g_pVGuiLocalize->ConstructString( wcMessage, sizeof( wcMessage ), g_pVGuiLocalize->Find("#Valve_ServerOfferingToConnect"), 0 );
 	m_pInfoLabel->SetText( wcMessage );
 	m_pInfoLabel->SizeToContents();
 	m_pInfoLabel->GetBounds( x2, y2, wide2, tall2 );	
@@ -154,7 +154,7 @@ void CAskConnectPanel::StartSlideAnimation( float flDuration )
 	{
 		wchar_t wcKeyName[64], wcMessage[512];
 		g_pVGuiLocalize->ConvertANSIToUnicode( pKeyName, wcKeyName, sizeof( wcKeyName ) );
-		g_pVGuiLocalize->ConstructString_safe( wcMessage, g_pVGuiLocalize->Find("#Valve_PressKeyToAccept"), 1, wcKeyName );
+		g_pVGuiLocalize->ConstructString( wcMessage, sizeof( wcMessage ), g_pVGuiLocalize->Find("#Valve_PressKeyToAccept"), 1, wcKeyName );
 		m_pAcceptLabel->SetText( wcMessage );
 	}
 	else
@@ -240,18 +240,6 @@ vgui::Panel* CreateAskConnectPanel( VPANEL parent )
 
 void ShowAskConnectPanel( const char *pHostName, float flDuration )
 {
-	const int cubHostName = V_strlen( pHostName );
-	if ( cubHostName <= 0 )
-		return;
-
-	// Hostname is not allowed to contain semicolon, whitespace, or control characters
-	for ( int i = 0; i < cubHostName; i++ )
-	{
-		if ( pHostName[i] == ';' || V_isspace( pHostName[i] ) || pHostName[i] < 0x20 )
-		{
-			return;
-		}
-	}
 
 	CAskConnectPanel *pPanel = CAskConnectPanel::s_pAskConnectPanel;
 	if ( pPanel )

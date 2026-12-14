@@ -942,7 +942,7 @@ void CAI_TrackPather::SelectNewDestTarget()
 	// So, only the chopper does the "right" thing.
 #ifdef HL2_EPISODIC 
 	// Episodic uses the fixed logic for all trackpathers
-	if ( 1 )
+	if ( IsHL2Episodic() || ShouldUseFixedPatrolLogic() )
 #else
 	if ( ShouldUseFixedPatrolLogic() )
 #endif
@@ -1319,10 +1319,16 @@ void CAI_TrackPather::UpdateTrackNavigation( void )
 		m_target = NULL_STRING;
 	}
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+	if ( !m_pCurrentPathTarget )
+		return;
+#endif
 	if ( !IsLeading() )
 	{
+#ifndef HL2_ANNIVERSARY_NOV2024
 		if ( !m_pCurrentPathTarget )
 			return;
+#endif
 
 		// Updates our destination node if we're tracking something
 		UpdateTargetPosition();

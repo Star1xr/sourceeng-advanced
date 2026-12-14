@@ -154,7 +154,6 @@ enum ParticleFunctionType_t
 
 struct CParticleVisibilityInputs
 {
-	float	m_flCameraBias;
 	float	m_flInputMin;
 	float	m_flInputMax;
 	float	m_flAlphaScaleMin;
@@ -669,7 +668,7 @@ public:
 	}
 	
 	// should the constraint be run only once after all other constraints?
-	virtual bool IsFinalConstraint( void ) const
+	virtual bool IsFinalConstaint( void ) const
 	{
 		return false;
 	}
@@ -721,11 +720,6 @@ public:
 		return false;
 	}
 
-	// Does this operator require that particles remain in the order they were emitted?
-	virtual bool RequiresOrderInvariance( void ) const
-	{
-		return false;
-	}
 
 	// Called when the SFM wants to skip forward in time
 	virtual void SkipToTime( float flTime, CParticleCollection *pParticles, void *pContext ) const {}
@@ -879,6 +873,8 @@ private:
 #define END_PARTICLE_OPERATOR_UNPACK( _className )		\
 	END_DMXELEMENT_UNPACK_TEMPLATE( _className, CParticleOperatorDefinition<_className>::m_pUnpackParams )
 
+#define DMXELEMENT_UNPACK_PARTICLE_CAMERA_BIAS
+
 #define BEGIN_PARTICLE_RENDER_OPERATOR_UNPACK( _className )											\
 	BEGIN_PARTICLE_OPERATOR_UNPACK( _className )													\
 	DMXELEMENT_UNPACK_FIELD( "Visibility Proxy Input Control Point Number", "-1", int, VisibilityInputs.m_nCPin )	\
@@ -889,7 +885,7 @@ private:
 	DMXELEMENT_UNPACK_FIELD( "Visibility Alpha Scale maximum","1", float, VisibilityInputs.m_flAlphaScaleMax )		\
 	DMXELEMENT_UNPACK_FIELD( "Visibility Radius Scale minimum","1", float, VisibilityInputs.m_flRadiusScaleMin )		\
 	DMXELEMENT_UNPACK_FIELD( "Visibility Radius Scale maximum","1", float, VisibilityInputs.m_flRadiusScaleMax )	\
-	DMXELEMENT_UNPACK_FIELD( "Visibility Camera Depth Bias", "0", float, VisibilityInputs.m_flCameraBias )
+	DMXELEMENT_UNPACK_PARTICLE_CAMERA_BIAS
 
 //	DMXELEMENT_UNPACK_FIELD( "Visibility Use Bounding Box for Proxy", "0", bool, VisibilityInputs.m_bUseBBox )		
 //	DMXELEMENT_UNPACK_FIELD( "Visibility Bounding Box Scale", "1.0", float, VisibilityInputs.m_flBBoxScale )		
@@ -970,9 +966,10 @@ struct CParticleVisibilityData
 {
 	float	m_flAlphaVisibility;
 	float	m_flRadiusVisibility;
-	float	m_flCameraBias;
 	bool	m_bUseVisibility;
 };
+
+#define PARTICLE_VISIBILITY_CAMERA_BIAS( pVisibilityData ) 0.0f
 
 struct CParticleControlPoint
 {
@@ -1072,7 +1069,7 @@ public:
 	float *GetInitialFloatAttributePtrForWrite( int nAttribute, int nParticleNumber );
 	fltx4 *GetInitialM128AttributePtrForWrite( int nAttribute, size_t *pStrideOut );
 
-	void Simulate( float dt, bool updateBboxOnly = false );
+	void Simulate( float dt );
 	void SkipToTime( float t );
 
 	// the camera objetc may be compared for equality against control point objects
@@ -1104,16 +1101,14 @@ public:
 
 	// Used to retrieve the position of a control point
 	// somewhere between m_fCurTime and m_fCurTime - m_fPreviousDT
-	void GetControlPointAtTime( int nControlPoint, float flTime, Vector *pControlPoint ) const;
-	void GetControlPointAtPrevTime( int nControlPoint, Vector *pControlPoint ) const;
+	void GetControlPointAtTime( int nControlPoint, float flTime, Vector *pControlPoint );
+	void GetControlPointAtPrevTime( int nControlPoint, Vector *pControlPoint );
 	void GetControlPointOrientationAtTime( int nControlPoint, float flTime, Vector *pForward, Vector *pRight, Vector *pUp );
 	void GetControlPointTransformAtTime( int nControlPoint, float flTime, matrix3x4_t *pMat );
 	void GetControlPointTransformAtTime( int nControlPoint, float flTime, VMatrix *pMat );
 	void GetControlPointTransformAtTime( int nControlPoint, float flTime, CParticleSIMDTransformation *pXForm );
 	int GetHighestControlPoint( void ) const;
 
-	// Has this particle moved recently (since the last simulation?)
-	bool HasMoved() const;
 
 	// Control point accessed:
 	// NOTE: Unlike the definition's version of these methods,
@@ -1262,7 +1257,6 @@ private:
 	bool ComputeIsTranslucent();
 	bool ComputeIsTwoPass();
 	bool ComputeIsBatchable();
-	bool ComputeRequiresOrderInvariance();
 
 	void LabelTextureUsage( void );
 
@@ -1284,7 +1278,6 @@ public:
 	int m_nMaxAllowedParticles;
 	bool m_bDormant;
 	bool m_bEmissionStopped;
-	bool m_bRequiresOrderInvariance;
 
 	int m_LocalLightingCP;
 	Color m_LocalLighting;
@@ -1352,7 +1345,6 @@ private:
 	
 	// How many frames have we drawn?
 	int m_nDrawnFrames;
-	int m_nSimulatedFrames;
 
 	Vector m_Center;										// average of particle centers
 
@@ -1820,7 +1812,6 @@ inline fltx4 *CParticleCollection::GetM128AttributePtrForWrite( int nAttribute, 
 {
 	// NOTE: If you hit this assertion, it means your particle operator isn't returning
 	// the appropriate fields in the RequiredAttributesMask call
-	if ( !HushAsserts() )
 	{
 		Assert( !m_bIsRunningInitializers || ( m_nPerParticleInitializedAttributeMask & (1 << nAttribute) ) );
 		Assert( !m_bIsRunningOperators || ( m_nPerParticleUpdatedAttributeMask & (1 << nAttribute) ) );

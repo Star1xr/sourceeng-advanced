@@ -44,9 +44,9 @@ using namespace vgui;
 //-----------------------------------------------------------------------------
 CMultiplayerAdvancedDialog::CMultiplayerAdvancedDialog(vgui::Panel *parent) : BaseClass(NULL, "MultiplayerAdvancedDialog")
 {
-	SetBounds(0, 0, 372, 160);
+	SetParent( enginevguifuncs->GetPanel( PANEL_GAMEUIDLL ) );
+	SetBounds( 0, 0, QuickPropScale( 372 ), QuickPropScale( 160 ) );
 	SetSizeable( false );
-
 	SetTitle("#GameUI_MultiplayerAdvanced", true);
 
 	Button *cancel = new Button( this, "Cancel", "#GameUI_Cancel" );
@@ -244,7 +244,7 @@ void CMultiplayerAdvancedDialog::CreateControls()
 
 	// Build out the clan dropdown
 	CScriptObject *pClanObj = m_pDescription->FindObject( "cl_clanid" );
-	ISteamFriends *pFriends = steamapicontext->SteamFriends();
+	ISteamFriends *pFriends = SteamFriends();
 	if ( pFriends && pClanObj )
 	{
 		pClanObj->RemoveAndDeleteAllItems();
@@ -345,10 +345,10 @@ void CMultiplayerAdvancedDialog::CreateControls()
 		case O_STRING:
 		case O_NUMBER:
 		case O_LIST:
-			pCtrl->SetSize( 100, 28 );
+			pCtrl->SetSize( QuickPropScale( 100 ), QuickPropScale( 28 ) );
 			break;
 		case O_SLIDER:
-			pCtrl->SetSize( 100, 40 );
+			pCtrl->SetSize( QuickPropScale( 100 ), QuickPropScale( 40 ) );
 			break;
 		default:
 			break;

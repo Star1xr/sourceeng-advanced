@@ -580,6 +580,7 @@ CBasePlayer::CBasePlayer( )
 
 	m_iHealth = 0;
 	Weapon_SetLast( NULL );
+	Weapon_SetLastPending( NULL );
 	m_bitsDamageType = 0;
 
 	m_bForceOrigin = false;
@@ -948,7 +949,7 @@ void CBasePlayer::TraceAttack( const CTakeDamageInfo &inputInfo, const Vector &v
 #ifdef HL2_EPISODIC
 		// If this damage type makes us bleed, then do so
 		bool bShouldBleed = !g_pGameRules->Damage_ShouldNotBleed( info.GetDamageType() );
-		if ( bShouldBleed )
+		if ( !IsHL2Episodic() || bShouldBleed )
 #endif
 		{
 			SpawnBlood(ptr->endpos, vecDir, BloodColor(), info.GetDamage());// a little surface blood.
@@ -1348,7 +1349,7 @@ int CBasePlayer::OnTakeDamage( const CTakeDamageInfo &inputInfo )
 
 	float flPunch = -2;
 
-	if( hl2_episodic.GetBool() && info.GetAttacker() && !FInViewCone( info.GetAttacker() ) )
+	if( IsHL2Episodic() && info.GetAttacker() && !FInViewCone( info.GetAttacker() ) )
 	{
 		if( info.GetDamage() > 10.0f )
 			flPunch = -10;
@@ -1549,6 +1550,7 @@ void CBasePlayer::RemoveAllItems( bool removeSuit )
 	}
 
 	Weapon_SetLast( NULL );
+	Weapon_SetLastPending( NULL );
 	RemoveAllWeapons();
  	RemoveAllAmmo();
 
@@ -2607,22 +2609,10 @@ void CBasePlayer::ObserverUse( bool bIsPressed )
 
 void CBasePlayer::JumptoPosition(const Vector &origin, const QAngle &angles)
 {
-    Vector neworigin;
-    QAngle newangles;
-
-    // Clamp the position and angles to prevent crashes
-    neworigin.x = clamp( origin.x, MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-    neworigin.y = clamp( origin.y, MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-    neworigin.z = clamp( origin.z, MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-
-    newangles.x = clamp( angles.x, MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-    newangles.y = clamp( angles.y, MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-    newangles.z = clamp( angles.z, MIN_COORD_FLOAT, MAX_COORD_FLOAT ); // not clamped in original valve's code, idk why
-
-    SetAbsOrigin( neworigin );
-    SetAbsVelocity( vec3_origin );    // stop movement
-    SetLocalAngles( newangles );
-    SnapEyeAngles( newangles );
+	SetAbsOrigin( origin );
+	SetAbsVelocity( vec3_origin );	// stop movement
+	SetLocalAngles( angles );
+	SnapEyeAngles( angles );
 }
 
 bool CBasePlayer::SetObserverTarget(CBaseEntity *target)
@@ -5490,6 +5480,16 @@ bool CBasePlayer::GetInVehicle( IServerVehicle *pVehicle, int nRole )
 
 	OnVehicleStart();
 
+	if ( IsPlayer() )
+	{
+		IGameEvent *event = gameeventmanager->CreateEvent( "enter_vehicle" );
+		if ( event )
+		{
+			event->SetInt( "vehicle", pVehicle->GetVehicleEnt()->entindex() );
+			gameeventmanager->FireEvent( event );
+		}
+	}
+
 	return true;
 }
 
@@ -5563,6 +5563,16 @@ void CBasePlayer::LeaveVehicle( const Vector &vecExitPoint, const QAngle &vecExi
 
 	// Just cut all of the rumble effects. 
 	RumbleEffect( RUMBLE_STOP_ALL, 0, RUMBLE_FLAGS_NONE );
+
+	if ( IsPlayer() )
+	{
+		IGameEvent *event = gameeventmanager->CreateEvent( "leave_vehicle" );
+		if ( event )
+		{
+			event->SetInt( "vehicle", pVehicle->GetVehicleEnt()->entindex() );
+			gameeventmanager->FireEvent( event );
+		}
+	}
 }
 
 
@@ -5992,7 +6002,7 @@ static void CreateJalopy( CBasePlayer *pPlayer )
 	// Cheat to create a jeep in front of the player
 	Vector vecForward;
 	AngleVectors( pPlayer->EyeAngles(), &vecForward );
-	CBaseEntity *pJeep = (CBaseEntity *)CreateEntityByName( "prop_vehicle_jeep" );
+	CBaseEntity *pJeep = (CBaseEntity *)CreateEntityByName( "prop_vehicle_jalopy", -1, false );
 	if ( pJeep )
 	{
 		Vector vecOrigin = pPlayer->GetAbsOrigin() + vecForward * 256 + Vector(0,0,64);
@@ -6029,7 +6039,7 @@ static void CreateJeep( CBasePlayer *pPlayer )
 	// Cheat to create a jeep in front of the player
 	Vector vecForward;
 	AngleVectors( pPlayer->EyeAngles(), &vecForward );
-	CBaseEntity *pJeep = (CBaseEntity *)CreateEntityByName( "prop_vehicle_jeep" );
+	CBaseEntity *pJeep = (CBaseEntity *)CreateEntityByName( "prop_vehicle_jeep", -1 NOV2024_ONLY( , false ) );
 	if ( pJeep )
 	{
 		Vector vecOrigin = pPlayer->GetAbsOrigin() + vecForward * 256 + Vector(0,0,64);
@@ -6531,7 +6541,17 @@ bool CBasePlayer::ClientCommand( const CCommand &args )
 			angle.y = atof( args[5] );
 			angle.z = 0.0f;
 
-			JumptoPosition( origin, angle );
+			// If the player jumps outside world extents it will hangs the server
+			CWorld *world = GetWorldEntity();
+			if ( world )
+			{
+				Vector vecWorldMins, vecWorldMaxs;
+				world->GetWorldBounds( vecWorldMins, vecWorldMaxs );
+				VectorMax( origin, vecWorldMins, origin );
+				VectorMin( origin, vecWorldMaxs, origin );
+
+				JumptoPosition( origin, angle );
+			}
 		}
 		
 		return true;
@@ -6585,7 +6605,7 @@ bool CBasePlayer::BumpWeapon( CBaseCombatWeapon *pWeapon )
 	}
 
 	// Act differently in the episodes
-	if ( hl2_episodic.GetBool() )
+	if ( IsHL2Episodic() )
 	{
 		// Don't let the player touch the item unless unobstructed
 		if ( !UTIL_ItemCanBeTouchedByPlayer( pWeapon, this ) && !gEvilImpulse101 )
@@ -6674,6 +6694,11 @@ bool CBasePlayer::RemovePlayerItem( CBaseCombatWeapon *pItem )
 	if ( m_hLastWeapon.Get() == pItem )
 	{
 		Weapon_SetLast( NULL );
+	}
+
+	if ( m_hLastWeaponPending.Get() == pItem )
+	{
+		Weapon_SetLastPending( NULL );
 	}
 
 	return Weapon_Detach( pItem );
@@ -6953,6 +6978,11 @@ void CBasePlayer::GetAutoaimVector( autoaim_params_t &params )
 		return;
 	}
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+	params.m_fScale *= g_pGameRules->GetAutoAimScale();
+	params.m_fMaxDist *= pow( g_pGameRules->GetAutoAimScale(), 0.5f );
+#endif
+
 	Vector vecSrc	= Weapon_ShootPosition( );
 
 	m_vecAutoAim.Init( 0.0f, 0.0f, 0.0f );
@@ -7099,6 +7129,13 @@ QAngle CBasePlayer::AutoaimDeflection( Vector &vecSrc, autoaim_params_t &params 
 					}
 				}
 
+#ifdef HL2_ANNIVERSARY_NOV2024
+				if ( pEntHit == GetPlayerHeldEntity( this ) || pEntHit == PhysCannonGetHeldEntity( GetActiveWeapon() ) )
+				{
+					bAimAtThis = false;
+				}
+#endif
+
 				if( bAimAtThis )
 				{
 					if ( pEntHit->GetFlags() & FL_AIMTARGET )
@@ -7146,6 +7183,11 @@ QAngle CBasePlayer::AutoaimDeflection( Vector &vecSrc, autoaim_params_t &params 
 
 			if ( !g_pGameRules->ShouldAutoAim( this, pEntity->edict() ) )
 				continue;
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+			if ( pEntity == GetPlayerHeldEntity( this ) || pEntity == PhysCannonGetHeldEntity( GetActiveWeapon() ) )
+				continue;
+#endif
 
 			// don't look through water
 			if ((GetWaterLevel() != 3 && pEntity->GetWaterLevel() == 3) || (GetWaterLevel() == 3 && pEntity->GetWaterLevel() == 0))
@@ -7855,6 +7897,7 @@ void CMovementSpeedMod::InputSpeedMod(inputdata_t &data)
 				if ( pPlayer->GetActiveWeapon() )
 				{
 					pPlayer->Weapon_SetLast( pPlayer->GetActiveWeapon() );
+					pPlayer->Weapon_SetLastPending( pPlayer->GetActiveWeapon() );
 					pPlayer->GetActiveWeapon()->Holster();
 					pPlayer->ClearActiveWeapon();
 				}

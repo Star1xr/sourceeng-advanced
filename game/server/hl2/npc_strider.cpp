@@ -1292,7 +1292,7 @@ void CNPC_Strider::BuildScheduleTestBits()
 		SetCustomInterruptCondition( COND_STRIDER_HAS_CANNON_TARGET );
 	}
 
-	if( IsCurSchedule( SCHED_IDLE_WALK ) || ( IsCurSchedule( SCHED_IDLE_STAND ) && hl2_episodic.GetBool() ) )
+	if( IsCurSchedule( SCHED_IDLE_WALK ) || ( IsCurSchedule( SCHED_IDLE_STAND ) && IsHL2Episodic() ) )
 	{
 		SetCustomInterruptCondition(COND_STRIDER_SHOULD_CROUCH);
 	}
@@ -3338,10 +3338,10 @@ bool CNPC_Strider::ShouldExplodeFromDamage( const CTakeDamageInfo &info )
 }
 
 //---------------------------------------------------------
-//---------------------------------------------------------
+ConVarRef mat_dxlevel( "mat_dxlevel" );
 bool CNPC_Strider::BecomeRagdoll( const CTakeDamageInfo &info, const Vector &forceVector ) 
 { 
-	static ConVarRef mat_dxlevel( "mat_dxlevel" );
+
 	// Combine balls make us explode
 	if ( m_bExploding )
 	{
@@ -4219,7 +4219,7 @@ Vector CNPC_Strider::LeftFootHit( float eventtime )
 
 	GetAttachment( "left foot", footPosition, angles );
 
-	if ( hl2_episodic.GetBool() )
+	if ( IsHL2Episodic() )
 	{
 		CPASAttenuationFilter filter( this, "NPC_Strider.FootstepEverywhere" );
 		EmitSound( filter, 0, "NPC_Strider.FootstepEverywhere", &footPosition, eventtime );
@@ -4243,7 +4243,7 @@ Vector CNPC_Strider::RightFootHit( float eventtime )
 
 	GetAttachment( "right foot", footPosition );
 	
-	if ( hl2_episodic.GetBool() )
+	if ( IsHL2Episodic() )
 	{
 		CPASAttenuationFilter filter( this, "NPC_Strider.FootstepEverywhere" );
 		EmitSound( filter, 0, "NPC_Strider.FootstepEverywhere", &footPosition, eventtime );
@@ -4268,7 +4268,7 @@ Vector CNPC_Strider::BackFootHit( float eventtime )
 
 	GetAttachment( "back foot", footPosition );
 
-	if ( hl2_episodic.GetBool() )
+	if ( IsHL2Episodic() )
 	{
 		CPASAttenuationFilter filter( this, "NPC_Strider.FootstepEverywhere" );
 		EmitSound( filter, 0, "NPC_Strider.FootstepEverywhere", &footPosition, eventtime );

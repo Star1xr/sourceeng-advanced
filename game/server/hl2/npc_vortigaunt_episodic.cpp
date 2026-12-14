@@ -617,16 +617,33 @@ int CNPC_Vortigaunt::RangeAttack1Conditions( float flDot, float flDist )
 	{
 		return( COND_TOO_CLOSE_TO_ATTACK );
 	}
-	else
-#else
-	if ( flDist < 32.0f )
-		return COND_TOO_CLOSE_TO_ATTACK;
-#endif // HL2_EPISODIC
-	if ( flDist > InnateRange1MaxRange() )
+	else if ( flDist > InnateRange1MaxRange() )
 	{
 		return( COND_TOO_FAR_TO_ATTACK );
 	}
-	else if ( flDot < 0.65 )
+#else
+	if ( IsHL2Episodic() )
+	{
+		if ( flDist < 32.0f )
+			return COND_TOO_CLOSE_TO_ATTACK;
+		if ( flDist > InnateRange1MaxRange() )
+		{
+			return( COND_TOO_FAR_TO_ATTACK );
+		}
+	}
+	else
+	{
+		if ( flDist <= 70 )
+		{
+			return( COND_TOO_CLOSE_TO_ATTACK );
+		}
+		else if ( flDist > InnateRange1MaxRange() )
+		{
+			return( COND_TOO_FAR_TO_ATTACK );
+		}
+	}
+#endif // HL2_EPISODIC
+	if ( flDot < 0.65 )
 	{
 		return( COND_NOT_FACING_ATTACK );
 	}
@@ -650,7 +667,7 @@ int CNPC_Vortigaunt::RangeAttack1Conditions( float flDot, float flDist )
 		}
 	}
 
-#endif // HL2_EPISODIC
+#endif
 
 	return COND_CAN_RANGE_ATTACK1;
 }
@@ -1080,10 +1097,14 @@ void CNPC_Vortigaunt::Event_Killed( const CTakeDamageInfo &info )
 //-----------------------------------------------------------------------------
 void CNPC_Vortigaunt::Spawn( void )
 {
-#if !defined( HL2_EPISODIC )
-	// Disable back-away
-	AddSpawnFlags( SF_NPC_NO_PLAYER_PUSHAWAY );
-#endif // HL2_EPISODIC
+	if ( HL2_EPISODIC_ACTIVE() )
+	{
+	}
+	else
+	{
+		// Disable back-away
+		AddSpawnFlags( SF_NPC_NO_PLAYER_PUSHAWAY );
+	}
 
 	// Allow multiple models (for slaves), but default to vortigaunt.mdl
 	char *szModel = (char *)STRING( GetModelName() );
@@ -1143,8 +1164,20 @@ void CNPC_Vortigaunt::Precache()
 	PrecacheModel("sprites/vortring1.vmt");
 
 	// HACK: Only precache this for EP2 because reslists cannot be rebuilt - 08/22/07 - jdw
-	if ( hl2_episodic.GetBool() )
+	if ( IsHL2Episodic() )
 	{
+#ifdef HL2_ANNIVERSARY_NOV2024
+		ConVarRef hl2_expansion( "hl2_expansion" );
+		if ( hl2_expansion.IsValid() && V_strlen( hl2_expansion.GetString() ) > 0 )
+		{
+			char modDir[MAX_PATH];
+			V_snprintf( modDir, sizeof( modDir ), "%s", hl2_expansion.GetString() );
+			if ( !V_stricmp( modDir, "ep2" ) )
+			{
+				PrecacheMaterial( "effects/rollerglow" );
+			}
+		}
+#else
 		char modDir[MAX_PATH];
 		if ( UTIL_GetModDir( modDir, sizeof(modDir) ) )
 		{
@@ -1153,6 +1186,7 @@ void CNPC_Vortigaunt::Precache()
 				PrecacheMaterial( "effects/rollerglow" );
 			}
 		}
+#endif
 	}
 
 	PrecacheScriptSound( "NPC_Vortigaunt.SuitOn" );
@@ -1550,13 +1584,18 @@ int CNPC_Vortigaunt::SelectSchedule( void )
 			return nSchedule;
 	}
 
-#ifndef HL2_EPISODIC
-	if ( BehaviorSelectSchedule() )
-		return BaseClass::SelectSchedule();
-#else
-	if ( IsInAScript() )
-		return BaseClass::SelectSchedule();
+	if ( !HL2_EPISODIC_ACTIVE() )
+	{
+		if ( BehaviorSelectSchedule() )
+			return BaseClass::SelectSchedule();
+	}
+	else
+	{
+#ifdef HL2_EPISODIC
+		if ( IsInAScript() )
+			return BaseClass::SelectSchedule();
 #endif
+	}
 
 	// If we're currently supposed to be doing something scripted, do it immediately.
 	if ( m_bExtractingBugbait )
@@ -2789,6 +2828,55 @@ void CNPC_Vortigaunt::OnUpdateShotRegulator( void )
 	GetShotRegulator()->SetBurstShotCountRange( 1, 1 );
 	GetShotRegulator()->SetRestInterval( 2.0f, 2.0f );	
 }
+
+#ifdef HL2_ANNIVERSARY_NOV2024
+void CNPC_Vortigaunt::TryRestoreHull( void )
+{
+	if ( !IsUsingSmallHull() || !GetCurSchedule() )
+		return;
+
+	if ( !NameMatches( "vortigaunt_bugbait" ) )
+	{
+		BaseClass::TryRestoreHull();
+		return;
+	}
+
+	Vector vOldMins = CollisionProp()->OBBMins();
+	Vector vOldMaxs = CollisionProp()->OBBMaxs();
+
+	trace_t tr;
+	Vector vUpBit = GetAbsOrigin();
+	vUpBit.z += 1.0f;
+
+	UTIL_TraceHull( GetAbsOrigin(), vUpBit, NAI_Hull::Mins( GetHullType() ),
+		NAI_Hull::Maxs( GetHullType() ), MASK_NPCSOLID, this, COLLISION_GROUP_NONE, &tr );
+
+	if ( !tr.startsolid && ( tr.fraction == 1.0 ) )
+	{
+		GroundTrace( vOldMins, vOldMaxs, tr );
+		float flOldFrac = tr.fraction;
+
+		SetHullSizeNormal();
+
+		if ( flOldFrac == 1.0f )
+			return;
+
+		GroundTrace( CollisionProp()->OBBMins(), CollisionProp()->OBBMaxs(), tr );
+		if ( tr.fraction == 1.0f )
+		{
+			CBaseEntity *pOldGround = GetGroundEntity();
+			Vector vOldOrigin = GetAbsOrigin();
+			SetAbsOrigin( vOldOrigin + Vector( 0, 0, StepHeight() ) );
+			if ( UTIL_DropToFloor( this, MASK_NPCSOLID ) <= 0 )
+			{
+				SetAbsOrigin( vOldOrigin );
+				SetHullSizeSmall();
+				SetGroundEntity( pOldGround );
+			}
+		}
+	}
+}
+#endif
 
 /*
 IMPLEMENT_SERVERCLASS_ST( CVortigauntChargeToken, DT_VortigauntChargeToken )

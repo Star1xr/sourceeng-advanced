@@ -160,6 +160,8 @@ public:
 
 	virtual KeyValues *GetCommand();
 
+	VGUI_NOV2024_ONLY( virtual bool IsToggleButton() { return false; } )
+
 	bool IsDrawingFocusBox();
 	void DrawFocusBox( bool bEnable );
 
@@ -231,7 +233,6 @@ protected:
 	unsigned short	   m_sArmedSoundName, m_sDepressedSoundName, m_sReleasedSoundName;
 	bool m_bSelectionStateSaved;
 	bool m_bStaySelectedOnClick;
-	bool m_bStayArmedOnClick;
 };
 
 } // namespace vgui
