@@ -1121,7 +1121,11 @@ void CVideoMode_Common::DrawNullBackground( void *hHDC, int w, int h )
 #ifndef _WIN32
 
 typedef unsigned char BYTE;
+#ifdef PLATFORM_64BITS
 typedef int32 LONG;
+#else
+typedef long LONG;
+#endif
 typedef unsigned long ULONG;
 
 typedef char * LPSTR;
