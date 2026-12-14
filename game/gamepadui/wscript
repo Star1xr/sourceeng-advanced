@@ -62,17 +62,23 @@ def build(bld):
 	elif bld.env.DEST_OS != 'linux':
 		defines.append('NO_STEAM')
 
+	# Order matters: these are static libs and GNU ld resolves symbols
+	# left-to-right, so a library must come *before* the libraries whose
+	# symbols it uses. vgui_controls/matsys_controls need CUtlMemoryPool from
+	# tier1, and vtf/bitmap need pfVectorNormalize/TextureToLinear from
+	# mathlib, so those have to precede tier1/mathlib. Otherwise we get
+	# undefined references to CUtlMemoryPool::* and pfVectorNormalize.
 	libs = [
 		'tier0',
-		'vstdlib',
+		'vgui_controls',
+		'matsys_controls',
+		'vtf',
+		'bitmap',
 		'tier1',
 		'tier2',
 		'tier3',
 		'mathlib',
-		'vgui_controls',
-		'matsys_controls',
-		'bitmap',
-		'vtf',
+		'vstdlib',
 		'SDL2',
 		'steam_api',
 		'JPEG',

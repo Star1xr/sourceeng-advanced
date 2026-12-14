@@ -38,9 +38,7 @@
 
 #include "tier0/memdbgon.h"
 
-#if defined( PLATFORM_64BITS )
 IVEngineClient *engine = NULL;
-#endif
 
 static GamepadUI *s_pGamepadUIInstance = NULL;
 static CDllDemandLoader s_GameUIDLL( "GameUI" );
@@ -96,9 +94,7 @@ void GamepadUI::Initialize( CreateInterfaceFn factory )
 	ConnectTier3Libraries( &factory, 1 );
 
 	m_pEngineClient			= static_cast<IVEngineClient *>( factory( VENGINE_CLIENT_INTERFACE_VERSION, NULL ) );
-#if defined( PLATFORM_64BITS )
 	engine					= m_pEngineClient;
-#endif
 	m_pEngineSound			= static_cast<IEngineSound *>( factory( IENGINESOUND_CLIENT_INTERFACE_VERSION, NULL ) );
 	m_pEngineVGui			= static_cast<IEngineVGui *>( factory( VENGINE_VGUI_VERSION, NULL ) );
 	m_pGameUIFuncs			= static_cast<IGameUIFuncs *>( factory( VENGINE_GAMEUIFUNCS_VERSION, NULL ) );
