@@ -24,7 +24,7 @@
 #include "tier1/utlmap.h"
 #include "tier1/checksum_md5.h"
 
-#if !defined( PLATFORM_64BITS )
+#if !defined( PLATFORM_64BITS ) && !defined( ANDROID ) && !defined( __ANDROID__ )
 #define VPK_ENABLE_SIGNING
 #endif
 
