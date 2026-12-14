@@ -541,7 +541,6 @@ def configure(conf):
 
 	if conf.env.DEST_OS == 'android':
 		flags += [
-			'-I'+os.path.abspath('.')+'/thirdparty',
 			'-I'+os.path.abspath('.')+'/thirdparty/curl/include',
 			'-I'+os.path.abspath('.')+'/thirdparty/SDL',
 			'-I'+os.path.abspath('.')+'/thirdparty/openal-soft/include/',
