@@ -6,6 +6,9 @@
 
 #include "client_pch.h"
 #include <time.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "console.h"
 #include "ivideomode.h"
 #include "zone.h"
@@ -15,6 +18,9 @@
 #include "tier0/vcrmode.h"
 #if defined( _X360 )
 #include "xbox/xbox_console.h"
+#endif
+#ifdef ANDROID
+#include <android/log.h>
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -443,6 +449,43 @@ void Con_DebugLog( const char *fmt, ...)
     va_start(argptr, fmt);
     Q_vsnprintf(data, sizeof(data), fmt, argptr);
     va_end(argptr);
+
+#ifdef ANDROID
+	// Mirror console.log lines to logcat as well, so they survive a hard
+	// process crash where the file system buffer may never reach the disk.
+	__android_log_print( ANDROID_LOG_INFO, "SRCENG-CON", "%s", data );
+
+	// On Android write straight to a real file in the game directory as well.
+	// The engine file system can resolve "console.log" to a different search
+	// path (e.g. hl2/) and its buffered handle can be lost on a hard crash.
+	static char s_AndroidConsoleLogPath[1024];
+	static bool s_AndroidConsoleLogInit = false;
+	if ( !s_AndroidConsoleLogInit )
+	{
+		s_AndroidConsoleLogInit = true;
+		const char *gamePath = getenv( "VALVE_GAME_PATH" );
+		if ( gamePath && gamePath[0] )
+		{
+			snprintf( s_AndroidConsoleLogPath, sizeof( s_AndroidConsoleLogPath ),
+			          "%s/console.log", gamePath );
+			if ( CommandLine()->FindParm( "-conclearlog" ) )
+			{
+				FILE *clear = fopen( s_AndroidConsoleLogPath, "w" );
+				if ( clear )
+					fclose( clear );
+			}
+		}
+	}
+	if ( s_AndroidConsoleLogPath[0] )
+	{
+		FILE *fp = fopen( s_AndroidConsoleLogPath, "a" );
+		if ( fp )
+		{
+			fwrite( data, 1, strlen( data ), fp );
+			fclose( fp );
+		}
+	}
+#endif
 
 	FileHandle_t fh = GetConsoleLogManager().GetConsoleLogFileHandleForAppend();
 	if (fh != FILESYSTEM_INVALID_HANDLE )

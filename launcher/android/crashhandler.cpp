@@ -20,9 +20,20 @@ GNU General Public License for more details.
 #include "tier0/dbg.h"
 #include <stdlib.h>
 #include <inttypes.h>
-#include "libunwind/libunwind.h"
+#include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <libunwind/libunwind.h>
 
-struct sigaction old_sa;
+struct sigaction g_OldActions[ NSIG ];
+
+// Alternate signal stack. Without it a stack overflow kills the crash handler
+// itself and Android reports only "failed to write crash info: Bad address".
+static char g_AltStack[ 64 * 1024 ] __attribute__(( aligned( 16 ) ));
+
+// Plain fd kept open for the whole process. write() is async-signal-safe, so
+// the report reaches the game files even when the C++ runtime is unusable.
+static int g_CrashLogFd = -1;
 
 #define IN_LIBGCC2 1 // means we want to define __cxxabiv1::__cxa_demangle
 namespace __cxxabiv1
@@ -41,7 +52,17 @@ struct backtrace_t
 	uintptr_t frames[MAX_FRAMES];
 };
 
-#define Log(msg) __android_log_print(ANDROID_LOG_DEBUG, "SRCENG", "%s", msg);
+static void CrashLogPrint( const char *msg )
+{
+	if ( g_CrashLogFd >= 0 )
+	{
+		ssize_t ignored = write( g_CrashLogFd, msg, strlen( msg ) );
+		(void)ignored;
+	}
+	__android_log_print( ANDROID_LOG_DEBUG, "SRCENG", "%s", msg );
+}
+
+#define Log(msg) CrashLogPrint(msg)
 
 void printPC(void *pc)
 {
@@ -92,33 +113,54 @@ _Unwind_Reason_Code UnwindBacktraceCallback(struct _Unwind_Context* unwind_conte
 
 static void CrashHandler( int sig, siginfo_t *si, void *uc)
 {
-	static char message[4096], symbol[256];
-	int len, line, logfd, i = 0;
+	char message[1024];
 
+	// Report the signal before unwinding: _Unwind_Backtrace() can fault on a
+	// corrupted stack and then we would lose the only useful information.
+	CrashLogPrint( "\n>>> crash report begin\n" );
 
-	const ucontext_t* signal_ucontext = (ucontext_t*)uc;
-	const mcontext_t* signal_mcontext = &(signal_ucontext->uc_mcontext);
-#ifdef __aarch64__
+	uintptr_t faultAddr = 0;
+	int signalCode = 0, signalErrno = 0;
+	if ( si )
+	{
+		faultAddr = (uintptr_t)si->si_addr;
+		signalCode = si->si_code;
+		signalErrno = si->si_errno;
+	}
+
+	snprintf( message, sizeof(message), "Signal=%d, errno=%d, code=%d, addr=0x%" PRIXPTR "\n",
+	          sig, signalErrno, signalCode, faultAddr );
+	CrashLogPrint( message );
+
+#if defined( __aarch64__ )
+	const ucontext_t* signal_ucontext = (const ucontext_t*)uc;
+	if ( signal_ucontext )
+	{
+		const mcontext_t* mctx = &(signal_ucontext->uc_mcontext);
+		snprintf( message, sizeof(message), "pc=0x%" PRIXPTR " lr=0x%" PRIXPTR " sp=0x%" PRIXPTR "\n",
+		          (uintptr_t)mctx->pc, (uintptr_t)mctx->regs[30], (uintptr_t)mctx->sp );
+		CrashLogPrint( message );
+	}
+
 	// Doesn't work good on armv7a
 	static backtrace_t bt;
 	bt.count = 0;
 
 	_Unwind_Backtrace(UnwindBacktraceCallback, &bt);
 
-	Log(">>> crash report begin\n");
-
-	snprintf(message, sizeof(message), "Signal=%d, errno=%d, code=%d, addr=0x%" PRIXPTR "\n", sig, si->si_errno, si->si_code, (uintptr_t)si->si_addr);
-	Log(message);
-
 	for( int i = 0; i < bt.count; i++ )
 	{
 		printPC( (void*)bt.frames[i] );
 	}
 #else
-	Log(">>> crash report begin\n");
-
-	snprintf(message, sizeof(message), "Signal=%d, errno=%d, code=%d, addr=0x%" PRIXPTR "\n", sig, si->si_errno, si->si_code, (uintptr_t)si->si_addr);
-	Log(message);
+	const ucontext_t* signal_ucontext = (const ucontext_t*)uc;
+	if ( signal_ucontext )
+	{
+		const mcontext_t* mctx = &(signal_ucontext->uc_mcontext);
+		snprintf( message, sizeof(message), "pc=0x%" PRIXPTR " lr=0x%" PRIXPTR " sp=0x%" PRIXPTR "\n",
+		          (uintptr_t)mctx->arm_pc, (uintptr_t)mctx->arm_lr, (uintptr_t)mctx->arm_sp );
+		CrashLogPrint( message );
+	}
 
 	// Initialize unw_context and unw_cursor.
 	unw_context_t unw_context = {};
@@ -133,22 +175,59 @@ static void CrashHandler( int sig, siginfo_t *si, void *uc)
 	}
 #endif
 
-	Log(">>> crash report end\n");
+	CrashLogPrint( ">>> crash report end\n" );
+	if ( g_CrashLogFd >= 0 )
+		fsync( g_CrashLogFd );
 
-	if (old_sa.sa_sigaction)
-		(*old_sa.sa_sigaction)(sig, si, uc);
-	else if(old_sa.sa_handler)
-		(*old_sa.sa_handler)(sig);
+	// Chain to the handler that was installed for this specific signal
+	// (normally libc's debuggerd handler) so a tombstone can still be written.
+	if ( sig > 0 && sig < NSIG )
+	{
+		struct sigaction* old = &g_OldActions[ sig ];
+		if ( ( old->sa_flags & SA_SIGINFO ) && old->sa_sigaction )
+		{
+			old->sa_sigaction( sig, si, uc );
+			return;
+		}
+		if ( old->sa_handler && old->sa_handler != SIG_DFL && old->sa_handler != SIG_IGN )
+		{
+			old->sa_handler( sig );
+			return;
+		}
+	}
+
+	signal( sig, SIG_DFL );
+	raise( sig );
 }
 
 void InitCrashHandler()
 {
+	stack_t ss;
+	memset( &ss, 0, sizeof( ss ) );
+	ss.ss_sp = g_AltStack;
+	ss.ss_size = sizeof( g_AltStack );
+	ss.ss_flags = 0;
+	if ( sigaltstack( &ss, NULL ) != 0 )
+		Log( "sigaltstack failed\n" );
+
+	const char* gamePath = getenv( "VALVE_GAME_PATH" );
+	char crashPath[1024];
+	snprintf( crashPath, sizeof(crashPath), "%s/engine_crash.log",
+	          ( gamePath && gamePath[0] ) ? gamePath : "/sdcard" );
+	g_CrashLogFd = open( crashPath, O_CREAT | O_WRONLY | O_APPEND, 0666 );
+
+	char message[1200];
+	snprintf( message, sizeof(message), "crash log: %s (fd=%d)\n", crashPath, g_CrashLogFd );
+	Log( message );
+
 	struct sigaction act;
+	memset( &act, 0, sizeof( act ) );
 	act.sa_sigaction = CrashHandler;
 	act.sa_flags = SA_SIGINFO | SA_ONSTACK;
-	sigaction(SIGSEGV, &act, &old_sa);
-	sigaction(SIGABRT, &act, &old_sa);
-	sigaction(SIGBUS, &act, &old_sa);
-	sigaction(SIGFPE, &act, &old_sa);
-	sigaction(SIGTRAP, &act, &old_sa);
+	sigemptyset( &act.sa_mask );
+	sigaction(SIGSEGV, &act, &g_OldActions[SIGSEGV]);
+	sigaction(SIGABRT, &act, &g_OldActions[SIGABRT]);
+	sigaction(SIGBUS, &act, &g_OldActions[SIGBUS]);
+	sigaction(SIGFPE, &act, &g_OldActions[SIGFPE]);
+	sigaction(SIGTRAP, &act, &g_OldActions[SIGTRAP]);
 }
