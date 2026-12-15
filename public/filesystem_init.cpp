@@ -556,6 +556,22 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 	initInfo.m_pFileSystem->SetAudioLanguageOverride( pszLanguage );
 	initInfo.m_pFileSystem->AddGameAndModSearchPathsFromGameInfo( initInfo.m_ModPath, baseDir, pSearchPaths );
 
+#ifdef ANDROID
+	// Extra VPKs shipped inside the APK (touch controls, touch options, fonts, ...).
+	// Added last so files from the game itself always win.
+	const char *pszExtraVpkPaths = getenv( "EXTRAS_VPK_PATH" );
+	if ( pszExtraVpkPaths && pszExtraVpkPaths[0] )
+	{
+		CUtlStringList vecExtraVpks;
+		V_SplitString( pszExtraVpkPaths, ",", vecExtraVpks );
+		FOR_EACH_VEC( vecExtraVpks, i )
+		{
+			initInfo.m_pFileSystem->AddSearchPath( vecExtraVpks[i], "PLATFORM", PATH_ADD_TO_TAIL );
+			initInfo.m_pFileSystem->AddSearchPath( vecExtraVpks[i], "GAME", PATH_ADD_TO_TAIL );
+		}
+	}
+#endif
+
 	bool bComplete = V_stricmp( pszGameDir, "hl2_complete" ) == 0;
 
 	char szExpansionPath[MAX_PATH];
