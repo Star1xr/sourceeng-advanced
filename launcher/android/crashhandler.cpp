@@ -23,7 +23,7 @@ GNU General Public License for more details.
 #include <unistd.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <libunwind/libunwind.h>
+#include "libunwind/libunwind.h"
 
 // SIGRTMAX is 64 on Linux/Android; keep one extra slot for the bound check.
 static const int kMaxSignal = 65;
