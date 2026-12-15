@@ -921,8 +921,18 @@ CStdioFile *CStdioFile::FS_fopen( const char *filenameT, const char *options, in
 			}
 			else
 			{
-				fclose( pFile );
-				return NULL;
+#if defined( ANDROID )
+				// Android emulated storage is backed by FUSE and does not implement
+				// flock() (it returns ENOSYS). fopen() has already created/truncated
+				// the file, so failing here silently turned every engine file write
+				// (console.log, cfg/config.cfg, caches...) into an empty file.
+				const bool bLockUnsupported = ( errno == ENOSYS || errno == ENOTSUP || errno == EOPNOTSUPP );
+				if ( !bLockUnsupported )
+#endif
+				{
+					fclose( pFile );
+					return NULL;
+				}
 			}
 		}
 
