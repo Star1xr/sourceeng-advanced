@@ -8930,8 +8930,27 @@ void CShaderAPIDx8::CopyRenderTargetToTextureEx( ShaderAPITextureHandle_t textur
 	AssertValidTextureHandle( textureHandle );
 	Texture_t *pTexture = &GetTexture( textureHandle );
 	Assert( pTexture );
-	IDirect3DTexture *pD3DTexture = (IDirect3DTexture *)pTexture->GetTexture();
-	Assert( pD3DTexture );
+
+	// Texture_t keeps a union (texture / texture array / depth surface). Read only the member
+	// that matches how it was created, and bail out if D3D texture creation failed
+	// (CreateD3DTexture returns NULL for an unsupported format).
+	if ( pTexture->m_Flags & Texture_t::IS_DEPTH_STENCIL )
+	{
+		return;
+	}
+	IDirect3DTexture *pD3DTexture = (IDirect3DTexture *)( pTexture->m_NumCopies > 1 ?
+		pTexture->GetTexture( pTexture->m_CurrentCopy ) : pTexture->GetTexture() );
+	if ( !pD3DTexture )
+	{
+		static bool s_bWarned = false;
+		if ( !s_bWarned )
+		{
+			s_bWarned = true;
+			Warning( "%s: texture handle %d has no D3D texture (flags=0x%x copies=%d)\n",
+				__FUNCTION__, (int)textureHandle, (int)pTexture->m_Flags, (int)pTexture->m_NumCopies );
+		}
+		return;
+	}
 
 #if !defined( _X360 )
 	IDirect3DSurface* pRenderTargetSurface;
@@ -9105,8 +9124,27 @@ void CShaderAPIDx8::CopyTextureToRenderTargetEx( int nRenderTargetID, ShaderAPIT
 	AssertValidTextureHandle( textureHandle );
 	Texture_t *pTexture = &GetTexture( textureHandle );
 	Assert( pTexture );
-	IDirect3DTexture *pD3DTexture = (IDirect3DTexture *)pTexture->GetTexture();
-	Assert( pD3DTexture );
+
+	// Texture_t keeps a union (texture / texture array / depth surface). Read only the member
+	// that matches how it was created, and bail out if D3D texture creation failed
+	// (CreateD3DTexture returns NULL for an unsupported format).
+	if ( pTexture->m_Flags & Texture_t::IS_DEPTH_STENCIL )
+	{
+		return;
+	}
+	IDirect3DTexture *pD3DTexture = (IDirect3DTexture *)( pTexture->m_NumCopies > 1 ?
+		pTexture->GetTexture( pTexture->m_CurrentCopy ) : pTexture->GetTexture() );
+	if ( !pD3DTexture )
+	{
+		static bool s_bWarned = false;
+		if ( !s_bWarned )
+		{
+			s_bWarned = true;
+			Warning( "%s: texture handle %d has no D3D texture (flags=0x%x copies=%d)\n",
+				__FUNCTION__, (int)textureHandle, (int)pTexture->m_Flags, (int)pTexture->m_NumCopies );
+		}
+		return;
+	}
 
 #if !defined( _X360 )
 	IDirect3DSurface* pRenderTargetSurface;

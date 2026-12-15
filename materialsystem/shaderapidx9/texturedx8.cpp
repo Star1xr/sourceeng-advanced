@@ -190,7 +190,9 @@ IDirect3DBaseTexture* CreateD3DTexture( int width, int height, int nDepth,
 
 	if ( d3dFormat == D3DFMT_UNKNOWN )
 	{
-		Warning( "ShaderAPIDX8::CreateD3DTexture: Invalid color format!\n" );
+		Warning( "ShaderAPIDX8::CreateD3DTexture: Invalid color format! dst=%d rt=%d vtx=%d unfilterableOK=%d flags=0x%x %dx%d '%s'\n",
+			(int)dstFormat, (int)bIsRenderTarget, (int)bVertexTexture, (int)bAllowNonFilterable,
+			nCreationFlags, width, height, debugLabel ? debugLabel : "?" );
 		Assert( 0 );
 		return 0;
 	}
