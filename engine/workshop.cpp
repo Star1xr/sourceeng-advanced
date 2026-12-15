@@ -1387,7 +1387,61 @@ CON_COMMAND( workshop_remount_all, "Remount all workshop content" )
 }
 
 #elif !defined( OSX )
-IWorkshop *workshop = NULL;
+//-----------------------------------------------------------------------------
+// CWorkshopStub: no-op VWorkshop001 implementation for platforms without
+// Steam Workshop (Android, Windows, Linux). The launcher, client, server and
+// GameUI request VWorkshop001 during app-system setup, so the engine must
+// still expose the interface even though Workshop itself is unavailable.
+//-----------------------------------------------------------------------------
+class CWorkshopStub : public CBaseAppSystem<IWorkshop>
+{
+public:
+	virtual void *QueryInterface( const char *pInterfaceName ) OVERRIDE
+	{
+		if ( pInterfaceName && !V_stricmp( pInterfaceName, VWORKSHOP_INTERFACE_VERSION ) )
+			return static_cast<IWorkshop *>( this );
+		return NULL;
+	}
+
+	virtual void Frame() OVERRIDE {}
+	virtual bool GetSubscribedItemsInOrder( CUtlVector<PublishedFileId_t> &items ) OVERRIDE
+	{
+		items.RemoveAll();
+		return false;
+	}
+	virtual bool GetSubscribedItemsSortedByTime( CUtlVector<PublishedFileId_t> &items ) OVERRIDE
+	{
+		items.RemoveAll();
+		return false;
+	}
+	virtual bool RefreshSubscribedItems() OVERRIDE { return false; }
+	virtual WorkshopItem_t *GetItem( PublishedFileId_t nItemID ) OVERRIDE { return NULL; }
+	virtual const char *GetItemInstallFolder( PublishedFileId_t nItemID ) OVERRIDE { return NULL; }
+	virtual bool RemountAddons( bool bForce ) OVERRIDE { return false; }
+	virtual void UnmountAll() OVERRIDE {}
+	virtual void ReloadLocalizationAndMapList() OVERRIDE {}
+	virtual AppId_t GetAppID() OVERRIDE { return 220; }
+	virtual void SetItemEnabled( PublishedFileId_t nItemID, bool bEnabled ) OVERRIDE {}
+	virtual void MoveItemPriority( PublishedFileId_t nItemID, bool bMoveUp ) OVERRIDE {}
+	virtual bool IsItemEnabled( PublishedFileId_t nItemID ) OVERRIDE { return false; }
+	virtual bool LoadCampaign( PublishedFileId_t nCampaignID, bool bStartMap ) OVERRIDE { return false; }
+	virtual void GetCurrentCampaign( CUtlVector<PublishedFileId_t> &items, PublishedFileId_t &nCampaignID ) OVERRIDE
+	{
+		items.RemoveAll();
+		nCampaignID = 0;
+	}
+	virtual bool PopulateItemFromQueryResult( UGCQueryHandle_t hQuery, uint32 uIndex, WorkshopItem_t *pOutItem ) OVERRIDE { return false; }
+	virtual IWorkshopImage *GetItemPreviewImage( WorkshopItem_t *pItem ) OVERRIDE { return NULL; }
+	virtual const WorkshopTag_t *GetTagList( WorkshopTagCategory_t eCategory ) OVERRIDE { return NULL; }
+	virtual bool DownloadItem( PublishedFileId_t nItemID ) OVERRIDE { return false; }
+	virtual void OnLevelChange() OVERRIDE {}
+	virtual void Dump() OVERRIDE {}
+	virtual void SetItemVote( WorkshopItem_t *pItem, bool bVoteUp ) OVERRIDE {}
+};
+
+static CWorkshopStub g_WorkshopStub;
+IWorkshop *workshop = &g_WorkshopStub;
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CWorkshopStub, IWorkshop, VWORKSHOP_INTERFACE_VERSION, g_WorkshopStub );
 #endif
 
 CON_COMMAND( workshop_open_manager, "Open workshop manager" )
