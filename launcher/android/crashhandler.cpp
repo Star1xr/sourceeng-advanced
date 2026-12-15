@@ -25,7 +25,9 @@ GNU General Public License for more details.
 #include <signal.h>
 #include <libunwind/libunwind.h>
 
-struct sigaction g_OldActions[ NSIG ];
+// SIGRTMAX is 64 on Linux/Android; keep one extra slot for the bound check.
+static const int kMaxSignal = 65;
+struct sigaction g_OldActions[ kMaxSignal ];
 
 // Alternate signal stack. Without it a stack overflow kills the crash handler
 // itself and Android reports only "failed to write crash info: Bad address".
@@ -132,16 +134,23 @@ static void CrashHandler( int sig, siginfo_t *si, void *uc)
 	          sig, signalErrno, signalCode, faultAddr );
 	CrashLogPrint( message );
 
-#if defined( __aarch64__ )
+#if defined( __aarch64__ ) || defined( __arm__ )
 	const ucontext_t* signal_ucontext = (const ucontext_t*)uc;
 	if ( signal_ucontext )
 	{
 		const mcontext_t* mctx = &(signal_ucontext->uc_mcontext);
+#if defined( __aarch64__ )
 		snprintf( message, sizeof(message), "pc=0x%" PRIXPTR " lr=0x%" PRIXPTR " sp=0x%" PRIXPTR "\n",
 		          (uintptr_t)mctx->pc, (uintptr_t)mctx->regs[30], (uintptr_t)mctx->sp );
+#else
+		snprintf( message, sizeof(message), "pc=0x%" PRIXPTR " lr=0x%" PRIXPTR " sp=0x%" PRIXPTR "\n",
+		          (uintptr_t)mctx->arm_pc, (uintptr_t)mctx->arm_lr, (uintptr_t)mctx->arm_sp );
+#endif
 		CrashLogPrint( message );
 	}
+#endif
 
+#if defined( __aarch64__ )
 	// Doesn't work good on armv7a
 	static backtrace_t bt;
 	bt.count = 0;
@@ -153,15 +162,6 @@ static void CrashHandler( int sig, siginfo_t *si, void *uc)
 		printPC( (void*)bt.frames[i] );
 	}
 #else
-	const ucontext_t* signal_ucontext = (const ucontext_t*)uc;
-	if ( signal_ucontext )
-	{
-		const mcontext_t* mctx = &(signal_ucontext->uc_mcontext);
-		snprintf( message, sizeof(message), "pc=0x%" PRIXPTR " lr=0x%" PRIXPTR " sp=0x%" PRIXPTR "\n",
-		          (uintptr_t)mctx->arm_pc, (uintptr_t)mctx->arm_lr, (uintptr_t)mctx->arm_sp );
-		CrashLogPrint( message );
-	}
-
 	// Initialize unw_context and unw_cursor.
 	unw_context_t unw_context = {};
 	unw_getcontext(&unw_context);
@@ -181,7 +181,7 @@ static void CrashHandler( int sig, siginfo_t *si, void *uc)
 
 	// Chain to the handler that was installed for this specific signal
 	// (normally libc's debuggerd handler) so a tombstone can still be written.
-	if ( sig > 0 && sig < NSIG )
+	if ( sig > 0 && sig < kMaxSignal )
 	{
 		struct sigaction* old = &g_OldActions[ sig ];
 		if ( ( old->sa_flags & SA_SIGINFO ) && old->sa_sigaction )
